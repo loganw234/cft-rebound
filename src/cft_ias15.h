@@ -102,6 +102,7 @@
                             * header compiles on its own rather than only
                             * after whatever included it first */
 #include "cft.h"
+#include "cft_rebound_version.h"   /* CFT_REBOUND_VERSION, cft_rebound_version() */
 
 struct reb_simulation;
 struct reb_integrator;

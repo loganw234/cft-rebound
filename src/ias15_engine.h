@@ -321,6 +321,28 @@ const char        *ias15_engine_build_id(void);
 int                ias15_engine_image_digest(unsigned char sha256[32],
                                              unsigned long long *image_bytes,
                                              uint32_t *version);
+/* THE IDENTITY, formatted once for both entry points (round 6, R1): the
+ * words the standalone record prints after `# identity `, and the
+ * drop-in's state->identity, which the archive carries as cft_identity.
+ *
+ *     cft_rebound=<CFT_REBOUND_VERSION> libcft_build=<cft_build_id(), spaces as commas> image=none
+ *
+ * or, where the device named its image, image_sha256=<64 hex>
+ * image_bytes=<n> image_version=0x<v> in place of image=none. The
+ * version is first so that no cut can lose it.
+ *
+ * Formatted at open (the program's main() and ias15_engine_open() both
+ * call the engine's engine_identity()), from what the engine read there.
+ * main() prints it and src/reb_integrator_cft.c's identity_text() hands
+ * it to the state, so the two cannot differ. The guards are the ones the
+ * shim had before the two were one: the words are cut to
+ * IAS15_ENGINE_IDENTITY_MAX - 1 characters, and a build id libcft does
+ * not give is "unknown". *bytes (when bytes is not NULL) is the length
+ * with its terminator, as the state's identity_bytes counts it. NULL,
+ * and *bytes 0, before the first open. Not built into the C++ wave
+ * program, which writes an identity line of its own. */
+#define IAS15_ENGINE_IDENTITY_MAX 512
+const char        *ias15_engine_identity(size_t *bytes);
 /* Which route each of the door's families took (src/ias15_cft.c,
  * engine_routes()): r from 0, -1 past the last. It is the library half's
  * view of the program's `# route` trailer lines. */

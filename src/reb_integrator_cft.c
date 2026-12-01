@@ -192,43 +192,19 @@ static int supported(struct reb_simulation *r, struct cft_ias15_state *st){
 /* Binding the one engine to this simulation                           */
 /* ------------------------------------------------------------------ */
 /* What this process says it ran on, for the state's `identity`: the
- * standalone record's `# identity` line in the same words (src/ias15_cft.c,
- * main()), from the engine's two identity calls, which are read once at
- * open. Formatted once and never freed; publish_state() points every
- * state the engine binds at it. Stated, not checked (cft_ias15.h). */
-static void id_append(char *buf, size_t cap, size_t *n, const char *s){
-    while (*s && *n + 1 < cap) buf[(*n)++] = *s++;
-    buf[*n] = '\0';
-}
+ * standalone record's `# identity` line after its prefix, byte for byte,
+ * because one function formats both (src/ias15_engine.h,
+ * ias15_engine_identity(); round 6, R1), beginning cft_rebound=<version>.
+ * This function's guards moved there with its formatting, so both entry
+ * points have them: the cut at IAS15_ENGINE_IDENTITY_MAX - 1 characters,
+ * and "unknown" for a build id libcft does not give. Formatted once, at
+ * the engine's open, and never freed; publish_state() points every state
+ * the engine binds at it. Stated, not checked (cft_ias15.h). NULL, with
+ * *bytes 0, while the engine is not open. */
 static const char *identity_text(size_t *bytes){
-    static char buf[512];
-    static size_t len;
-    if (!len && ias15_engine_is_open()){
-        char part[96];
-        unsigned char sha[32];
-        unsigned long long image_bytes = 0;
-        uint32_t version = 0;
-        size_t n = 0;
-        id_append(buf, sizeof buf, &n, "libcft_build=");
-        for (const char *p = ias15_engine_build_id(); *p && n + 1 < sizeof buf; p++)
-            buf[n++] = (*p == ' ') ? ',' : *p;
-        buf[n] = '\0';
-        if (ias15_engine_image_digest(sha, &image_bytes, &version) == 0){
-            id_append(buf, sizeof buf, &n, " image_sha256=");
-            for (int i = 0; i < 32; i++){
-                snprintf(part, sizeof part, "%02x", sha[i]);
-                id_append(buf, sizeof buf, &n, part);
-            }
-            snprintf(part, sizeof part, " image_bytes=%llu image_version=0x%x",
-                     image_bytes, (unsigned)version);
-            id_append(buf, sizeof buf, &n, part);
-        }else{
-            id_append(buf, sizeof buf, &n, " image=none");
-        }
-        len = n + 1;
-    }
-    *bytes = len;
-    return len ? buf : NULL;
+    const char *id = ias15_engine_is_open() ? ias15_engine_identity(bytes) : NULL;
+    if (!id) *bytes = 0;
+    return id;
 }
 
 static void publish_state(struct cft_ias15_state *st){

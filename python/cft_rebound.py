@@ -51,14 +51,58 @@ Usage::
 Run this file to see what your REBOUND accepts::
 
     python python/cft_rebound.py [path-to-library]
+
+``cft_rebound.__version__`` is the version of the tree this module was
+imported from, such as ``"1.0.0-dev"``. It is read at import from
+``include/cft_rebound_version.h`` beside this module, the one place the
+version is written, and no library is loaded to read it. It is
+``"unknown"`` for a copy of this file taken out of its tree, which is
+not how the module is meant to be used (docs/PYTHON.md, "Why there is
+no pyproject.toml"). The library a ``load()`` returns answers for
+itself: ``lib.cft_rebound_version`` with ``restype = ctypes.c_char_p``.
 """
 
 import ctypes
 import os
+import re
 import struct
 
 __all__ = ["load", "registered", "include_dir", "library_path",
            "linked_librebound", "default_library"]
+
+
+def _version_from_header():
+    """This tree's version, from include/cft_rebound_version.h.
+
+    The header writes it as four macros - MAJOR, MINOR, PATCH and a
+    SUFFIX that is "" at a release or a hyphen and a pre-release such as
+    "-dev" - and assembles the string from them, which this repeats.
+    Each must be defined exactly once and well formed, or the answer is
+    "unknown" rather than a guess; tools/check_version.py holds what this
+    returns to every other place the version is printed.
+    """
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "include", "cft_rebound_version.h")
+    try:
+        with open(path, encoding="ascii") as f:
+            text = f.read()
+    except (OSError, ValueError):
+        return "unknown"
+    forms = {"MAJOR": r"(0|[1-9][0-9]*)", "MINOR": r"(0|[1-9][0-9]*)",
+             "PATCH": r"(0|[1-9][0-9]*)",
+             "SUFFIX": r'"((?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)"'}
+    part = {}
+    for name, form in forms.items():
+        hits = re.findall(r"^[ \t]*#[ \t]*define[ \t]+CFT_REBOUND_VERSION_%s[ \t]+(.*?)[ \t]*$" % name,
+                          text, re.M)
+        m = re.fullmatch(form, hits[0]) if len(hits) == 1 else None
+        if m is None:
+            return "unknown"
+        part[name] = m.group(1)
+    return "%s.%s.%s%s" % (part["MAJOR"], part["MINOR"], part["PATCH"], part["SUFFIX"])
+
+
+__version__ = _version_from_header()
 
 
 def _pe_imported_dlls(path):
@@ -346,6 +390,7 @@ if __name__ == "__main__":
     import rebound
 
     print("python        ", sys.version.split()[0], "on", os.name)
+    print("cft_rebound   ", __version__)
     print("rebound       ", rebound.__version__, rebound.__githash__)
     print("librebound    ", library_path())
     print("headers       ", include_dir(),

@@ -15,6 +15,7 @@
  *   wave --dump-constants
  *   wave --zonal-selftest-from FILE      (ias15_cft --zonal-selftest's output)
  *   wave --device gpu --device-info      (the device line; nothing launched)
+ *   wave --version                       ("wave (cft-rebound) <version>")
  *
  * What it takes is the port's: the problem file's lines (name, G, N, E,
  * system, body, active, zonal), --dt and --epsilon as a decimal (strtod,
@@ -33,6 +34,10 @@
 #include "wave_io.h"
 #include "ias15_constants.h"
 #include "ias15_limits.h"
+/* The version, from the one place it is written. By its path from this
+ * file rather than through an -I: wave is never installed, and the path
+ * leaves every build line of it, host and GPU, as it was. */
+#include "../../include/cft_rebound_version.h"
 #include <stdarg.h>
 #include <time.h>
 #include <string>
@@ -410,7 +415,9 @@ int main(int argc, char **argv){
     for (int i = 1; i < argc; i++){
         const char *a = argv[i];
         const int more = i + 1 < argc;
-        if (!strcmp(a, "--problem") && more) problem = argv[++i];
+        /* one line, exit 0, nothing opened: ias15_cft --version's form */
+        if (!strcmp(a, "--version")){ printf("wave (cft-rebound) %s\n", CFT_REBOUND_VERSION); return 0; }
+        else if (!strcmp(a, "--problem") && more) problem = argv[++i];
         else if (!strcmp(a, "--dt") && more) dt_txt = argv[++i];
         else if (!strcmp(a, "--epsilon") && more) eps_txt = argv[++i];
         else if (!strcmp(a, "--steps") && more) steps = atol(argv[++i]);
@@ -525,8 +532,10 @@ int main(int argc, char **argv){
 #else
         const char *checks = "checked";
 #endif
-        printf("# identity wave_source=src/wave compiler=%s contract=%s fma=hardware flags=%s\n", cv.c_str(), contract,
-               checks);
+        /* its own words after the version, which comes first as in the
+         * port's line (src/ias15_engine.h, ias15_engine_identity()) */
+        printf("# identity cft_rebound=%s wave_source=src/wave compiler=%s contract=%s fma=hardware flags=%s\n",
+               CFT_REBOUND_VERSION, cv.c_str(), contract, checks);
     }
     if (!devline.empty()) printf("# device %s\n", devline.c_str());
     printf("# dt0="); puthex(dt0); printf(" epsilon="); puthex(K.eps); printf(" G="); puthex(K.G); printf(" pc_tol="); puthex(K.tol);
