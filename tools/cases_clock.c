@@ -132,10 +132,15 @@ static void print_clk(const char *label, const struct clk *c){
 #define RM_BEFORE 50
 #define RM_AFTER  50
 
-/* The pair's wide x and v, bodies 0 and 1: twelve elements. */
+/* The pair's wide x and v, bodies 0 and 1: twelve elements, each in a
+ * W_MAX slot zeroed first. The slots are compared whole, so at binary128
+ * a slot's unwritten half must be the same zeros on both sides - left as
+ * stack garbage it made this case fail with nothing wrong (measured, the
+ * first run of this gate at binary128). */
 static int take_pair(struct reb_simulation *r, unsigned char out[12][W_MAX]){
     struct cft_ias15_state *st = cft_ias15_get_state(r);
     const size_t w = wsize();
+    memset(out, 0, 12 * W_MAX);
     if (!st || !st->x || !st->v || st->n_elem < 6) return 1;
     for (int i = 0; i < 6; i++){
         memcpy(out[i],     st->x + (size_t)i * w, w);
