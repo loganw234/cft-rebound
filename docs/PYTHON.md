@@ -68,16 +68,21 @@ with a probe integrator:
   restores them.
 
 **For this integrator, not yet.** Two defects in checkpoints were
-measured on 2026-12-01, and both are to be fixed before v1.0 (ROUND6.md,
-R7).
-- **Saves above binary64.** This module has no wrapper for
-  `cft_archive_bind`, so a save from Python above binary64 is unbound.
-  REBOUND's own load, which `rebound.Simulation(file)` is, resumes an
-  unbound save from a wrong state with no error. That was measured from
-  C at binary128 (README.md, "Two known defects in checkpoints").
-- **Windows, at any format.** Resuming any ias15_cft archive from
-  Python on Windows crashes: see "One thing the Windows build does not
-  fix" under "The Windows rule".
+measured on 2026-12-01, and both are to be fixed before v1.0.
+- **Saves above binary64.**
+  - This module has no wrapper for `cft_archive_bind`. So a save from
+    Python above binary64 is unbound, unless `cft_archive_bind` is
+    first called on the simulation through ctypes.
+  - REBOUND's own load resumes an unbound save. By its source,
+    `rebound.Simulation(file)` makes the same calls. The run then goes
+    on from a wrong state with no error, or, at binary256 with an
+    adaptive step, crashes or never finishes. That was measured from C
+    (README.md, "Two known defects in checkpoints").
+  - `sim.copy()` saves and loads in memory, so the same holds for it.
+- **Windows, at any format.** Loading any ias15_cft archive from Python
+  on Windows, or copying an ias15_cft simulation there, fails when the
+  simulation is stepped or freed. See "One thing the Windows build does
+  not fix" under "The Windows rule".
 
 ## The one obstacle, and it is POSIX-only
 
@@ -358,20 +363,26 @@ runtimes means two heaps, and `adopt_loaded_state()` in
 Simulationarchive loader allocated. Nothing on the equivalence path
 does that.
 
-**The archive path does, and it crashes.** This was measured on
+**The archive path does, and it fails.** This was measured on
 2026-12-01 with Python 3.12.15 and the 5.1.1 wheel.
-- Every resume of an ias15_cft archive fails with an access violation
-  when the loaded simulation is stepped or freed. That holds for an
-  archive saved with `cft_archive_bind` or without it, at binary64 and
-  at binary128.
+- Every load of an ias15_cft archive fails when the loaded simulation
+  is stepped, and when it is freed, even unstepped.
+  - It fails with an access violation, or with the process killed, and
+    which one varies from run to run.
+  - That holds for an archive saved with `cft_archive_bind` or without
+    it, at binary64, binary128 and binary256.
+  - `sim.copy()` fails the same way.
 - The same bound file, resumed from C, restores exactly.
+- An archive written by REBOUND's own `ias15` is not affected.
 - No gate loads an archive from Python.
 
-Two fixes are being weighed for v1.0 (ROUND6.md, R7):
-- MSYS2's **UCRT64** toolchain, so that both sides are `ucrtbase`, with
-  no source change. It is still not installed on the machine this was
-  measured on.
-- Freeing the loader's buffers with REBOUND's own `reb_free()`.
+**The fix planned for v1.0** frees the loader's buffers with REBOUND's
+own `reb_free()`. A trial build of that fix resumed a bound binary128
+archive from Python, matching an uninterrupted run on 9 of 9 lines.
+
+MSYS2's **UCRT64** toolchain would make both sides `ucrtbase`, and give
+them one environment as well. It is not installed on the machine this
+was measured on.
 
 **The two runtimes keep two environments, too.** The library's
 `getenv()` and `_environ` belong to `msvcrt.dll`. That runtime's copy of
@@ -519,9 +530,11 @@ part of its record. docs/VALIDATION.md entry 28 is the measurement.
   (`--format fp256 --expect-differ --steps 40`: 2 of 13 values move,
   largest difference 8.882e-16, so the widest format reaches the
   arithmetic there too) but is not gated, because 252 steps of software
-  binary256 is a minute. The adaptive step has not been run from Python
-  on Windows at all. The archive path has been run, on 2026-12-01, and
-  it crashes: see the CRT note in "The Windows rule".
+  binary256 is a minute. The adaptive step was first run from Python
+  on Windows on 2026-12-01, at binary128. There the attribute route and
+  `configure()` gave identical runs. It is not gated. The archive path
+  was run the same day, and it fails: see the CRT note in "The Windows
+  rule".
 - **Windows on a Python other than 3.12.** The build is asserted to be
   tied to one minor version, and `load()` refuses a mismatch by name -
   demonstrated by relinking against a copy of the `.pyd` whose internal

@@ -403,35 +403,47 @@ wide state, so a run can stop and be picked up later at full width.
 the install rather than against the source tree.
 
 **Two known defects in checkpoints, measured 2026-12-01 and not yet
-fixed.** Both are to be fixed before v1.0 (ROUND6.md, R7). Until then:
+fixed.** Both are to be fixed before v1.0. Until then:
 
 - **Do not resume a save above binary64 made without
   `cft_archive_bind(r)`.** Such a save holds only part of the wide
-  state. At binary128, each of its 50 wide state buffers is half its
-  proper length.
+  state. Each of its 50 wide state buffers is half its proper length
+  at binary128, and a quarter at binary256.
   - `cft_archive_load` refuses it.
   - REBOUND's own load, `reb_simulation_create_from_file`, accepts it.
-    This was measured from C. Python's `rebound.Simulation(file)` is
-    the same load.
-  - The first step then reads past the end of each loaded buffer, and
-    the run goes on from a wrong state with no error. At binary128, 9
-    of 17 output lines differ from an uninterrupted run.
+    This was measured from C. By its source, Python's
+    `rebound.Simulation(file)` makes the same calls.
+  - The first step then reads past the end of each loaded buffer:
+    - At binary128 the run goes on from a wrong state with no error.
+      With a fixed step, 9 of 17 output lines differ from an
+      uninterrupted run. With an adaptive step, 12 or 13 differ,
+      varying from run to run.
+    - At binary256 with an adaptive step, the run crashed or never
+      finished.
   - The comment in `examples/dropin.c` that calls such a save "a
     correct but ordinary binary64 archive" is wrong.
-  - This Python module has no wrapper for the bind, so every save from
-    Python above binary64 is one of these.
-- **Do not resume any checkpoint from Python on Windows**, at any
-  format, made with the bind or without it.
+  - The Python module, `python/cft_rebound.py`, has no wrapper for the
+    bind. So a save from Python above binary64 is one of these, unless
+    `cft_archive_bind` is first called on the simulation through ctypes.
+  - `reb_simulation_copy()` and Python's `sim.copy()` save and load in
+    memory, and the same holds for them: above binary64, bind before
+    copying. Pickling goes through the same loader; that was read, not
+    run.
+- **Do not load any ias15_cft checkpoint from Python on Windows,** at
+  any format, made with the bind or without it. Do not copy an
+  ias15_cft simulation there either.
   - The REBOUND wheel allocates the loaded buffers with one C runtime,
     the UCRT, and this library frees them with another, msvcrt.
-  - The loaded simulation fails with an access violation when it is
-    stepped or freed, and stepping can kill the process.
-  - Measured with Python 3.12 and the 5.1.1 wheel, at binary64 and
-    binary128.
+  - The loaded simulation fails when it is stepped, and when it is
+    freed, even unstepped: with an access violation, or with the process
+    killed. Which one varies from run to run.
+  - This was measured with Python 3.12 and the 5.1.1 wheel, at
+    binary64, binary128 and binary256.
+  - A checkpoint written by REBOUND's own `ias15` is not affected.
 
 A save made after `cft_archive_bind(r)` and resumed from C restores
-exactly, through each way of loading it: 17 of 17 lines at binary128,
-measured.
+exactly, through each way of loading it: 17 of 17 lines, measured at
+binary128 and binary256.
 
 ### From Python
 
@@ -476,6 +488,9 @@ load **succeeds**, registers into a second REBOUND, and surfaces only
 as `RuntimeError: Integrator not found`. So `load()` reads the import
 table and refuses by name first. docs/PYTHON.md has the detail, and
 why there is no `pyproject.toml`.
+
+Windows checkpoints are the exception: see "Two known defects in
+checkpoints" above.
 
 ### The subprocess API
 
