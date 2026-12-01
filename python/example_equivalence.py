@@ -83,6 +83,132 @@ def run(integrator, G, bodies, dt, steps, lib=None, format="fp64"):
     return out
 
 
+def refusal_case(lib, G, bodies):
+    """The drop-in's refusal, from Python (round 6, R3).
+
+    A refused setting stops the step, and REBOUND's own ``sim.steps()``
+    raises a ``RuntimeError`` carrying what the integrator said. Three
+    things are held, each against REBOUND rather than against a number
+    written here:
+
+    * ONE message: one ``RuntimeError``, and nothing left in REBOUND's
+      store afterwards, which is where a second copy would wait;
+    * ``steps_done`` moved by what REBOUND's driver moves it for a refusal
+      by one of its own integrators, measured here with ``bs`` and an ODE
+      set that has no derivatives function (integrator_bs.c:424-428).
+      The driver counts every step its callback returns from
+      (simulation.c:605), and the drop-in matches that rather than undo it;
+    * the sentence WHOLE: REBOUND's store keeps ``reb_string_size_max - 2``
+      characters (rebound.c:172), and until round 6 this sentence was
+      longer. The same refusal with ``save_messages = 0``, where REBOUND
+      prints it on stderr and cuts nothing, must say exactly what Python
+      was handed.
+
+    Returns True when all three hold.
+    """
+    import ctypes
+    import tempfile
+    import rebound
+
+    print("\nthe drop-in's refusal, from Python: N_active greater than N")
+    ok = True
+
+    ref = rebound.Simulation()
+    ref.integrator = "bs"
+    ref.add(m=1.0)
+    ref.create_ode(length=1)            # and no derivatives function
+    s0 = ref.steps_done
+    try:
+        ref.steps(1)
+        ref_raised = None
+    except Exception as e:
+        ref_raised = type(e).__name__
+    ref_moved = ref.steps_done - s0
+    print("  REBOUND's own bs, refusing an ODE set with no derivatives function: "
+          "%s, steps_done moved by %d" % (ref_raised, ref_moved))
+    if ref_raised is None:
+        print("  FAIL: REBOUND's own bs did not refuse, so there is no REBOUND count")
+        return False
+
+    def poisoned():
+        sim = rebound.Simulation()
+        sim.G = G
+        sim.dt = 0.05
+        sim.integrator = "ias15_cft"
+        cft_rebound.configure(lib, sim, format="fp64", epsilon=1e-9)
+        for m, x, y, z, vx, vy, vz in bodies:
+            sim.add(m=m, x=x, y=y, z=z, vx=vx, vy=vy, vz=vz)
+        sim.N_active = sim.N + 3
+        return sim
+
+    # Printed: REBOUND's own stderr, captured at the descriptor, because
+    # the line is written by the library and not by Python.
+    sim = poisoned()
+    sim.save_messages = 0
+    sys.stdout.flush()
+    sys.stderr.flush()
+    with tempfile.TemporaryFile() as cap:
+        saved = os.dup(2)
+        os.dup2(cap.fileno(), 2)
+        try:
+            try:
+                sim.steps(1)
+            except Exception:
+                pass
+        finally:
+            os.dup2(saved, 2)
+            os.close(saved)
+        cap.seek(0)
+        printed = cap.read().decode("ascii", "replace")
+    said = [l[len("Error! "):] for l in printed.splitlines() if l.startswith("Error! ")]
+
+    # Stored: REBOUND's Python default, which is what a user meets.
+    sim = poisoned()
+    s0, t0 = sim.steps_done, sim.t
+    raised = []
+    try:
+        sim.steps(1)
+    except RuntimeError as e:
+        raised.append(str(e))
+    left = 0
+    while left < 20:
+        try:
+            sim.process_messages()
+            break
+        except Exception:
+            left += 1
+    moved = sim.steps_done - s0
+    cut = ctypes.c_uint.in_dll(rebound.clibrebound, "reb_string_size_max").value - 2
+
+    print("  printed with save_messages = 0: %d sentence(s), the first %d characters"
+          % (len(said), len(said[0]) if said else 0))
+    print("  handed to Python: %d RuntimeError(s), the first %d characters of REBOUND's "
+          "%d, and %d message(s) left after it"
+          % (len(raised), len(raised[0]) if raised else 0, cut, left))
+    if len(said) != 1:
+        print("  FAIL: REBOUND printed %d sentences for one refusal" % len(said))
+        ok = False
+    if len(raised) != 1 or left:
+        print("  FAIL: one refusal is %d RuntimeError(s) and %d more stored" % (len(raised), left))
+        ok = False
+    if moved != ref_moved:
+        print("  FAIL: steps_done moved by %d, and REBOUND's own refused step moved it by %d"
+              % (moved, ref_moved))
+        ok = False
+    if t0.hex() != sim.t.hex():
+        print("  FAIL: the clock moved, %s -> %s" % (t0.hex(), sim.t.hex()))
+        ok = False
+    if said and raised and raised[0] != said[0]:
+        print("  FAIL: Python was handed %d of the %d characters REBOUND prints: the sentence"
+              % (len(raised[0]), len(said[0])))
+        print("        arrives cut at REBOUND's store")
+        ok = False
+    if ok:
+        print("  REFUSAL OK: one sentence, whole (%d of %d), the clock still, steps_done "
+              "moved by %d as REBOUND's own" % (len(raised[0]), cut, moved))
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--library",
@@ -138,7 +264,18 @@ def main():
     print("problem %s: N = %d, G = %s, dt = %s, %d steps\n"
           % (os.path.basename(args.problem), len(bodies), G.hex(), dt.hex(), args.steps))
 
-    print("REBOUND's own ias15:")
+    # First, and whatever --expect-differ says: its verdict is not
+    # inverted, and it opens no engine, so the runs below are unchanged.
+    refusal_ok = refusal_case(lib, G, bodies)
+
+    def finish(rc):
+        if refusal_ok:
+            return rc
+        print("\nThe refusal case above FAILED, so this run fails whatever the "
+              "comparison says.")
+        return 1
+
+    print("\nREBOUND's own ias15:")
     a = run("ias15", G, bodies, dt, args.steps)
     print("  %s:" % args.integrator)
     b = run(args.integrator, G, bodies, dt, args.steps, lib=lib, format=args.format)
@@ -166,14 +303,14 @@ def main():
                   "binary64 against binary64 and passes against itself."
                   % args.format)
             return 1
-        return 0
+        return finish(0)
     print("DIFFERS: %d of %d values, largest absolute difference %.3e"
           % (differing, len(a), worst))
     if args.expect_differ:
         print("\nExpected, and this is the control passing: %s changed the "
               "answer, so the format reaches the arithmetic and the binary64 "
               "comparison is a real one." % args.format)
-        return 0
+        return finish(0)
     print("At binary64 this should be zero. A non-zero result is the gate "
           "failing, not a tolerance to widen.")
     return 1

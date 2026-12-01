@@ -900,7 +900,16 @@ static enum cft_archive_status promote(struct reb_simulation *r, int want, cft_d
     s->epsilon       = eps;
     s->min_dt        = min_dt;
     s->adaptive_mode = adaptive_mode;
-    if (s->max_iter <= 0) s->max_iter = 12;
+    /* max_iter is left as the integrator's create() made it. For this
+     * port's that is 0, "the default for the format the caller is about
+     * to choose", which the first step resolves to 12, 24 or 60 by format
+     * (cft_ias15_default_max_iter) exactly as it does for a fresh state.
+     * Until round 6 it was set to 12 here at every format, which capped a
+     * promoted binary256 run's corrector at REBOUND's 12 passes where that
+     * format takes 10 to 20 (round 6's R3 measured the counter; the gate
+     * is tools/cases_promote.c). Calling the default here instead would
+     * tie this file to the shim's own function, which the archive gates'
+     * stand-in integrator does not link. */
     snprintf(s->cft_abi, sizeof s->cft_abi, "%d.%d",
              CFT_ABI_VERSION_MAJOR, CFT_ABI_VERSION_MINOR);
     if (cft_archive_state_alloc(s, N3)){

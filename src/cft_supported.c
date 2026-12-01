@@ -11,6 +11,15 @@
  * A row's message carries no prefix and no trailing newline. The
  * drop-in adds "ias15_cft: "; the subprocess API's caller prints it
  * however it likes.
+ *
+ * AND IT FITS REBOUND'S MESSAGE STORE: under 254 characters with that
+ * prefix, at its widest arguments. REBOUND's Python layer stores every
+ * message and keeps reb_string_size_max - 2 characters of it
+ * (rebound.c:172), so a longer sentence reached a Python user cut
+ * (docs/VALIDATION.md entry 39). Round 6 shortened seven sentences to
+ * fit, and tools/check_dropin.c's case_sentences_fit() holds every row
+ * to it, worst case. The reasons belong in the comment above a row; the
+ * sentence says what is refused and what to do instead.
  */
 #include <stdio.h>
 #include <string.h>
@@ -70,10 +79,9 @@ static int hit_additional_forces(const struct cft_support_ctx *c){
 static void say_additional_forces(const struct cft_support_ctx *c, char *b, size_t n){
     (void)c;
     snprintf(b, n, "r->additional_forces is not supported by this API: the run is "
-                   "handed to the standalone ias15_cft program, in another process, "
-                   "which cannot call a function pointer in this one. The drop-in "
-                   "integrator supports it - it calls the routine after gravity at "
-                   "every Gauss-Radau node, exactly where REBOUND's IAS15 does.");
+                   "handed to the ias15_cft program, in another process, which cannot "
+                   "call a function in this one. The drop-in integrator supports it, "
+                   "calling the routine where REBOUND's IAS15 does.");
 }
 
 /* Refused on the subprocess path and NOT on the drop-in, which is not
@@ -109,11 +117,9 @@ static int hit_veldep(const struct cft_support_ctx *c){
 static void say_veldep(const struct cft_support_ctx *c, char *b, size_t n){
     (void)c;
     snprintf(b, n, "velocity-dependent forces are not supported by this API "
-                   "(r->force_is_velocity_dependent = 1); they need a force "
+                   "(r->force_is_velocity_dependent = 1): they need a force "
                    "routine, and this API runs the integration in another "
-                   "process. The drop-in integrator supports them: it predicts "
-                   "the velocities at each Gauss-Radau node exactly where "
-                   "REBOUND's IAS15 does.");
+                   "process. The drop-in integrator supports them.");
 }
 
 static int hit_gravity_module(const struct cft_support_ctx *c){
@@ -173,13 +179,10 @@ static void say_collision(const struct cft_support_ctx *c, char *b, size_t n){
                        "there and this one does not.");
         return;
     }
-    snprintf(b, n, "collision detection at %s needs state->accurate = 1. A removal "
-                   "shifts r->particles, which are binary64, so at accurate = 0 - "
-                   "where this port reproduces REBOUND exactly, aliased coefficient "
-                   "levels and all - the wide state is re-promoted from them and "
-                   "every coordinate loses its tail. accurate = 1 shifts the wide "
-                   "state instead, which is more accurate than REBOUND and therefore "
-                   "not bit-identical to it.",
+    snprintf(b, n, "collision detection at %s needs state->accurate = 1: at "
+                   "accurate = 0 a removal rebuilds the wide state from the binary64 "
+                   "r->particles and drops every tail. accurate = 1 shifts the wide "
+                   "state instead, and is not bit-identical to REBOUND.",
              cft_format_name((cft_format)c->format));
 }
 
@@ -226,13 +229,10 @@ static int hit_particle_map(const struct cft_support_ctx *c){
 }
 static void say_particle_map(const struct cft_support_ctx *c, char *b, size_t n){
     (void)c;
-    snprintf(b, n, "r->map is not supported. It integrates a SUBSET of the particles "
-                   "while gravity still runs over all of them, so the integrated set "
-                   "and the gravity set have different lengths; this engine holds one "
-                   "3N state that is both. Test particles are a different setting and "
-                   "ARE supported: r->N_active with r->testparticle_type. r->map is "
-                   "REBOUND's own hook for MERCURIUS and TRACE, which select "
-                   "REB_GRAVITY_CUSTOM with it and are refused for that first.");
+    snprintf(b, n, "r->map is not supported: it integrates a subset of the particles "
+                   "while gravity runs over all of them, and this engine holds one 3N "
+                   "state for both. Test particles are another setting, and supported: "
+                   "r->N_active with r->testparticle_type.");
 }
 
 /* Two different questions on the two paths, which is why the row stayed
@@ -265,18 +265,15 @@ static int hit_test_particles(const struct cft_support_ctx *c){
 static void say_test_particles(const struct cft_support_ctx *c, char *b, size_t n){
     if (c->have_state){
         snprintf(b, n, "r->N_active is %zu and there are %zu particles. Test particles "
-                       "ARE supported - set N_active to the number of massive ones, "
-                       "which must be at or below r->N. REBOUND itself does not check "
-                       "this: its gravity loop runs to N_active and reads past the end "
-                       "of r->particles, so there is no behaviour here to reproduce.",
+                       "are supported: set N_active to the number of massive ones, at "
+                       "most r->N. REBOUND does not check this, and its gravity reads "
+                       "past r->particles.",
                  c->r->N_active, c->r->N);
         return;
     }
     snprintf(b, n, "test particles are not supported by this API (r->N_active = %zu of "
-                   "%zu): the run is written out as a problem file for the standalone "
-                   "ias15_cft program, and that file has no way to say that a particle "
-                   "is present for gravity but is not a source. The drop-in integrator "
-                   "supports them, with r->testparticle_type.",
+                   "%zu): the problem file the ias15_cft program reads cannot mark a "
+                   "particle as no source. The drop-in integrator supports them.",
              c->r->N_active, c->r->N);
 }
 
@@ -388,15 +385,10 @@ static int hit_fma_veldep(const struct cft_support_ctx *c){
 static void say_fma_veldep(const struct cft_support_ctx *c, char *b, size_t n){
     (void)c;
     snprintf(b, n, "arith_fma = 1 with a velocity-dependent force routine is not "
-                   "supported. arith_fma is the form that issues no correctly "
-                   "rounded divide, and the velocity predictor IAS15 runs for such "
-                   "a routine - REBOUND's own, at integrator_ias15.c:434 - is "
-                   "written in divisions, so the two predictors of one step would "
-                   "round differently with nothing to check the result against. "
-                   "Set state->arith_fma = 0, which is REBOUND's own sequence of "
-                   "roundings and where this port's equivalence claim lives, or "
-                   "clear r->force_is_velocity_dependent. arith_fma = 1 with a "
-                   "velocity-independent routine is supported.");
+                   "supported: IAS15's velocity predictor for it "
+                   "(integrator_ias15.c:434) divides, so one step would round two "
+                   "ways. Set state->arith_fma = 0, or clear "
+                   "r->force_is_velocity_dependent.");
 }
 
 static int hit_format(const struct cft_support_ctx *c){
