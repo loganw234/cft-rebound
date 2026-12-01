@@ -402,6 +402,37 @@ wide state, so a run can stop and be picked up later at full width.
 `examples/dropin.c` is all of that in one runnable file, built against
 the install rather than against the source tree.
 
+**Two known defects in checkpoints, measured 2026-12-01 and not yet
+fixed.** Both are to be fixed before v1.0 (ROUND6.md, R7). Until then:
+
+- **Do not resume a save above binary64 made without
+  `cft_archive_bind(r)`.** Such a save holds only part of the wide
+  state. At binary128, each of its 50 wide state buffers is half its
+  proper length.
+  - `cft_archive_load` refuses it.
+  - REBOUND's own load, `reb_simulation_create_from_file`, accepts it.
+    This was measured from C. Python's `rebound.Simulation(file)` is
+    the same load.
+  - The first step then reads past the end of each loaded buffer, and
+    the run goes on from a wrong state with no error. At binary128, 9
+    of 17 output lines differ from an uninterrupted run.
+  - The comment in `examples/dropin.c` that calls such a save "a
+    correct but ordinary binary64 archive" is wrong.
+  - This Python module has no wrapper for the bind, so every save from
+    Python above binary64 is one of these.
+- **Do not resume any checkpoint from Python on Windows**, at any
+  format, made with the bind or without it.
+  - The REBOUND wheel allocates the loaded buffers with one C runtime,
+    the UCRT, and this library frees them with another, msvcrt.
+  - The loaded simulation fails with an access violation when it is
+    stepped or freed, and stepping can kill the process.
+  - Measured with Python 3.12 and the 5.1.1 wheel, at binary64 and
+    binary128.
+
+A save made after `cft_archive_bind(r)` and resumed from C restores
+exactly, through each way of loading it: 17 of 17 lines at binary128,
+measured.
+
 ### From Python
 
     make python-lib          # build/libcft_ias15.so (.dylib on macOS)

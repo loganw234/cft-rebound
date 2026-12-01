@@ -67,6 +67,18 @@ with a probe integrator:
   `integrator.<name>.<field>`, and a process that has the library loaded
   restores them.
 
+**For this integrator, not yet.** Two defects in checkpoints were
+measured on 2026-12-01, and both are to be fixed before v1.0 (ROUND6.md,
+R7).
+- **Saves above binary64.** This module has no wrapper for
+  `cft_archive_bind`, so a save from Python above binary64 is unbound.
+  REBOUND's own load, which `rebound.Simulation(file)` is, resumes an
+  unbound save from a wrong state with no error. That was measured from
+  C at binary128 (README.md, "Two known defects in checkpoints").
+- **Windows, at any format.** Resuming any ias15_cft archive from
+  Python on Windows crashes: see "One thing the Windows build does not
+  fix" under "The Windows rule".
+
 ## The one obstacle, and it is POSIX-only
 
 `rebound/__init__.py` loads the library with `cdll.LoadLibrary`, which
@@ -344,12 +356,22 @@ and uses the UCRT; MSYS2's `mingw64` gcc links `msvcrt.dll`. Two C
 runtimes means two heaps, and `adopt_loaded_state()` in
 `src/reb_integrator_cft.c` calls `free()` on blobs REBOUND's
 Simulationarchive loader allocated. Nothing on the equivalence path
-does that, and nothing here has crashed, but **reading a cft
-Simulationarchive from Python on Windows is not gated and should be
-treated as untested.** The fix costs no source change: build with
-MSYS2's **UCRT64** toolchain instead, and both sides are `ucrtbase`.
-That toolchain is not installed on the machine this was measured on, so
-the claim is reasoned, not run.
+does that.
+
+**The archive path does, and it crashes.** This was measured on
+2026-12-01 with Python 3.12.15 and the 5.1.1 wheel.
+- Every resume of an ias15_cft archive fails with an access violation
+  when the loaded simulation is stepped or freed. That holds for an
+  archive saved with `cft_archive_bind` or without it, at binary64 and
+  at binary128.
+- The same bound file, resumed from C, restores exactly.
+- No gate loads an archive from Python.
+
+Two fixes are being weighed for v1.0 (ROUND6.md, R7):
+- MSYS2's **UCRT64** toolchain, so that both sides are `ucrtbase`, with
+  no source change. It is still not installed on the machine this was
+  measured on.
+- Freeing the loader's buffers with REBOUND's own `reb_free()`.
 
 **The two runtimes keep two environments, too.** The library's
 `getenv()` and `_environ` belong to `msvcrt.dll`. That runtime's copy of
@@ -498,9 +520,8 @@ part of its record. docs/VALIDATION.md entry 28 is the measurement.
   largest difference 8.882e-16, so the widest format reaches the
   arithmetic there too) but is not gated, because 252 steps of software
   binary256 is a minute. The adaptive step has not been run from Python
-  on Windows at all. Nor has the archive path - see the CRT note in
-  "The Windows rule", which is the one place where the Windows build is
-  reasoned rather than measured.
+  on Windows at all. The archive path has been run, on 2026-12-01, and
+  it crashes: see the CRT note in "The Windows rule".
 - **Windows on a Python other than 3.12.** The build is asserted to be
   tied to one minor version, and `load()` refuses a mismatch by name -
   demonstrated by relinking against a copy of the `.pyd` whose internal
