@@ -228,6 +228,20 @@ static void case_removal(void){
         }
         int f = clk_differs(&c, &kc[s]);
         int fx = memcmp(px, kx[s], sizeof px) != 0;
+        if (s == 0 && memcmp(c.dtl, at.dt, wsize())){
+            /* the step taken first after the removal, against the wide
+             * prediction published right before it - its own finding,
+             * beside the comparison with the kept run */
+            double d;
+            unsigned char d64[W_MAX];
+            uint32_t fl = 0;
+            cft_convert(rdev, (cft_format)wide_format, CFT_FP64, CFT_RNE, at.dt, &d, 1, &fl);
+            cft_convert(rdev, CFT_FP64, (cft_format)wide_format, CFT_RNE, &d, d64, 1, &fl);
+            printf("  FAIL %s removal: the first step after it took %s the wide prediction\n"
+                   "       made just before it\n", fname,
+                   !memcmp(c.dtl, d64, wsize()) ? "the binary64 rounding of" : "something other than");
+            failures++; ok = 0;
+        }
         if (f >= 0 || fx){
             if (first < 0){ first = s; first_field = f; }
             last = s; differing++;
@@ -381,7 +395,9 @@ static void case_merge(void){
                fname, bad_after, past);
         failures++; ok = 0;
     }
-    if (ok && carried != 1){
+    /* On its own, not behind the checks above: a truncated step and a
+     * rebuilt clock are two findings, and a control should see both. */
+    if (k_merge > 0 && past >= 1 && carried != 1){
         printf("  FAIL %s merge: the first step after it took %s the wide prediction made\n"
                "       just before it\n", fname,
                carried == 0 ? "the binary64 rounding of" : "something other than");
