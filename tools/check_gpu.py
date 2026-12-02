@@ -190,6 +190,13 @@
 #    stdout, even one failing by its own rc alone (py_plantable()). It needs
 #    make HIP=1 python-lib and a rebound module.
 #
+# --skip LEGS (make's GPU_SKIP) leaves legs out, and each prints itself by
+# name: NOT RUN (--skip) where the legs are listed (and in --list), again in
+# the closing summary beside the legs that ran, and after RESULT's verdict,
+# so that a run with legs left out never reads as the whole gate (round 6,
+# the lead's ruling of 12-02 on G1's urgent fit-5060). The legs --legs or
+# --no-legs leave out are named in a note in both places.
+#
 # --reach LEGS is not the gate: legs this gate does not hold (check_archive,
 # check_seams, check_headers, ...) run on the device through the witness,
 # each program reported by whether its processes opened the device, and what
@@ -2468,8 +2475,17 @@ def main():
         if unknown:
             raise Refused("no such leg: %s; the legs are %s" % (", ".join(unknown), ", ".join(names)))
         chosen = [(t, l) for t, l in GPU_LEGS if (not want or l in want) and l not in skip and not args.no_legs]
+        # Every leg left out prints itself by name (CLAUDE.md: "every skip
+        # prints itself by name"): each --skip leg where the legs are listed
+        # and in the closing summary beside the legs that ran, and RESULT
+        # says how many; the legs --legs or --no-legs leave out, in a note.
+        unasked = [l for t, l in GPU_LEGS if l not in skip and ((want and l not in want) or args.no_legs)]
+        why_unasked = "--no-legs" if args.no_legs else "--legs names a subset"
         if args.list:
-            for tier, leg in chosen:
+            for tier, leg in GPU_LEGS:
+                if leg in skip or leg in unasked:
+                    print("  %s (%s): NOT RUN (%s)" % (leg, tier, "--skip" if leg in skip else why_unasked))
+                    continue
                 if tier == "python":
                     for target, cmd in legs[(tier, leg)]:
                         print("  %s (%s): %s" % (leg, target, " ".join(expand_py(cmd, build))))
@@ -2566,12 +2582,18 @@ def main():
         print("  note: NOT RUN: %s (%s)" % (", ".join(skipped), "--parts" if args.parts is not None
                                              else "--legs names a subset"))
 
-    if chosen:
+    if chosen or skip:
         print("4. the legs, each in its quick form, as the Makefile runs it, on %s through the witness%s"
               % (art, "; CONTROL s: each with a STAND-IN, %r, which must FAIL it by name" % args.standin
                  if args.standin else ""))
+    if unasked:
+        print("  note: NOT RUN (%s): %d leg(s), %s" % (why_unasked, len(unasked), ", ".join(unasked)))
     summary = []
-    for tier, leg in chosen:
+    for tier, leg in [(t, l) for t, l in GPU_LEGS if (t, l) in chosen or l in skip]:
+        if leg in skip:
+            print("  %s: NOT RUN (--skip)" % leg)
+            summary.append((leg, None, 0))
+            continue
         if tier == "python":
             print("  ... %s: %s, from %s" % (leg, "; ".join(" ".join(expand_py(c, build)[1:])
                                                             for _, c in legs[(tier, leg)]), time.strftime("%H:%M:%S")))
@@ -2654,11 +2676,17 @@ def main():
             plant_leg(leg, d, probe_line, unpublished)
 
     print()
-    print("check_gpu: %d ok, %d FAIL, in %dm%02ds on %s" % (OKS[0], len(FAILS), int(time.time() - t_start) // 60,
-                                                          int(time.time() - t_start) % 60, art))
+    print("check_gpu: %d ok, %d FAIL, in %dm%02ds on %s%s" % (
+        OKS[0], len(FAILS), int(time.time() - t_start) // 60, int(time.time() - t_start) % 60, art,
+        "; %d leg(s) NOT RUN (--skip): %s" % (len(skip), ", ".join(skip)) if skip else ""))
     print("  device: %s" % probe_line)
     for leg, ok, secs in summary:
+        if ok is None:
+            print("  %-22s NOT RUN (--skip)" % leg)
+            continue
         print("  %-22s %s  %dm%02ds" % (leg, "PASS" if ok else "FAIL", int(secs) // 60, int(secs) % 60))
+    if unasked:
+        print("  NOT RUN (%s): %s" % (why_unasked, ", ".join(unasked)))
     if FAILS:
         print("  kept: %s" % work)
         for f in FAILS:
@@ -2670,7 +2698,13 @@ def main():
         shutil.rmtree(shadow.legs, ignore_errors=True)
         shutil.rmtree(shadow.dir, ignore_errors=True)
         print("  the legs' logs kept: %s" % work)
-    print("RESULT: %s" % ("FAIL" if FAILS else "PASS"))
+    # RESULT's first word is the verdict of what ran, as before; what did not
+    # run follows it, so a run with legs left out never reads as the whole
+    # gate. Read by nothing in this tree (leg_result() reads the legs' own
+    # RESULT lines, and make the exit status).
+    left = (["%d leg(s) NOT RUN (--skip): %s" % (len(skip), ", ".join(skip))] if skip else []) + \
+        (["%d NOT RUN (%s)" % (len(unasked), why_unasked)] if unasked else [])
+    print("RESULT: %s%s" % ("FAIL" if FAILS else "PASS", ", with " + "; ".join(left) if left else ""))
     return 1 if FAILS else 0
 
 
