@@ -818,6 +818,14 @@ IN_REF      := --input $(B)/ias15_ref$(EXE)
 IN_PROB     := $(patsubst %,--input %,$(PROBLEMS))
 IN_PROGS    := $(patsubst %,--input %,$(PROGRAMS))
 IN_RECS     := $(patsubst %,--input %,$(RECORDS))
+# tools/check_record_grammar.py (round 6, R7, item 11): docs/RECORD.md's
+# grammar over fresh records from the three producers it runs and over
+# every committed record, which is every *.rec under results/ in a clean
+# tree; the reader it holds an unknown line against; the ensemble maker
+ALL_RECS    := $(sort $(wildcard results/*.rec results/*/*.rec results/*/*/*.rec))
+IN_GRAMMAR  := --input tools/check_record_grammar.py --input tools/check_equivalence.py \
+               --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_REF) --input $(B)/wave_host$(EXE) \
+               $(IN_PROB) $(patsubst %,--input %,$(ALL_RECS))
 IN_ARCHIVE  := --input $(B)/gate_restart$(EXE) --input $(B)/gate_write$(EXE) \
                --input $(B)/gate_stock$(EXE) --input $(B)/gate_promote$(EXE)
 IN_REAL     := --input $(B)/gate_real$(EXE)
@@ -945,6 +953,7 @@ check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(HS
 	$(GATE_CACHE) --leg check_zonal --mode full $(IN_ZONAL) -- $(PYTHON) tools/check_zonal.py --build $(B)
 	$(GATE_CACHE) --leg check_scalar --mode full $(IN_SCALAR) -- $(PYTHON) tools/check_scalar.py --build $(B) --library
 	$(GATE_CACHE) --leg check_records --mode full --input tools/check_records.py --input tools/check_equivalence.py $(IN_PROGRAM) $(IN_PROB) $(IN_RECS) -- $(PYTHON) tools/check_records.py --build $(B)
+	$(GATE_CACHE) --leg check_record_grammar --mode full $(IN_GRAMMAR) -- $(PYTHON) tools/check_record_grammar.py --build $(B)
 	$(GATE_CACHE) --leg check_ensemble --mode full --input tools/check_ensemble.py --input tools/check_equivalence.py --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) -- $(PYTHON) tools/check_ensemble.py --build $(B)
 	$(GATE_CACHE) --leg check_ring --mode full $(IN_RING) -- $(PYTHON) tools/check_ring.py --build $(B)
 	$(GATE_CACHE) --leg check_compare_run --mode full $(IN_COMPARE) -- $(PYTHON) tools/check_compare_run.py --build $(B)
@@ -984,6 +993,7 @@ check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg check_zonal --mode quick $(IN_ZONAL) -- $(PYTHON) tools/check_zonal.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_scalar --mode quick $(IN_SCALAR) -- $(PYTHON) tools/check_scalar.py --build $(B) --quick --library
 	$(GATE_CACHE) --leg check_records --mode quick --input tools/check_records.py --input tools/check_equivalence.py $(IN_PROGRAM) $(IN_PROB) $(IN_RECS) -- $(PYTHON) tools/check_records.py --build $(B) --quick
+	$(GATE_CACHE) --leg check_record_grammar --mode quick $(IN_GRAMMAR) -- $(PYTHON) tools/check_record_grammar.py --build $(B)
 	$(GATE_CACHE) --leg check_ensemble --mode quick --input tools/check_ensemble.py --input tools/check_equivalence.py --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) -- $(PYTHON) tools/check_ensemble.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_ring --mode quick $(IN_RING) -- $(PYTHON) tools/check_ring.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_compare_run --mode quick $(IN_COMPARE) -- $(PYTHON) tools/check_compare_run.py --build $(B) --quick
@@ -1026,6 +1036,7 @@ check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg check_zonal --mode quick $(IN_ZONAL) -- $(PYTHON) tools/check_zonal.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_scalar --mode quick $(IN_SCALAR) -- $(PYTHON) tools/check_scalar.py --build $(B) --quick --library
 	$(GATE_CACHE) --leg check_records --mode quick --input tools/check_records.py --input tools/check_equivalence.py $(IN_PROGRAM) $(IN_PROB) $(IN_RECS) -- $(PYTHON) tools/check_records.py --build $(B) --quick
+	$(GATE_CACHE) --leg check_record_grammar --mode quick $(IN_GRAMMAR) -- $(PYTHON) tools/check_record_grammar.py --build $(B)
 	$(GATE_CACHE) --leg check_ensemble --mode quick --input tools/check_ensemble.py --input tools/check_equivalence.py --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) -- $(PYTHON) tools/check_ensemble.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_ring --mode quick $(IN_RING) -- $(PYTHON) tools/check_ring.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_compare_run --mode quick $(IN_COMPARE) -- $(PYTHON) tools/check_compare_run.py --build $(B) --quick
