@@ -66,8 +66,12 @@ import ctypes
 import os
 import re
 import struct
+import warnings
 
-__all__ = ["load", "registered", "include_dir", "library_path",
+# What this module promises (round 6, R7, items 5 and 12): these names, and
+# nothing else of it. The library's own promise is its installed headers'
+# names; it exports more, and none of the rest is promised.
+__all__ = ["load", "configure", "registered", "include_dir", "library_path",
            "linked_librebound", "default_library"]
 
 
@@ -247,8 +251,43 @@ def load(path=None):
     and never goes to disk - where it would not find it, since
     site-packages is on no DLL search path.
 
+    The library answers ``cft_rebound_version()`` for itself, and a load
+    whose answer is not this module's ``__version__`` warns, naming both:
+    ``__version__`` is the tree's, so a library left over from an older
+    build, or installed from another tree, would otherwise go unnoticed.
+
     Raises ``OSError`` if the library cannot be loaded.
     """
+    lib, path = _load(path)
+    _warn_if_other_version(lib, path)
+    return lib
+
+
+def _warn_if_other_version(lib, path):
+    """The load() warning: the library's cft_rebound_version() against this
+    module's __version__."""
+    if __version__ == "unknown":
+        return
+    try:
+        f = lib.cft_rebound_version
+    except AttributeError:
+        have = None
+    else:
+        f.restype = ctypes.c_char_p
+        f.argtypes = []
+        have = f().decode("ascii", "replace")
+    if have != __version__:
+        warnings.warn(
+            "cft_rebound: %s is %s and this module is cft-rebound %s. Rebuild "
+            "the library with `make python-lib` in this module's tree, or load "
+            "the one that tree built." % (
+                path, "a library from before cft_rebound_version()" if have is None
+                else "cft-rebound %s" % have, __version__),
+            stacklevel=3)
+
+
+def _load(path):
+    """The library, and the path it was loaded from."""
     import rebound
 
     if path is None:
@@ -272,17 +311,17 @@ def load(path=None):
         # looked for beside this file - and PATH is not searched at
         # all, which is why an unmatched build cannot be rescued by
         # putting site-packages on PATH.)
-        return ctypes.CDLL(path)
+        return ctypes.CDLL(path), path
 
     # Promote the already-loaded librebound to the global scope so
     # that our library's undefined REBOUND symbols resolve against
     # it. dlopen on an already-loaded object returns that same
     # object; RTLD_GLOBAL adds it to the global search scope.
     ctypes.CDLL(rebound.__libpath__, mode=ctypes.RTLD_GLOBAL)
-    return ctypes.CDLL(path)
+    return ctypes.CDLL(path), path
 
 
-def configure(lib, sim, format="fp64", epsilon=0.0, max_iter=0):
+def configure(lib, sim, format="fp64", epsilon=None, max_iter=0):
     """Set the wide format and step control on a simulation.
 
     ``sim`` must already be using the integrator (``sim.integrator =
@@ -304,21 +343,45 @@ def configure(lib, sim, format="fp64", epsilon=0.0, max_iter=0):
     custom one. Neither half is true of the pinned 5.1.1: ``ri_<name>``
     is the 3.x/4.x API and appears nowhere in its Python package except
     one unreachable line of ``citations.py``, and the descriptor-list
-    route above makes no distinction between built-in and custom.
-    Whether ``sim.integrator.cft_format = 2`` works has not been run.)
+    route above makes no distinction between built-in and custom.)
+
+    **The attribute route is supported too** (round 6, R7, item 5):
+    ``sim.integrator.cft_format``, ``cft_epsilon``, ``cft_max_iter`` and
+    the state's other ``cft_`` fields read and write the state directly,
+    and a run set up that way is identical to one set up here
+    (docs/VALIDATION.md entry 29; R7a measured it again on 2026-12-01).
+    ``cft_format`` is libcft's numbering, so ``sim.integrator.cft_format
+    = 2`` is binary128 (cft_ias15.h, "THE TWO NUMBERINGS"). An attribute
+    is the raw field: it is not validated until the first step, and
+    ``cft_max_iter = 0`` is resolved to the format's default only then.
 
     ``lib`` is the handle ``load()`` returned. ``format`` is "fp64",
     "fp128" or "fp256". ``epsilon`` follows REBOUND: 0.0 is a fixed
-    step. ``max_iter`` 0 means the default for the format - REBOUND's
-    12 at binary64, more above it, because the corrector needs about 6
-    passes at binary128 and 18-22 at binary256.
+    step. ``epsilon=None``, the default, keeps the state's own value:
+    1e-9 on a fresh state, which is REBOUND's default, or whatever an
+    earlier call or ``sim.integrator.cft_epsilon`` set. (Before 1.0 the
+    default was 0.0, so a call that named no epsilon turned adaptive
+    stepping off.) ``max_iter`` 0 means the default for the format -
+    REBOUND's 12 at binary64, more above it, because the corrector
+    needs about 6 passes at binary128 and 18-22 at binary256.
 
     Raises ValueError if the simulation is not using the integrator or
     a setting is refused.
     """
+    not_ours = ("the simulation is not using this integrator; set "
+                "sim.integrator = 'ias15_cft' first")
     code = lib.cft_ias15_format_code(format.encode("ascii"))
     if code < 0:
         raise ValueError("unknown format %r; use fp64, fp128 or fp256" % format)
+    if epsilon is None:
+        # The state's own value, read through REBOUND's attribute route,
+        # which finds the field by its name in the registered descriptor
+        # list - so nothing here knows the state's layout. A simulation on
+        # another integrator has no such field.
+        try:
+            epsilon = float(sim.integrator.cft_epsilon)
+        except AttributeError:
+            raise ValueError(not_ours) from None
 
     lib.cft_ias15_configure.argtypes = [
         ctypes.c_void_p, ctypes.c_int, ctypes.c_double, ctypes.c_int]
@@ -327,8 +390,7 @@ def configure(lib, sim, format="fp64", epsilon=0.0, max_iter=0):
         ctypes.byref(sim), code, ctypes.c_double(epsilon), int(max_iter))
     if rc:
         raise ValueError(
-            {1: "the simulation is not using this integrator; set "
-                "sim.integrator = 'ias15_cft' first",
+            {1: not_ours,
              2: "format %r is not one this integrator has" % format,
              3: "epsilon must not be negative",
              4: "max_iter must not be negative"}.get(rc, "refused (%d)" % rc))

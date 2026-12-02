@@ -22,6 +22,7 @@ gate rather than a demonstration: run it at ``--format fp128`` and the
 """
 
 import argparse
+import ctypes
 import os
 import sys
 
@@ -176,6 +177,72 @@ def checkpoint_case(lib, G, bodies, dt, formats, before=20, after=20, expect_dif
             ok = ok and good
     if os.path.exists(path):
         os.remove(path)
+    return ok
+
+
+def python_api_case(lib, library):
+    """configure()'s epsilon=None and load()'s version warning (round 6, R7,
+    item 5), each with what would show it broken. Nothing here steps, so
+    no engine is opened and the runs below are unchanged by it.
+
+    Returns True when every line holds.
+    """
+    import warnings
+    import rebound
+
+    print("\nthe Python API, before any run:")
+    ok = True
+
+    def say(good, text):
+        nonlocal ok
+        ok &= bool(good)
+        print("  %s %s" % ("ok  " if good else "FAIL", text))
+
+    sim = rebound.Simulation()
+    sim.integrator = "ias15_cft"
+    fresh = sim.integrator.cft_epsilon
+    cft_rebound.configure(lib, sim, format="fp128")
+    want = lib.cft_ias15_format_code(b"fp128")
+    say(fresh == 1e-9 and sim.integrator.cft_epsilon == fresh and sim.integrator.cft_format == want,
+        "configure(format='fp128') with no epsilon keeps a fresh state's %r, REBOUND's default, and sets "
+        "cft_format %d" % (sim.integrator.cft_epsilon, sim.integrator.cft_format))
+    sim.integrator.cft_epsilon = 0.0
+    cft_rebound.configure(lib, sim, format="fp64")
+    say(sim.integrator.cft_epsilon == 0.0,
+        "and keeps an attribute's 0.0, a fixed step, through another call: %r" % sim.integrator.cft_epsilon)
+    cft_rebound.configure(lib, sim, format="fp64", epsilon=1e-8)
+    say(sim.integrator.cft_epsilon == 1e-8, "an epsilon it is given is set: %r" % sim.integrator.cft_epsilon)
+    other = rebound.Simulation()                 # REBOUND's own ias15
+    try:
+        cft_rebound.configure(lib, other)
+        say(False, "configure() with no epsilon was not refused on a simulation using REBOUND's ias15")
+    except ValueError as e:
+        say("not using this integrator" in str(e),
+            "configure() with no epsilon on a simulation using REBOUND's ias15 is refused: %s" % e)
+    del sim, other
+
+    def loaded(version):
+        """The warnings a load() gives with the module's __version__ set."""
+        saved = cft_rebound.__version__
+        cft_rebound.__version__ = version
+        try:
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                cft_rebound.load(library)
+        finally:
+            cft_rebound.__version__ = saved
+        return [str(x.message) for x in w if str(x.message).startswith("cft_rebound:")]
+    f = lib.cft_rebound_version
+    f.restype = ctypes.c_char_p
+    have = f().decode("ascii")
+    mine = loaded(cft_rebound.__version__)
+    say(not mine and have == cft_rebound.__version__,
+        "load() of this tree's library, cft-rebound %s, gives no warning%s"
+        % (have, "" if not mine else ": " + mine[0]))
+    other = loaded("0.0.0-not-this-tree")
+    say(len(other) == 1 and "0.0.0-not-this-tree" in other[0] and have in other[0],
+        "the control: with the module's __version__ set to another, load() warns once, naming both: %s"
+        % (other[0] if other else "NO WARNING"))
     return ok
 
 
@@ -380,6 +447,8 @@ def main():
     # First, and whatever --expect-differ says: its verdict is not
     # inverted, and it opens no engine, so the runs below are unchanged.
     refusal_ok = refusal_case(lib, G, bodies)
+    # The same, for configure() and load() (round 6, R7, item 5).
+    api_ok = python_api_case(lib, args.library)
 
     # Then the checkpoint, from Python (round 6, R7): this script again,
     # once a format, each in a process of its own (the engine's format is
@@ -403,10 +472,11 @@ def main():
         checkpoint_ok = checkpoint_ok and rc == 0
 
     def finish(rc):
-        if refusal_ok and checkpoint_ok:
+        if refusal_ok and checkpoint_ok and api_ok:
             return rc
         print("\nThe %s case above FAILED, so this run fails whatever the "
-              "comparison says." % ("refusal" if not refusal_ok else "checkpoint"))
+              "comparison says." % ("refusal" if not refusal_ok else "checkpoint" if not checkpoint_ok
+                                     else "Python API"))
         return 1
 
     print("\nREBOUND's own ias15:")
