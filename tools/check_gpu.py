@@ -2270,7 +2270,11 @@ def reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev):
         if key[0] == "python":
             print("  %s: NOT RUN, a Python leg has no program for the witness to stand in for; it is a leg" % leg)
             continue
-        cmd = expand(legs[key], shadow.dir)
+        try:
+            cmd = expand(legs[key], shadow.dir)
+        except Refused as e:
+            print("  %s: NOT RUN through the witness: %s" % (leg, e))
+            continue
         if cmd[0].startswith(shadow.dir) and not os.path.exists(cmd[0]):
             print("  %s: NOT RUN, %s is not built here (make HIP=1 archive)" % (leg, os.path.basename(cmd[0])))
             continue
