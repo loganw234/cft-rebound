@@ -460,8 +460,15 @@ python-lib: $(B)/$(SHLIB)
 # runs BEFORE the link rather than beside it, and check-python gets it
 # too; order-only means a phony prerequisite cannot force a relink.
 #
+# Line endings aside: CRLF is read as LF in both files before they are
+# compared. REBOUND's .gitattributes sets no eol, so a clone's line
+# endings are whatever the cloning git's core.autocrlf made them, and
+# the Windows wheel ships its header with CRLF. Compared byte for byte,
+# an LF clone on Windows was refused and told to re-pin (round 6, R2),
+# and a line ending cannot change a struct's layout.
+#
 # chr(92) rather than a backslash literal: the path the wheel reports
-# on Windows is C:\..., and MSYS cmp is handed it as a shell word.
+# on Windows is C:\..., and the comparison is handed it as a shell word.
 .PHONY: check-rebound-match
 check-rebound-match:
 	@w=`$(PYTHON) -c 'import rebound,os;print(os.path.dirname(rebound.__libpath__).replace(chr(92),"/"))' 2>/dev/null`; \
@@ -469,8 +476,9 @@ check-rebound-match:
 	    echo "check-rebound-match: no rebound wheel importable by $(PYTHON); skipping the comparison"; \
 	elif [ ! -f "$$w/src/rebound.h" ]; then \
 	    echo "check-rebound-match: the wheel at $$w ships no src/rebound.h; cannot compare"; \
-	elif cmp -s $(REB)/rebound.h "$$w/src/rebound.h"; then \
-	    echo "check-rebound-match: the pinned REBOUND and the installed wheel are the same headers"; \
+	elif $(PYTHON) -c 'import sys; a, b = (open(p, "rb").read().replace(b"\r\n", b"\n") for p in sys.argv[1:]); sys.exit(a != b)' \
+	        $(REB)/rebound.h "$$w/src/rebound.h"; then \
+	    echo "check-rebound-match: the pinned REBOUND and the installed wheel are the same headers, line endings aside"; \
 	else \
 	    echo "check-rebound-match: REFUSING - $(REB)/rebound.h differs from the wheel's"; \
 	    echo "  $$w/src/rebound.h"; \
