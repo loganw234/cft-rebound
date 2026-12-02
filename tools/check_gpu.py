@@ -1786,12 +1786,18 @@ if _os.environ.get("CHECK_GPU_PYWITNESS") and _os.path.isdir(_os.environ["CHECK_
                     pass
             calls, lib = 0, None                # no library loaded: no engine, no calls
             try:
-                with open("/proc/self/maps") as m:
-                    paths = sorted({l.split(None, 5)[5].strip() for l in m if len(l.split(None, 5)) == 6})
-                lib = next((p for p in paths if _os.path.basename(p).startswith("libcft_ias15")), None)
-                if lib:
-                    import ctypes
-                    f = ctypes.CDLL(lib).cft_ias15_library_calls
+                import ctypes
+                if _os.name == "nt":            # a desktop dry run: the loaded DLL by its name
+                    h = ctypes.windll.kernel32.GetModuleHandleW("libcft_ias15.dll")
+                    dll = ctypes.CDLL("libcft_ias15.dll", handle=h) if h else None
+                    lib = "libcft_ias15.dll" if h else None
+                else:
+                    with open("/proc/self/maps") as m:
+                        paths = sorted({l.split(None, 5)[5].strip() for l in m if len(l.split(None, 5)) == 6})
+                    lib = next((p for p in paths if _os.path.basename(p).startswith("libcft_ias15")), None)
+                    dll = ctypes.CDLL(lib) if lib else None
+                if dll is not None:
+                    f = dll.cft_ias15_library_calls
                     f.restype = ctypes.c_ulonglong
                     calls = int(f())
             except Exception as e:
