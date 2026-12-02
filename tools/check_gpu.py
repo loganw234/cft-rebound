@@ -1058,9 +1058,15 @@ def analyse(d, probe_line, unpublished):
         if ph:
             res["phys"].append(ph)
         if prog.startswith("check_dropin"):
+            # its own last line (--light's "every case passed", --wide's and
+            # --wide256's "passed"), and the counts its cases print beside
+            # their comparisons: bodies before and after, steps held
+            last = re.findall(r"^(check_dropin(?: --wide(?:256)?)?: .*)$", dev_out, re.M)
             res["dropin"].append((len(re.findall(r"^\s*ok\b", dev_out, re.M)),
                                   len(re.findall(r"^\s*FAIL\b", dev_out, re.M)),
-                                  "every case passed" in dev_out))
+                                  last[-1] if last else "no last line",
+                                  re.findall(r"\b\d+ particles? became \d+(?: and then \d+)?", dev_out),
+                                  re.findall(r"\b(\d+) of (\d+) steps", dev_out)))
         if prog in ("gate_real", "version_probe"):
             res["gates"].append(gate_physics(prog, r["argv"], dev_out))
     return res
@@ -1098,9 +1104,10 @@ def physics_text(res):
                      % (len(ph), sum(p["steps"] for p in ph), sum(p["rejected"] for p in ph),
                         passes / att if att else 0.0, max(p["max_passes"] for p in ph), sum(p["capped"] for p in ph),
                         flags, sum(p["calls"] for p in ph), sum(p["wall"] for p in ph)))
-    for ok, fail, every in res["dropin"]:
-        parts.append("check_dropin: %d ok, %d FAIL, %s" % (ok, fail, "every case passed" if every else
-                                                            "NOT every case passed"))
+    for ok, fail, last, became, steps in res["dropin"]:
+        parts.append("check_dropin: %d ok, %d FAIL, its last line %r%s%s" % (
+            ok, fail, last, "; bodies: %s" % ", ".join(became) if became else "",
+            "; held at %s steps" % ", ".join("%s of %s" % s for s in steps) if steps else ""))
     gates = res.get("gates", [])
     if gates:
         shown = gates if len(gates) <= 4 else gates[:2] + ["... %d more ..." % (len(gates) - 3)] + gates[-1:]
