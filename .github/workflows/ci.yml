@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 the cft-rebound contributors.
+#
+# CI for the CPU tiers (ROUND6.md, D6 and R2): the software backend only,
+# no GPU and no card, on Linux and on Windows.
+#
+#   every push and pull request   make check-quick, then the Python leg
+#   nightly, and by hand          make check-light, then the Python leg
+#
+# Each run starts with no gate cache, so every leg executes, and after
+# the tier tools/ci/check_tier_log.py reads the tier's own log: every
+# --leg line of the tier's recipe (read from the Makefile, never typed
+# here) executed, none was skipped, and each has its verdict. A green
+# exit code alone is not evidence here, because a quick tier skips a leg
+# whose inputs are unchanged and a skipped leg exits 0 too.
+#
+# `make check`, the full suite, stays a release gate run by hand.
+#
+# Nothing here needs a secret. Both pinned upstreams are public, and
+# `make third-party` fetches them at the commits third_party/MANIFEST
+# names, refusing any other.
+
+name: ci
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per ref and tier: a newer push supersedes a running one, except
+# on main, where every merge keeps its own result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'check-light' || 'check-quick' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  TIER: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'check-light' || 'check-quick' }}
+
+# Job timeouts, from the Windows job run on the desktop from a cold start
+# (round 6, R2; i5-12400F, shared): the whole check-quick job 1 h 45 min,
+# check-light's tier 1 h 18 min. A hosted runner's speed is unknown until
+# a run shows it, so each is about three times that: 315 and 240 minutes,
+# under GitHub's 360.
+jobs:
+  linux:
+    name: Linux (ubuntu-24.04, system gcc)
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 240 || 315 }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Python, at tools/ci/python-version
+        id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: tools/ci/python-version
+
+      - name: make third-party (the pins, from GitHub)
+        run: make third-party
+
+      - name: REBOUND's wheel, at the pin's release, and mpmath, from PyPI
+        env:
+          PYEXE: ${{ steps.py.outputs.python-path }}
+        run: |
+          echo "PY=$PYEXE" >> "$GITHUB_ENV"
+          bash tools/ci/rebound_wheel.sh "$PYEXE"
+
+      - name: The toolchain
+        run: |
+          set -x
+          command -v cc gcc g++ make git
+          cc -dumpmachine
+          gcc --version
+          g++ --version
+          make --version
+          git --version
+          git -C third_party/rebound config --show-origin --get core.autocrlf || echo "core.autocrlf: unset"
+          "$PY" --version
+          "$PY" -m pip show rebound mpmath
+          "$PY" tools/ci/line_endings.py
+
+      - name: make libcft (no -j)
+        run: make PYTHON="$PY" libcft
+
+      - name: make all programs wave-host
+        id: build
+        run: make PYTHON="$PY" all programs wave-host
+
+      - name: The legs of ${{ env.TIER }}, from the Makefile; the gate cache is cold
+        run: |
+          mkdir -p build/ci
+          "$PY" tools/ci/check_tier_log.py --tier "$TIER" --before "build/ci/$TIER.start"
+
+      - name: make ${{ env.TIER }}
+        id: tier
+        run: |
+          set +e
+          make PYTHON="$PY" "$TIER" 2>&1 | tee "build/ci/$TIER.log"
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > "build/ci/$TIER.rc"
+          exit "$rc"
+
+      - name: Every leg of ${{ env.TIER }} ran, read from its log
+        if: ${{ always() && steps.tier.outcome != 'skipped' }}
+        run: >-
+          "$PY" tools/ci/check_tier_log.py --tier "$TIER" --log "build/ci/$TIER.log"
+          --start-file "build/ci/$TIER.start" --rc-file "build/ci/$TIER.rc"
+
+      - name: make gate-cache-report
+        if: ${{ always() && steps.tier.outcome != 'skipped' }}
+        run: make PYTHON="$PY" gate-cache-report 2>&1 | tee build/ci/gate-cache-report.log
+
+      - name: make python-lib check-python check-python-control
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: make PYTHON="$PY" python-lib check-python check-python-control 2>&1 | tee build/ci/python.log
+
+      - name: The logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-linux-${{ env.TIER }}
+          path: build/ci/
+          if-no-files-found: warn
+
+  windows:
+    name: Windows (windows-2022, MSYS2 MINGW64 gcc, CPython)
+    runs-on: windows-2022
+    timeout-minutes: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 240 || 315 }}
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Python, at tools/ci/python-version
+        id: py
+        uses: actions/setup-python@v5
+        with:
+          python-version-file: tools/ci/python-version
+
+      - name: MSYS2 MINGW64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            make
+            git
+            diffutils
+            mingw-w64-x86_64-gcc
+
+      # make's variables are CLAUDE.md's "Building on Windows": OS=Windows_NT,
+      # TMP and TEMP spelled out as the runner's Windows temp directory
+      # (a /tmp handed to a native child names MSYS2's own tmp), and PYTHON
+      # as the Windows CPython above, never MSYS2's.
+      #
+      # core.autocrlf: REBOUND's .gitattributes sets no eol, so a clone's
+      # line endings are the cloning git's, while REBOUND's Windows wheel
+      # ships src/rebound.h with CRLF. check-rebound-match reads CRLF as LF,
+      # so either clone builds. The setting is spelled out only to make the
+      # runner's clone deterministic, and false makes it LF: the case the
+      # desktop's Git for Windows (autocrlf true, a CRLF clone) does not
+      # take, and the one a byte comparison refused until round 6.
+      # tools/ci/line_endings.py prints both headers.
+      - name: make third-party (the pins, from GitHub)
+        env:
+          PYEXE: ${{ steps.py.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          echo "PY=$(cygpath -u "$PYEXE")" >> "$(cygpath -u "$GITHUB_ENV")"
+          echo "WINTEMP=$(cygpath -m "$RUNNER_TEMP")" >> "$(cygpath -u "$GITHUB_ENV")"
+          git config --global core.autocrlf false
+          make third-party
+
+      - name: REBOUND's wheel, at the pin's release, and mpmath, from PyPI
+        run: bash tools/ci/rebound_wheel.sh "$PY"
+
+      - name: The toolchain
+        run: |
+          set -x
+          command -v cc gcc g++ make git
+          cc -dumpmachine
+          gcc --version
+          g++ --version
+          make --version
+          git --version
+          git -C third_party/rebound config --show-origin --get core.autocrlf || echo "core.autocrlf: unset"
+          echo "TMP=TEMP=$WINTEMP PYTHON=$PY"
+          "$PY" --version
+          "$PY" -m pip show rebound mpmath
+          "$PY" tools/ci/line_endings.py
+
+      - name: make libcft (no -j)
+        run: make OS=Windows_NT TMP="$WINTEMP" TEMP="$WINTEMP" PYTHON="$PY" libcft
+
+      - name: make all programs wave-host
+        id: build
+        run: make OS=Windows_NT TMP="$WINTEMP" TEMP="$WINTEMP" PYTHON="$PY" all programs wave-host
+
+      - name: The legs of ${{ env.TIER }}, from the Makefile; the gate cache is cold
+        run: |
+          mkdir -p build/ci
+          "$PY" tools/ci/check_tier_log.py --tier "$TIER" --before "build/ci/$TIER.start"
+
+      - name: make ${{ env.TIER }}
+        id: tier
+        run: |
+          set +e
+          make OS=Windows_NT TMP="$WINTEMP" TEMP="$WINTEMP" PYTHON="$PY" "$TIER" 2>&1 | tee "build/ci/$TIER.log"
+          rc=${PIPESTATUS[0]}
+          echo "$rc" > "build/ci/$TIER.rc"
+          exit "$rc"
+
+      - name: Every leg of ${{ env.TIER }} ran, read from its log
+        if: ${{ always() && steps.tier.outcome != 'skipped' }}
+        run: >-
+          "$PY" tools/ci/check_tier_log.py --tier "$TIER" --log "build/ci/$TIER.log"
+          --start-file "build/ci/$TIER.start" --rc-file "build/ci/$TIER.rc"
+
+      - name: make gate-cache-report
+        if: ${{ always() && steps.tier.outcome != 'skipped' }}
+        run: |
+          set -o pipefail
+          make OS=Windows_NT TMP="$WINTEMP" TEMP="$WINTEMP" PYTHON="$PY" gate-cache-report 2>&1 | tee build/ci/gate-cache-report.log
+
+      - name: make python-lib check-python check-python-control
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          make OS=Windows_NT TMP="$WINTEMP" TEMP="$WINTEMP" PYTHON="$PY" python-lib check-python check-python-control 2>&1 | tee build/ci/python.log
+
+      - name: The logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-windows-${{ env.TIER }}
+          path: build/ci/
+          if-no-files-found: warn
