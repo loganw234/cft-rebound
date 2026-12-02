@@ -393,7 +393,19 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     struct ias15_engine_view w;
     ias15_engine_view(&w);
     if (st->x && st->x == w.x) return 1;             /* published: the engine's own */
-    if (!cft_ias15_holds_buffers(st)) return 1;      /* nothing was loaded */
+    if (!cft_ias15_holds_buffers(st)){
+        /* Nothing loaded: a simulation just made, or a save before its
+         * first step, which holds no wide state (REBOUND's interval and step
+         * snapshots take snapshot 0 so). The one check holds its format
+         * and version, and refuses a count with no blobs, as the other two
+         * load paths do (round 6, R7; item 6). */
+        char why[512];
+        if (cft_ias15_check_loaded(st, 0, why, sizeof why) != CFT_CHECK_OK){
+            refuse(r, "ias15_cft: %s", why);
+            return 0;
+        }
+        return 1;
+    }
     /* The negative control for tools/check_checkpoint.py. With this set,
      * the loaded state is deliberately NOT carried into the engine - the
      * exact defect gate_real found - so the checker can require its own

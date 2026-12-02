@@ -108,7 +108,9 @@ struct cft_archive_info {
      * written by a run that never removed a particle - and so for every
      * archive this project wrote before 2026-09-11, which is why the
      * family is optional on read rather than required. */
-    uint64_t hiwater_n_elem;   /* cft_hiwater_n_elem: 3*N_allocated */
+    uint64_t hiwater_n_elem;   /* cft_hiwater_n_elem: 3*N_allocated. 2^64-1 in a
+                                * save before the first step, which has no
+                                * mark yet (since 1.0; 0 before) */
     int      has_hiwater;      /* the field is NAMED, whatever its value.
                                 * A zero value and an absent field are
                                 * different facts: an appended snapshot is
@@ -177,6 +179,13 @@ int cft_archive_bind(struct reb_simulation *r);
  * before the change, and the first step takes the change, as the run that
  * saved it would have (since 1.0; at accurate = 1 such a save holds the
  * count after it).
+ * A snapshot saved before the first step - REBOUND's interval and step
+ * snapshots take snapshot 0 so - holds no wide state at all. It is
+ * restored as a simulation that has not stepped (CFT_ARCHIVE_EXACT), and
+ * its first step promotes the binary64 particles, as the run's own first
+ * step did; every snapshot appended to it loads as any other (since 1.0;
+ * before, it and every snapshot after it were refused). A state with
+ * some wide fields and not all is refused.
  * If it carries none, REBOUND's binary64 state - the particles, and
  * REBOUND's own IAS15 arrays when the archive was written by "ias15" -
  * is promoted into the wide arrays (CFT_ARCHIVE_PROMOTED).

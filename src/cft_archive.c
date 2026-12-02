@@ -865,6 +865,14 @@ int cft_archive_probe(const char *filename, int64_t snapshot,
                 out->blob_bytes = over.blob_bytes;
                 if (!over.blob_lengths_agree) out->blob_lengths_agree = 0;
             }
+            /* And the count is the larger of the two sides, as the alias
+             * and clock families' are. REBOUND's interval and step
+             * snapshots take snapshot 0 at their first heartbeat, before
+             * any step, when the state holds no blob; every later
+             * snapshot's diff then carries all fifty, as new fields.
+             * Until 1.0 this kept snapshot 0's count of none, and every
+             * such snapshot was refused (round 6, R7; item 6). */
+            if (over.n_blobs_seen > out->n_blobs_seen) out->n_blobs_seen = over.n_blobs_seen;
             /* The alias family. cft_hiwater_n_elem is a scalar like any
              * other and a diff omits it when it has not changed, so an
              * ABSENT field means "unchanged" while a field carrying 0
@@ -1032,6 +1040,19 @@ static enum cft_archive_status promote(struct reb_simulation *r, int want, cft_d
     return CFT_ARCHIVE_PROMOTED;
 }
 
+/* A libcft ABI other than this build's is said, and the state takes this
+ * build's: the wide values are IEEE formats and load unchanged, and the
+ * run that continues is this build's (round 6, R7, item 7). */
+static void abi_take_this_builds(struct reb_simulation *r, struct cft_ias15_state *s){
+    char now[32], why[512];
+    if (cft_ias15_abi_differs(s, now, sizeof now)){
+        cft_ias15_abi_sentence(s, now, why, sizeof why);
+        reb_simulation_warning(r, why);
+        memset(s->cft_abi, 0, sizeof s->cft_abi);
+        memcpy(s->cft_abi, now, strlen(now) < sizeof s->cft_abi ? strlen(now) : sizeof s->cft_abi - 1);
+    }
+}
+
 enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
                                                 const struct cft_archive_info *info,
                                                 int want_format, cft_device *dev){
@@ -1060,6 +1081,34 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
     /* The archive's own format version (round 6, R7, item 7) is held by
      * the one check below, on what the loader left in the state;
      * cft_archive_load() also refuses it from the probe, before loading. */
+
+    /* NO WIDE STATE AT ALL (round 6, R7; item 6, the lead's ruling of
+     * 2026-12-02): a save before the first step. REBOUND's interval and
+     * step snapshots take snapshot 0 so, at their first heartbeat. The
+     * state then holds its settings and not one wide field - no blob, no
+     * high-water array, no clock, no identity, a count of 0 and no mark -
+     * and that is a simulation that has not stepped. It is restored as
+     * one: the one check holds its format and version, and the first step
+     * promotes the loaded binary64 particles, as the run's own first step
+     * did. A state with some wide fields and not all, or a count with no
+     * blobs, is refused below and by the one check. */
+    if (!info->n_elem && !info->n_blobs_seen && !info->n_alias_blobs_seen && !info->n_clock_seen
+            && !info->identity_bytes && !cft_ias15_holds_buffers(s)
+            && (!info->hiwater_n_elem || info->hiwater_n_elem == (uint64_t)CFT_IAS15_HIWATER_ABSENT)){
+        char why[512];
+        s->n_elem = 0;
+        s->hiwater_n_elem = CFT_IAS15_HIWATER_ABSENT;   /* create()'s, until a step writes it */
+        const int ck = cft_ias15_check_loaded(s, 0, why, sizeof why);
+        if (ck != CFT_CHECK_OK){
+            fprintf(stderr, "cft-rebound: refusing the loaded state: %s\n", why);
+            return ck == CFT_CHECK_VERSION ? CFT_ARCHIVE_UNKNOWN_VERSION
+                 : ck == CFT_CHECK_LENGTH  ? CFT_ARCHIVE_COUNT_MISMATCH
+                 :                           CFT_ARCHIVE_BAD;
+        }
+        abi_take_this_builds(r, s);
+        s->provenance = CFT_PROV_EXACT;
+        return CFT_ARCHIVE_EXACT;
+    }
 
     size_t w = cft_format_size((cft_format)info->format);
     if (info->n_blobs_seen != CFT_N_BLOBS)            return CFT_ARCHIVE_COUNT_MISMATCH;
@@ -1213,18 +1262,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
      * VR7's B). */
     if (s->identity && s->identity_bytes) s->identity[s->identity_bytes - 1] = '\0';
     else{ cft_ias15_release(s, s->identity); s->identity = NULL; s->identity_bytes = 0; }
-    /* A libcft ABI other than this build's is said, and the state takes
-     * this build's: the wide values are IEEE formats and load unchanged,
-     * and the run that continues is this build's (round 6, R7, item 7). */
-    {
-        char now[32], why[512];
-        if (cft_ias15_abi_differs(s, now, sizeof now)){
-            cft_ias15_abi_sentence(s, now, why, sizeof why);
-            reb_simulation_warning(r, why);
-            memset(s->cft_abi, 0, sizeof s->cft_abi);
-            memcpy(s->cft_abi, now, strlen(now) < sizeof s->cft_abi ? strlen(now) : sizeof s->cft_abi - 1);
-        }
-    }
+    abi_take_this_builds(r, s);
     /* Last, so that it is about THIS load and not about the run that
      * wrote the file - whose own provenance arrived in the cft_ field
      * and has just been overwritten. cft_archive_probe() is where to

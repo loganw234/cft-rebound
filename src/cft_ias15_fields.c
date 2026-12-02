@@ -189,6 +189,18 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                  (unsigned)s->archive_version, (unsigned)CFT_ARCHIVE_VERSION);
         return CFT_CHECK_VERSION;
     }
+    /* No wide state at all: a simulation that has not stepped - one just
+     * made, or a save before its first step, as REBOUND's interval and step
+     * snapshots take snapshot 0. Its first step promotes the binary64
+     * particles, as the run's own first step did (round 6, R7; item 6). */
+    if (!s->n_elem && !cft_ias15_holds_buffers(s)
+            && (!s->hiwater_n_elem || s->hiwater_n_elem == CFT_IAS15_HIWATER_ABSENT))
+        return CFT_CHECK_OK;
+    if (s->n_elem && !cft_ias15_holds_buffers(s)){
+        snprintf(why, n, "the archive's cft_n_elem is %zu and it carries no wide field at all: the "
+                         "file is damaged.", s->n_elem);
+        return CFT_CHECK_LENGTH;
+    }
     if (!s->n_elem || s->n_elem % 3){
         snprintf(why, n, "the archive's cft_n_elem is %zu, which is not three coordinates a "
                          "body: the file is damaged.", s->n_elem);
