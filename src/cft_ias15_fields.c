@@ -161,9 +161,9 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
     for (int k = 0; k < CFT_N_BLOBS; k++){
         const size_t want = s->n_elem * w;
         if (!*BLOB_PTR(s, k) || s->blob_bytes[k] != want){
-            snprintf(why, n, "the archive's %s is %zu bytes, and %zu elements at %s take %zu: "
-                             "an archive saved above binary64 without cft_archive_bind() "
-                             "before 1.0 is short so, and cannot be resumed.",
+            snprintf(why, n, "the archive's %.32s is %zu bytes; %zu elements at %s take %zu. "
+                             "A save above binary64 without cft_archive_bind() before 1.0 is "
+                             "short so: it cannot be resumed.",
                      field_name_of(BLOB_OFF(k)), *BLOB_PTR(s, k) ? s->blob_bytes[k] : 0,
                      s->n_elem, fname(s->format), want);
             return CFT_CHECK_LENGTH;
@@ -183,9 +183,9 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
         for (int k = 0; k < CFT_N_ALIAS_BLOBS; k++){
             const size_t want = s->hiwater_n_elem * w;
             if (!*ALIAS_PTR(s, k) || s->alias_bytes[k] != want){
-                snprintf(why, n, "the archive's %s is %zu bytes, and its high-water mark of "
-                                 "%zu elements at %s takes %zu: an archive saved above binary64 "
-                                 "without cft_archive_bind() before 1.0 is short so.",
+                snprintf(why, n, "the archive's %.32s is %zu bytes; its high-water mark of "
+                                 "%zu elements at %s takes %zu. A save above binary64 without "
+                                 "cft_archive_bind() before 1.0 is short so.",
                          field_name_of(ALIAS_OFF(k)), *ALIAS_PTR(s, k) ? s->alias_bytes[k] : 0,
                          s->hiwater_n_elem, fname(s->format), want);
                 return CFT_CHECK_LENGTH;
@@ -200,7 +200,7 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
         for (int k = 0; seen && k < CFT_N_CLOCK_BLOBS; k++)
             if (!*CLOCK_PTR(s, k) || s->clock_field_bytes[k] != w){
                 snprintf(why, n, "the archive carries %d of the %d wide clock and step fields, "
-                                 "and %s is %zu bytes where %s takes %zu: the file is damaged.",
+                                 "and %.32s is %zu bytes where %s takes %zu: the file is damaged.",
                          seen, CFT_N_CLOCK_BLOBS, field_name_of(CLOCK_OFF(k)),
                          *CLOCK_PTR(s, k) ? s->clock_field_bytes[k] : 0, fname(s->format), w);
                 return CFT_CHECK_LENGTH;

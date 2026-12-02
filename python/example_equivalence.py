@@ -246,6 +246,63 @@ def python_api_case(lib, library):
     return ok
 
 
+# The refusals the engine makes when it opens, each from Python in a
+# process of its own, since a process opens the engine once (round 6, R7).
+# Until 1.0 each reached Python cut at REBOUND's store: 286 characters and
+# more for the missing artifact, 270 for the misspelt variable, 315 for
+# the forced route (VR3, MEASURED at b4df656).
+OPEN_REFUSALS = (
+    ("a missing artifact, its path 160 characters long",
+     {"CFT_REBOUND_ARTIFACT": "C:/" + "x" * 136 + "/no_such_image.xclbin"}, "names a device"),
+    ("a route variable spelt wrong", {"CFT_REBOUND_ROUTE_SCALR": "on"}, "is not one of the door's variables"),
+    ("a route forced on that the device does not publish",
+     {"CFT_REBOUND_HIDE_FEATURES": "scalar", "CFT_REBOUND_ROUTE_SCALAR": "on"}, "does not publish"),
+)
+OPEN_PROBE = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+import rebound, cft_rebound
+lib = cft_rebound.load(sys.argv[2])
+sim = rebound.Simulation()
+sim.integrator = "ias15_cft"
+sim.add(m=1.0)
+sim.add(m=1e-3, x=1.0, vy=1.0)
+try:
+    sim.steps(1)
+    print("NOT REFUSED")
+except RuntimeError as e:
+    print("REFUSED %d %s" % (len(str(e)), e))
+"""
+
+
+def open_refusals_case(library):
+    """Each of OPEN_REFUSALS refused, by its phrase, whole: shorter than
+    REBOUND's store keeps (REB_STRING_SIZE_MAX less 2, read from the
+    pinned rebound.h), so nothing was cut on the way to Python."""
+    import re
+    import subprocess
+    with open(os.path.join(ROOT, "third_party", "rebound", "src", "rebound.h"), encoding="utf-8") as f:
+        store = int(re.search(r"#define\s+REB_STRING_SIZE_MAX\s+(\d+)", f.read()).group(1)) - 2
+    print("\nthe engine's refusals at its open, from Python, each in a process of its own:")
+    ok = True
+    for what, env, phrase in OPEN_REFUSALS:
+        e = dict(os.environ)
+        for k in list(e):
+            if k.upper().startswith(("CFT_REBOUND_ROUTE_", "CFT_REBOUND_HIDE", "CFT_REBOUND_ARTIFACT")):
+                del e[k]
+        e.update(env)
+        p = subprocess.run([sys.executable, "-c", OPEN_PROBE, HERE, library], env=e,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        line = next((l for l in p.stdout.splitlines() if l.startswith(("REFUSED", "NOT REFUSED"))), "")
+        m = re.match(r"REFUSED (\d+) (.*)", line)
+        good = m is not None and phrase in m.group(2) and int(m.group(1)) < store
+        ok &= good
+        print("  %s %s: %s" % ("ok  " if good else "FAIL", what,
+                                "refused whole, %s of %d characters: %s" % (m.group(1), store, m.group(2))
+                                if m else (line or p.stderr.strip()[-300:])))
+    return ok
+
+
 def refusal_case(lib, G, bodies):
     """The drop-in's refusal, from Python (round 6, R3).
 
@@ -449,6 +506,8 @@ def main():
     refusal_ok = refusal_case(lib, G, bodies)
     # The same, for configure() and load() (round 6, R7, item 5).
     api_ok = python_api_case(lib, args.library)
+    # And the engine's refusals at its open, whole (round 6, R7).
+    api_ok = open_refusals_case(args.library) and api_ok
 
     # Then the checkpoint, from Python (round 6, R7): this script again,
     # once a format, each in a process of its own (the engine's format is
@@ -468,16 +527,22 @@ def main():
             cmd.append("--expect-checkpoint-differ")
         print("\nthe checkpoint at %s, in a process of its own%s:"
               % (fmt, " with CFT_REBOUND_NO_ADOPT=1" if args.expect_differ else ""), flush=True)
-        p = subprocess.run(cmd, env=env, stderr=subprocess.PIPE, text=True)
+        p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        sys.stdout.write(p.stdout)
+        sys.stdout.flush()
         sys.stderr.write(p.stderr)
         rc = p.returncode
         if args.expect_differ:
             # The hook acts aloud (round 6, R7, item 9): one line on stderr
-            # for the one load it discards, naming itself.
+            # for each load it discards, naming itself - one a resume the
+            # case printed, two a format (a fixed step and an adaptive one).
             said = p.stderr.count("cft-rebound: CFT_REBOUND_NO_ADOPT is set:")
-            print("  CFT_REBOUND_NO_ADOPT said so %d time%s on stderr%s" % (
-                said, "" if said == 1 else "s", "" if said == 1 else ", not once: FAIL"))
-            rc = rc or (said != 1)
+            loads = sum(1 for line in p.stdout.splitlines() if "saved at t = " in line)
+            good = loads > 0 and said == loads
+            print("  CFT_REBOUND_NO_ADOPT said so %d time%s on stderr, for %d resume%s%s" % (
+                said, "" if said == 1 else "s", loads, "" if loads == 1 else "s",
+                "" if good else ": FAIL, a hook says so once each time it acts"))
+            rc = rc or (not good)
         checkpoint_ok = checkpoint_ok and rc == 0
 
     def finish(rc):

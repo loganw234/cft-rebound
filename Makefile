@@ -936,6 +936,14 @@ CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE)
 IN_EXPORTS  := --input tools/check_exports.py $(patsubst %,--input %,$(wildcard python/*.py)) \
                $(patsubst %,--input %,$(PIC_OBJ))
 CHECK_EXPORTS := $(PYTHON) tools/check_exports.py --cc "$(CC)" --objects $(PIC_OBJ)
+# tools/check_refusals.py (round 6, R7): every message the drop-in can put
+# in REBOUND's store fits it whole at its widest. It reads the sources that
+# format them, the header with the integrator's name, and REBOUND's own
+# header for the store's size; it runs nothing.
+IN_REFUSALS := --input tools/check_refusals.py --input src/reb_integrator_cft.c --input src/ias15_cft.c \
+               --input src/cft_ias15_fields.c --input src/cft_archive.c --input include/cft_ias15.h \
+               --input $(REB)/rebound.h
+CHECK_REFUSALS := $(PYTHON) tools/check_refusals.py --rebound $(REB)
 
 # The pins, checked at build time and not only at fetch time: a clone
 # under third_party/ that is not at its MANIFEST commit fails every tier
@@ -951,6 +959,7 @@ check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(HS
 	$(GATE_CACHE) --leg check_version --mode full $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
 	$(GATE_CACHE) --leg check_headers --mode full $(IN_HEADERS) -- $(CHECK_HEADERS)
 	$(GATE_CACHE) --leg check_exports --mode full $(IN_EXPORTS) -- $(CHECK_EXPORTS)
+	$(GATE_CACHE) --leg check_refusals --mode full $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE)
 	$(GATE_CACHE) --leg check_dropin_wide --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide
 	$(GATE_CACHE) --leg check_dropin_wide256 --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide256
@@ -992,6 +1001,7 @@ check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg check_version --mode quick $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
 	$(GATE_CACHE) --leg check_headers --mode quick $(IN_HEADERS) -- $(CHECK_HEADERS)
 	$(GATE_CACHE) --leg check_exports --mode quick $(IN_EXPORTS) -- $(CHECK_EXPORTS)
+	$(GATE_CACHE) --leg check_refusals --mode quick $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE)
 	$(GATE_CACHE) --leg check_dropin_wide --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide
 	$(GATE_CACHE) --leg check_dropin_wide256 --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide256
@@ -1036,6 +1046,7 @@ check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg check_version --mode quick $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
 	$(GATE_CACHE) --leg check_headers --mode quick $(IN_HEADERS) -- $(CHECK_HEADERS)
 	$(GATE_CACHE) --leg check_exports --mode quick $(IN_EXPORTS) -- $(CHECK_EXPORTS)
+	$(GATE_CACHE) --leg check_refusals --mode quick $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin_light --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --light
 	$(GATE_CACHE) --leg check_dropin_wide_light --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide --light
 	$(GATE_CACHE) --leg check_dropin_wide256 --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide256

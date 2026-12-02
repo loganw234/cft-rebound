@@ -478,11 +478,9 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
             ias15_engine_alias_view(&av, 1);
             if (!av.flat[0] || av.n_elem < 7 * hi3 || av.elem_size != width
                     || mark > ias15_engine_capacity()){
-                refuse(r, "ias15_cft: the archive was written by a run whose high-water "
-                          "particle count was %zu and this engine is allocated for %zu. "
-                          "The arrays REBOUND re-reads across a particle count change are "
-                          "sized by that mark, so they cannot be restored into a smaller "
-                          "engine; call cft_ias15_reserve(%zu) before the first step.",
+                refuse(r, "ias15_cft: the archive's high-water mark is %zu particles, and this "
+                          "engine holds %zu; the arrays REBOUND re-reads at a count change need "
+                          "the mark. Call cft_ias15_reserve(%zu) before the first step.",
                        mark, ias15_engine_capacity(), mark);
                 return 0;
             }
@@ -665,8 +663,12 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
             return 0;
         }
         if (orc != 0){
-            refuse(r, "ias15_cft: cft_open(%s) failed: %s",
-                   art ? art : "software backend", cft_last_error());
+            /* libcft's own sentence names the artifact first ("cft_open:
+             * <artifact> names a device, and ..."), so the shim adds no
+             * copy of the path; past the store's length it is cut here,
+             * and marked, rather than by REBOUND (round 6, R7). */
+            const char *why = cft_last_error() ? cft_last_error() : "";
+            refuse(r, "ias15_cft: %.239s%s", why, strlen(why) > 239 ? "..." : "");
             return 0;
         }
         int shift = pc_tol_shift;

@@ -152,6 +152,18 @@ static cft_format  F;
  * is no stderr to own. */
 static char eng_err[640];
 
+/* A path or a user's word in a sentence, so that the sentence fits
+ * REBOUND's message store whole at any length (round 6, R7): a path's
+ * last characters, which name the file, after "..." when it is longer;
+ * tools/check_refusals.py holds every sentence to the store at its
+ * widest. The text goes into the sentence as "%s%.NNs" with
+ * cut_mark(p, NN) and cut_tail(p, NN). */
+static const char *cut_mark(const char *p, size_t nn){ return p && strlen(p) > nn ? "..." : ""; }
+static const char *cut_tail(const char *p, size_t nn){
+    const size_t l = p ? strlen(p) : 0;
+    return !p ? "" : l > nn ? p + (l - nn) : p;
+}
+
 static int engine_check_format(const char *artifact){
     cft_caps c;
     char have[64] = "";
@@ -159,8 +171,9 @@ static int engine_check_format(const char *artifact){
     memset(&c, 0, sizeof c);
     c.struct_size = sizeof c;
     if (cft_get_caps(dev, &c) != CFT_OK){
-        snprintf(eng_err, sizeof eng_err, "cft_get_caps(%s) failed: %s",
-                 artifact ? artifact : "software backend", cft_last_error());
+        const char *a = artifact ? artifact : "the software backend";
+        snprintf(eng_err, sizeof eng_err, "cft_get_caps() failed on %s%.48s: %.160s",
+                 cut_mark(a, 48), cut_tail(a, 48), cft_last_error());
         return -1;
     }
     if (cft_supports(dev, CFT_FMA, F)) return 0;
@@ -170,15 +183,19 @@ static int engine_check_format(const char *artifact){
             snprintf(have + l, sizeof have - l, "%s%s", l ? " " : "",
                      cft_format_name((cft_format)f));
         }
-    snprintf(eng_err, sizeof eng_err,
-             "%s carries %s (CAPS[3:0] = 0x%x, %u tile%s, contract 0x%08x) and this run asked "
-             "for %s. The image publishes what it implements and libcft refuses the rest "
-             "before a byte is issued, so nothing was computed. Run at a format the image "
-             "carries, or point CFT_REBOUND_ARTIFACT at an image that carries %s "
-             "(docs/BITSTREAM.md).",
-             artifact ? artifact : "the software backend", have[0] ? have : "no format",
-             (unsigned)(c.format_mask & 0xFu), (unsigned)c.tiles, c.tiles == 1 ? "" : "s",
-             (unsigned)c.device_version, cft_format_name(F), cft_format_name(F));
+    /* The image's caps, tiles and contract are --probe's to print; the
+     * sentence says what it carries, what was asked, and what to do, in
+     * REBOUND's message store whole (round 6, R7). "and this run asked
+     * for" stays word for word: hw/cardday-round3.sh greps for it. */
+    {
+        const char *a = artifact ? artifact : "the software backend";
+        snprintf(eng_err, sizeof eng_err,
+                 "%s%.40s carries %.24s and this run asked for %s, so nothing was computed. "
+                 "Run at a format it carries, or on an image that carries %s; `ias15_cft "
+                 "--probe` lists an image's formats.",
+                 cut_mark(a, 40), cut_tail(a, 40), have[0] ? have : "no format",
+                 cft_format_name(F), cft_format_name(F));
+    }
     return -1;
 }
 
@@ -282,7 +299,8 @@ static int engine_routes(const char *artifact){
     memset(&c, 0, sizeof c);
     c.struct_size = sizeof c;
     if (cft_get_caps(dev, &c) != CFT_OK){
-        snprintf(eng_err, sizeof eng_err, "cft_get_caps(%s) failed: %s", dname, cft_last_error());
+        snprintf(eng_err, sizeof eng_err, "cft_get_caps() failed on %s%.48s: %.160s",
+                 cut_mark(dname, 48), cut_tail(dname, 48), cft_last_error());
         return -1;
     }
     /* A variable that looks like one of the door's but is not is refused
@@ -308,9 +326,12 @@ static int engine_routes(const char *artifact){
             for (r = 0; q == 0 && r < N_ROUTES; r++)
                 if (strlen(route_def[r].env) == l && !strncmp(*e, route_def[r].env, l)) known = 1;
             if (!known){
-                snprintf(eng_err, sizeof eng_err, "%.*s is not one of the door's variables, which are %s, "
-                         "plus CFT_REBOUND_HIDE_FEATURES; a name must match exactly, case included",
-                         (int)l, *e, route_list(1));
+                char nm[48];
+                snprintf(nm, sizeof nm, "%.*s", (int)(l < sizeof nm - 1 ? l : sizeof nm - 1), *e);
+                snprintf(eng_err, sizeof eng_err, "%.47s%s is not one of the door's variables: "
+                         "CFT_REBOUND_ROUTE_ and a route in capitals (%s), or CFT_REBOUND_HIDE_FEATURES, "
+                         "exactly, case included",
+                         nm, l > sizeof nm - 1 ? "..." : "", route_list(0));
                 return -1;
             }
         }
@@ -321,8 +342,10 @@ static int engine_routes(const char *artifact){
         for (r = 0; r < N_ROUTES; r++)
             if (strlen(route_def[r].name) == l && !strncmp(p, route_def[r].name, l)) break;
         if (l && r == N_ROUTES){
-            snprintf(eng_err, sizeof eng_err, "CFT_REBOUND_HIDE_FEATURES names \"%.*s\", which is not a "
-                     "route: the routes are %s", (int)l, p, route_list(0));
+            char nm[48];
+            snprintf(nm, sizeof nm, "%.*s", (int)(l < sizeof nm - 1 ? l : sizeof nm - 1), p);
+            snprintf(eng_err, sizeof eng_err, "CFT_REBOUND_HIDE_FEATURES names \"%.47s%s\", which is not a "
+                     "route: the routes are %s", nm, l > sizeof nm - 1 ? "..." : "", route_list(0));
             return -1;
         }
         if (l) hidden |= route_def[r].bit;
@@ -341,15 +364,16 @@ static int engine_routes(const char *artifact){
             route_on[r] = 0; route_by[r] = "forced";
         }else if (!strcmp(want, "on")){
             if (!route_have[r]){
-                snprintf(eng_err, sizeof eng_err, "%s=on asks for the %s route, and %s does not publish %s%s. "
-                         "Refused rather than run by the route it would otherwise take, which gives the "
-                         "same bits but is not what was asked for.", route_def[r].env, route_def[r].name,
-                         dname, route_def[r].bit_name, hid ? " (it is hidden by CFT_REBOUND_HIDE_FEATURES)" : "");
+                snprintf(eng_err, sizeof eng_err, "%s=on asks for the %s route, and %s%.32s does not publish %s%s. "
+                         "Refused, as the other route was not asked for.",
+                         route_def[r].env, route_def[r].name, cut_mark(dname, 32), cut_tail(dname, 32),
+                         route_def[r].bit_name, hid ? " (hidden)" : "");
                 return -1;
             }
             route_on[r] = 1; route_by[r] = "forced";
         }else{
-            snprintf(eng_err, sizeof eng_err, "%s=%s: expected on, off or auto", route_def[r].env, want);
+            snprintf(eng_err, sizeof eng_err, "%s=%.47s%s: expected on, off or auto", route_def[r].env, want,
+                     strlen(want) > 47 ? "..." : "");
             return -1;
         }
     }
@@ -1965,15 +1989,17 @@ static int corrector_open(const char *artifact){
     st = corrector_load();
     if (st == CFT_OK) return 0;
     prog_normalabs = NULL;
-    if (!corrector_image())
+    if (!corrector_image()){
         snprintf(eng_err, sizeof eng_err, "the reduce_seg route is on (by=%s), and this build carries no normalabs-%s "
                  "image for the corrector's exit test (normalabs_images.h)", route_by[ROUTE_REDUCE_SEG], cft_format_name(F));
-    else
-        snprintf(eng_err, sizeof eng_err, "the reduce_seg route is on (by=%s), and %s refuses the program the corrector's "
-                 "exit test runs there, cft-fp256's normalabs-%s: %s (%s). "
-                 "CFT_REBOUND_ROUTE_REDUCE_SEG=off takes today's route, which needs no program.",
-                 route_by[ROUTE_REDUCE_SEG], artifact ? artifact : "the software backend", cft_format_name(F),
+    }else{
+        const char *a = artifact ? artifact : "the software backend";
+        snprintf(eng_err, sizeof eng_err, "the reduce_seg route is on (by=%s), and %s%.24s refuses the "
+                 "corrector's program normalabs-%s: %.24s (%.40s). CFT_REBOUND_ROUTE_REDUCE_SEG=off "
+                 "needs none.",
+                 route_by[ROUTE_REDUCE_SEG], cut_mark(a, 24), cut_tail(a, 24), cft_format_name(F),
                  cft_strerror(st), cft_last_error());
+    }
     return -1;
 }
 
@@ -4966,17 +4992,10 @@ uint32_t ias15_engine_flags(void){ return flags_union; }
 unsigned long long ias15_engine_calls(void){ return ncalls; }
 uint64_t ias15_engine_constants_digest(void){ return eng_digest; }
 
-/* What the producer says it ran on, for the archive (ROUND3.md, P3).
- * The image is -1 where the device refused to name it, which the
- * software backend and a remote handle always do. */
-const char *ias15_engine_build_id(void){ return eng_build_id ? eng_build_id : "unknown"; }
-int ias15_engine_image_digest(unsigned char sha256[32], unsigned long long *image_bytes, uint32_t *version){
-    if (!eng_have_image) return -1;
-    memcpy(sha256, eng_image.sha256, 32);
-    if (image_bytes) *image_bytes = (unsigned long long)eng_image.image_bytes;
-    if (version) *version = eng_image.version;
-    return 0;
-}
+/* What the producer says it ran on is ias15_engine_identity()'s, below:
+ * the build id and the image's digest went into the one formatter in
+ * round 6 (R1), and the two getters that handed them out one at a time
+ * went in R7, with nothing left calling them. */
 /* Which route each of the door's families took, and how often, so that
  * the library half's gates can see a fallback as the program's trailer
  * does (V0, 2026-10-31). Returns -1 past the last route. */

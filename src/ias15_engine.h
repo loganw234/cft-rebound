@@ -333,14 +333,6 @@ uint32_t           ias15_engine_flags(void);       /* the OR of every operation'
 unsigned long long ias15_engine_calls(void);
 unsigned long long ias15_engine_max_exceeded(void);
 uint64_t           ias15_engine_constants_digest(void);
-/* What the producer says it ran on, read once at open. The first is
- * cft_build_id(), verbatim. The second fills the device image's SHA-256
- * and returns 0, or returns -1 where the device refused to name it (the
- * software backend and a remote handle always do). */
-const char        *ias15_engine_build_id(void);
-int                ias15_engine_image_digest(unsigned char sha256[32],
-                                             unsigned long long *image_bytes,
-                                             uint32_t *version);
 /* THE IDENTITY, formatted once for both entry points (round 6, R1): the
  * words the standalone record prints after `# identity `, and the
  * drop-in's state->identity, which the archive carries as cft_identity.
