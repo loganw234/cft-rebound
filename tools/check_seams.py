@@ -310,29 +310,6 @@ def main():
         allok &= ok
         print("  %s %s" % ("ok  " if ok else "FAIL", text))
 
-    # The routes the artifact publishes, from an unforced run's own route
-    # lines: a route a device does not publish says by=absent there, where
-    # the software backend, which publishes all four, says by=opt_in. Forced
-    # on, such a route is refused by name, which is held here instead of its
-    # crossings and replays; nothing changes where every route is published
-    # (round 6, G1; P1's open note, entry 55).
-    global ROUTES, OPT_IN
-    look = [cft, "--format", "fp64", "--problem", os.path.join(root, "data", "problems", "kepler.txt"), "--dt",
-            "0.01", "--steps", "4", "--sample", "4", "--quiet"]
-    seen = program(look)
-    absent = sorted(g for g, r in seen["routes"].items() if r[1] == "absent")
-    if seen["rc"] or not seen["routes"]:
-        verdict(False, "an unforced run, read for the routes the artifact publishes, gave rc %d and %d route line(s): %s"
-                % (seen["rc"], len(seen["routes"]), seen["err"].strip()[-200:]))
-    for g in absent:
-        p = subprocess.run(look, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=root,
-                           env=dict(os.environ, **{door_var(g): "on"}))
-        verdict(p.returncode != 0 and "does not publish" in p.stderr,
-                "%s: by=absent, the artifact does not publish it; forced on, refused by name (rc %d): %s; its "
-                "crossings and replays set aside" % (g, p.returncode, p.stderr.strip().splitlines()[-1:]))
-    ROUTES = [g for g in ROUTES if g not in absent]
-    OPT_IN = tuple(g for g in OPT_IN if g not in absent)
-
     with tempfile.TemporaryDirectory(prefix="cft_seams_") as wd, ThreadPoolExecutor(max_workers=JOBS) as pool:
         ens = os.path.join(wd, "outer4.txt")
         rc = subprocess.run([sys.executable, os.path.join(here, "make_ensemble.py"),
