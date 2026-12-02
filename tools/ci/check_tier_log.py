@@ -16,7 +16,9 @@ on through blank lines and column-0 comments, with backslash
 continuations joined. A leg added to the recipe is counted by the next
 run without this file changing. Anything it cannot read - a leg name
 made of a variable, a second recipe for the tier, no recipe at all - is
-refused by name rather than guessed at.
+refused by name rather than guessed at. So is a leg listed twice in one
+recipe: gate_cache.py keeps one stamp a leg name, so one pass would
+stand for both lines.
 
 WHAT IT CHECKS, PER LEG
 -----------------------
@@ -34,12 +36,32 @@ WHAT IT CHECKS, PER LEG
             stamp is written only when the leg's command returned 0, and
             a failure removes it. CI starts every run with no gate cache
             (--before refuses otherwise), so each row was written by this
-            run, and with --start-file a row from before the run is
-            refused too.
+            run, and a row older than --start-file is refused too.
 
 A leg that ran, passed and printed nothing at all is refused too: every
 gate here states its verdict in words, and silence is how a leg whose
 command became a no-op would look.
+
+IT NEVER PASSES WITHOUT ITS TWO WITNESSES
+-----------------------------------------
+--log needs --start-file, the time --before wrote, and --rc-file, make's
+exit status. A missing, empty or unreadable start file, or one that does
+not hold a time, fails the check: without it no stamp can be dated to
+this run. A missing, empty or unreadable rc file fails it too, and so
+does any status but 0. A tier whose make failed never passes, whatever
+stamps the log shows.
+
+NOT THE KEYS
+------------
+A report row's 12-digit key is printed and not compared with anything.
+Within a CI run it cannot belong to another command: the cache starts
+empty, a stamp is named by its leg, a tier runs each leg once (a second
+listing is refused above), and a row older than the start file is
+refused. Recomputing a key from the log would not be faithful either. On
+Windows make echoes `/c/.../python.exe` after `--`, while gate_cache.py,
+a native program, received `C:/.../python.exe` from MSYS2 and keyed on
+that (measured on the desktop, 2026-12-01: build/.gate-cache/
+constants.json's cmd against make's echo of the same line).
 
 It prints a table - each leg, what it took (from consecutive stamps)
 and its own last line, for a reader - then the count line, e.g.
@@ -54,10 +76,11 @@ recipe line it points at.
 
     check_tier_log.py --tier T [--makefile M] --list
     check_tier_log.py --tier T [--makefile M] --before START_FILE
-        print the legs, refuse a gate cache that already holds a stamp
-        (CI keeps no cache across runs), and write the start time
+        print the legs, refuse a gate cache that holds anything at all
+        (CI keeps no cache across runs, and on Windows gate_cache.py
+        opens constants.JSON as constants.json), and write the start time
     check_tier_log.py --tier T [--makefile M] --log LOG
-        [--start-file START_FILE] [--rc-file RC_FILE]
+        --start-file START_FILE --rc-file RC_FILE
         the three checks
 """
 import argparse
@@ -123,6 +146,7 @@ def recipe(text, target):
 def tier_legs(text, tier):
     """[(name, mode, makefile line)] in recipe order."""
     legs = []
+    seen = {}
     for n, line in recipe(text, tier):
         names = re.findall(r"(?:^|\s)--leg\s+(\S+)", line)
         if not names:
@@ -132,6 +156,11 @@ def tier_legs(text, tier):
         name = names[0]
         if "$" in name:
             raise Refused("Makefile:%d: the leg name %r is not a literal" % (n, name))
+        if name in seen:
+            raise Refused("the leg %s is in the recipe of %s twice, at Makefile:%d and Makefile:%d: "
+                          "gate_cache.py keeps one stamp a leg name, so one pass would stand for both"
+                          % (name, tier, seen[name], n))
+        seen[name] = n
         mode = re.search(r"(?:^|\s)--mode\s+(\S+)", line)
         legs.append((name, mode.group(1) if mode else "?", n))
     if not legs:
@@ -232,6 +261,23 @@ def hms(seconds):
     return "%d:%02d:%02d" % (s // 3600, s % 3600 // 60, s % 60)
 
 
+def witness(path, what, fails):
+    """The stripped text of a file the check rests on, or None with a FAIL
+    appended: not given, missing, unreadable or empty all count as absent."""
+    if not path:
+        fails.append("%s was not given" % what)
+        return None
+    try:
+        text = read(path).strip()
+    except OSError as e:
+        fails.append("%s %s cannot be read: %s" % (what, path, e.strerror or e))
+        return None
+    if not text:
+        fails.append("%s %s is empty" % (what, path))
+        return None
+    return text
+
+
 def annotate(msg):
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print("::error title=check_tier_log::%s" % msg.replace("%", "%25").replace("\n", "%0A"))
@@ -243,16 +289,32 @@ def check(args, text, legs):
     with open(args.log, encoding="utf-8", errors="replace") as f:
         lines = f.read().splitlines()
     runs, skips, report, make_err = parse_log(lines, skip_rx)
-    start = None
-    if args.start_file:
-        start = read(args.start_file).strip()
+    fails = []
+    # The two witnesses. Each must be there and say something; a bad one
+    # is a FAIL of its own, so the check never passes without both.
+    start = witness(args.start_file, "the start file", fails)
+    if start is not None:
+        try:
+            time.strptime(start, tfmt)
+        except ValueError:
+            fails.append("the start file %s holds %r, not a time in gate_cache.py's form %r"
+                         % (args.start_file, start[:40], tfmt))
+            start = None
+    if start is None:
+        fails.append("without a start time no stamp can be dated to this run")
     rc = None
-    if args.rc_file and os.path.isfile(args.rc_file):
-        rc = read(args.rc_file).strip()
+    rc_text = witness(args.rc_file, "the rc file", fails)
+    if rc_text is not None:
+        if re.match(r"^-?\d+$", rc_text):
+            rc = int(rc_text)
+        else:
+            fails.append("the rc file %s holds %r, not make's exit status" % (args.rc_file, rc_text[:40]))
+    if rc is not None and rc != 0:
+        fails.append("make exited %d%s, and a tier whose make failed never passes"
+                     % (rc, "" if make_err else " with no `make: ***` line in the log"))
 
     names = [l[0] for l in legs]
     listed = set(names)
-    fails = []
     ran = {}
     for name, n in runs:
         if name in ran:
@@ -341,8 +403,8 @@ def check(args, text, legs):
                 why = "make stopped on it: %s" % stopped_on[1][4].strip()
             elif name == last_ran and not report:
                 why += "; it is the last leg make started"
-                if rc not in (None, "0"):
-                    why += ", and make exited %s" % rc
+                if rc not in (None, 0):
+                    why += ", and make exited %d" % rc
             fails.append("%s: executed, and no verdict: %s" % (name, why))
         elif not words:
             fails.append("%s: executed and printed nothing; every gate states its verdict" % name)
@@ -355,8 +417,6 @@ def check(args, text, legs):
             fails.append("the report says %d leg(s) recorded and lists %d rows" % (report[0], len(rows)))
     if make_err and not stopped_on[0]:
         fails.append("make stopped outside the legs: %s" % make_err[4].strip())
-    if rc not in (None, "0") and not make_err:
-        fails.append("make exited %s with no `make: ***` line in the log" % rc)
 
     count = "%s: %d legs listed, %d executed, %d skipped" % (args.tier, len(legs), n_exec, n_skip)
     print(count)
@@ -382,14 +442,24 @@ def before(args, text, legs):
     cdir, script = gate_cache_setup(text)
     _, _, tfmt = gate_cache_formats(os.path.join(args.root, script))
     path = os.path.join(args.root, cdir)
-    stamps = sorted(f for f in os.listdir(path) if f.endswith(".json")) if os.path.isdir(path) else []
-    if stamps:
-        msg = ("the gate cache %s already holds %d stamp(s) (%s): CI keeps no cache across runs, "
-               "so every leg must execute" % (cdir, len(stamps), ", ".join(stamps)))
+    # Anything at all, not only "*.json": a name's case means nothing to
+    # NTFS, and gate_cache.py opens constants.JSON as the stamp for the leg
+    # constants (VR2, measured 2026-12-01).
+    msg = None
+    if os.path.exists(path) and not os.path.isdir(path):
+        msg = "the gate cache %s is a file, not a directory" % cdir
+    elif os.path.isdir(path) and os.listdir(path):
+        held = sorted(os.listdir(path))
+        stamps = [f for f in held if f.lower().endswith(".json")]
+        msg = ("the gate cache %s is not empty: it holds %s. CI keeps no cache across runs, so every leg "
+               "must execute%s" % (cdir, ", ".join(held),
+                                   "; gate_cache.py would read %s as stamps, whatever their case"
+                                   % ", ".join(stamps) if stamps else ""))
+    if msg:
         print("FAIL: " + msg)
         annotate(msg)
         return 1
-    print("gate cache %s: no stamp, so every leg of %s executes" % (cdir, args.tier))
+    print("gate cache %s: empty, so every leg of %s executes" % (cdir, args.tier))
     with open(args.before, "w", encoding="utf-8") as f:
         f.write(time.strftime(tfmt) + "\n")
     return 0
@@ -404,8 +474,8 @@ def main():
     g.add_argument("--list", action="store_true", help="print the legs and exit")
     g.add_argument("--before", metavar="START_FILE", help="refuse a warm gate cache; write the start time")
     g.add_argument("--log", help="the tier's log, as make printed it")
-    ap.add_argument("--start-file", help="what --before wrote")
-    ap.add_argument("--rc-file", help="a file holding make's exit status")
+    ap.add_argument("--start-file", help="what --before wrote; --log fails without it")
+    ap.add_argument("--rc-file", help="a file holding make's exit status; --log fails without it")
     args = ap.parse_args()
     mk = args.makefile or os.path.join(args.root, "Makefile")
     try:
