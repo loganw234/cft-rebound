@@ -1987,15 +1987,19 @@ def python_leg(leg, cmds, build, work, art, probe_line, env_dev, env_sw, standin
             with open(os.path.join(base, "%d-%s.json" % (k, side[:3] if side == "device" else "sw")), "w") as f:
                 json.dump({"target": target, "words": words, "rc": r[0], "out": r[1], "err": r[2],
                            "seconds": r[3]}, f)
-        ok, text, detail, facts = py_analyse(art, probe_line, dev[:3] + (py_records(dd),), sw[:3] + (py_records(ds),))
+        dv, sv = dev[:3] + (py_records(dd),), sw[:3] + (py_records(ds),)
+        ok, text, detail, facts = py_analyse(art, probe_line, dv, sv)
         oks &= ok
-        texts.append("%s (%s): %s" % (target, " ".join(w for w in words[1:2]), text))
+        # the physics beside the bits: what the command itself concluded
+        said = [l.strip() for l in dev[1].splitlines() if re.match(r"^(IDENTICAL|DIFFERS|REFUSAL OK)", l.strip())]
+        resumes = len(re.findall(r"^\s*ok\s+fp\d+, [^:]*: saved at t = ", dev[1], re.M))
+        texts.append("%s (%s): %s; it said: %s; %d checkpoint resume(s) as they must be" % (
+            target, " ".join(w for w in words[1:2]), text, " / ".join(s[:90] for s in said) or "nothing", resumes))
         details += ["%s: %s" % (target, x) for x in detail]
         total["calls"] += facts["calls"]
         total["on"] += facts["on"]
         if ok and not standin:
-            for i, fmt in py_values(dev[1]):
-                plants.append((target, words, dev[1], sw[1], i, fmt))
+            plants.append((target, dv, sv))
     log.close()
     return oks, texts, details, plants, total, time.time() - t0
 
@@ -2117,10 +2121,13 @@ def plant_leg(leg, d, probe_line, unpublished):
                     done_arch = True
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+    planted = sorted({w.split(":")[0] for w in where})
+    bare = [f for f in sorted(by) if f not in planted]
     verdict(caught > 0 and not missed,
             "%s: the planted differences, each alone in a copy of what the leg kept: %d of %d caught by name, at %s "
-            "(%s)" % (leg, caught, caught + len(missed), ", ".join(sorted(by)) or "no format",
-                      "; ".join(where) or "none"), missed)
+            "(%s)%s" % (leg, caught, caught + len(missed), ", ".join(planted) or "no format", "; ".join(where) or "none",
+                        "; at %s its replayed processes printed no value to plant" % ", ".join(bare) if bare else ""),
+            missed)
 
 
 def archive_file(r, label):
@@ -2152,31 +2159,36 @@ def field_offset(b, k):
     raise ValueError("no field %d" % k)
 
 
-def python_plants(plants):
+def python_plants(art, probe_line, plants):
     """The planted differences of the Python leg: at every format a
     command printed values for, its first and its last value line, each
-    planted alone in a copy of the device's stdout, each of which must be
-    caught naming its line."""
-    chosen = {}
-    for target, words, out, sout, i, fmt in plants:
-        chosen.setdefault((target, fmt), []).append((i, out, sout))
-    caught, missed, formats = 0, [], set()
-    for (target, fmt), rows in sorted(chosen.items()):
-        for i, out, sout in {rows[0][0]: rows[0], rows[-1][0]: rows[-1]}.values():
-            lines = out.splitlines()
-            got = plant_hex(lines[i])
-            planted = lines[:i] + [got[0]] + lines[i + 1:]
-            # the edit lands exactly once: one line differs, by one value
-            if sum(1 for a, b in zip(lines, planted) if a != b) != 1 or len(planted) != len(lines):
-                missed.append("%s %s line %d: the plant did not land exactly once" % (target, fmt, i + 1))
-                continue
-            fd = first_diff(planted, sout.splitlines())
-            if fd and fd[0] == i:
-                caught += 1
-                formats.add(fmt)
-            else:
-                missed.append("%s %s line %d (%s to %s): NOT caught" % (target, fmt, i + 1, got[1], got[2]))
-    return caught, missed, sorted(formats)
+    planted alone in a copy of the device run's stdout, each of which
+    py_analyse() - the leg's own verdict - must FAIL naming its line. plants:
+    [(target, the device run, the software run)], each run (rc, stdout,
+    stderr, records)."""
+    caught, missed, formats, where = 0, [], set(), []
+    for target, dv, sv in plants:
+        chosen = {}
+        for i, fmt in py_values(dv[1]):
+            chosen.setdefault(fmt, []).append(i)
+        for fmt, rows in sorted(chosen.items()):
+            for i in sorted({rows[0], rows[-1]}):
+                lines = dv[1].splitlines()
+                got = plant_hex(lines[i])
+                planted = lines[:i] + [got[0]] + lines[i + 1:]
+                # the edit lands exactly once: one line differs, by one value
+                if sum(1 for a, b in zip(lines, planted) if a != b) != 1 or len(planted) != len(lines):
+                    missed.append("%s %s line %d: the plant did not land exactly once" % (target, fmt, i + 1))
+                    continue
+                ok, _, detail, _ = py_analyse(art, probe_line, (dv[0], "\n".join(planted) + "\n", dv[2], dv[3]), sv)
+                if not ok and any(x.startswith("stdout line %d:" % (i + 1)) for x in detail):
+                    caught += 1
+                    formats.add(fmt)
+                    where.append("%s %s line %d (%s to %s)" % (target, fmt, i + 1, got[1], got[2]))
+                else:
+                    missed.append("%s %s line %d (%s to %s): NOT caught (%s)" % (target, fmt, i + 1, got[1], got[2],
+                                                                               "passed" if ok else detail[:1]))
+    return caught, missed, sorted(formats), where
 
 
 def expand(cmd, shadow_dir):
@@ -2320,15 +2332,16 @@ def reanalyse(d):
         for k in sorted({int(n.split("-")[0]) for n in pyruns}):
             dv = json.load(open(os.path.join(d, "%d-dev.json" % k)))
             sv = json.load(open(os.path.join(d, "%d-sw.json" % k)))
-            good, text, detail, _ = py_analyse(art, probe_line, (dv["rc"], dv["out"], dv["err"],
-                                                                 py_records(os.path.join(d, "%d-dev" % k))),
-                                               (sv["rc"], sv["out"], sv["err"], py_records(os.path.join(d, "%d-sw" % k))))
+            dr = (dv["rc"], dv["out"], dv["err"], py_records(os.path.join(d, "%d-dev" % k)))
+            sr = (sv["rc"], sv["out"], sv["err"], py_records(os.path.join(d, "%d-sw" % k)))
+            good, text, detail, _ = py_analyse(art, probe_line, dr, sr)
             ok &= good
             verdict(good, "%s, re-read, %s: %s" % (leg, dv["target"], text), detail)
-            plants += [(dv["target"], dv["words"], dv["out"], sv["out"], i, fmt) for i, fmt in py_values(dv["out"])]
-        caught, missed, fmts = python_plants(plants)
-        verdict(caught > 0 and not missed, "%s, re-read: the planted differences, %d of %d caught by name, at %s"
-                % (leg, caught, caught + len(missed), ", ".join(fmts) or "no format"), missed)
+            if good:
+                plants.append((dv["target"], dr, sr))
+        caught, missed, fmts, where = python_plants(art, probe_line, plants)
+        verdict(caught > 0 and not missed, "%s, re-read: the planted differences, %d of %d caught by name, at %s (%s)"
+                % (leg, caught, caught + len(missed), ", ".join(fmts) or "no format", "; ".join(where)), missed)
         print("RESULT: %s" % ("FAIL" if FAILS else "PASS"))
         return 1 if FAILS else 0
     text = read(os.path.join(work, leg + ".log")) or ""
@@ -2528,11 +2541,12 @@ def main():
                     details + ["device: %s" % probe_line])
             summary.append((leg, ok, secs))
             if ok:
-                caught, missed, fmts = python_plants(plants)
+                caught, missed, fmts, where = python_plants(art, probe_line, plants)
                 verdict(caught > 0 and not missed,
                         "%s: the planted differences, a hex digit of a value line, each alone in a copy of a command's "
-                        "stdout on the device: %d of %d caught by name, at %s" % (
-                            leg, caught, caught + len(missed), ", ".join(fmts) or "no format"), missed)
+                        "stdout on the device, each FAILing the leg's own verdict by its line: %d of %d caught, at %s "
+                        "(%s)" % (leg, caught, caught + len(missed), ", ".join(fmts) or "no format", "; ".join(where)),
+                        missed)
             continue
         cmd = expand(legs[(tier, leg)], shadow.dir)
         log = os.path.join(work, leg + ".log")
