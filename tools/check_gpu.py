@@ -2102,8 +2102,15 @@ def plant_leg(leg, d, probe_line, unpublished):
                     done_lines = True
                 if arch:
                     label, x, _ = arch[0]
-                    fields = [(k, s, nm, dt) for k, (s, nm, dt) in enumerate(archive_fields(x))
-                              if ".cft_" in nm and len(dt) >= 8 and nm.split(".cft_")[1][:1] in "xvgbe"]
+                    # the wide state's own arrays, by what the archive says of
+                    # itself: each cft_ field of cft_n_elem elements of the
+                    # format's width (not the scalars, not the high-water family)
+                    af = archive_fields(x)
+                    ne = [struct.unpack_from("<Q", dt)[0] for s, nm, dt in af if nm.endswith(".cft_n_elem") and len(dt) == 8]
+                    wd = [CFT_WIDTH.get(struct.unpack_from("<i", dt)[0], 0) for s, nm, dt in af
+                          if nm.endswith(".cft_format") and len(dt) >= 4]
+                    whole = ne[-1] * wd[-1] if ne and wd else -1
+                    fields = [(k, s, nm, dt) for k, (s, nm, dt) in enumerate(af) if ".cft_" in nm and len(dt) == whole]
                     if not fields:
                         continue
                     name = archive_file(r, label)
