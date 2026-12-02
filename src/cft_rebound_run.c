@@ -14,7 +14,7 @@
  *
  * IT IS STILL THE SUBPROCESS FORM, ON PURPOSE. ROADMAP parcel A landed
  * and the registration form exists - src/reb_integrator_cft.c,
- * src/cft_ias15.h, -lcft_ias15 - but this file was NOT rewritten as a
+ * include/cft_ias15.h, -lcft_ias15 - but this file was NOT rewritten as a
  * wrapper around it. The two are different products: there the engine
  * runs in the caller's address space and the wide state lives across
  * steps; here the caller keeps the engine out of its process and pays

@@ -68,7 +68,7 @@
 #      (the term itself is tools/check_zonal.py's). Its R = 1, J2 = 2^-10
 #      and J4 = 0 are synthetic: the case holds the line, not a planet.
 #   3. The body cap's refusal still holds one past it. The cap is read
-#      from src/ias15_limits.h, never typed here. (Its one force
+#      from include/cft_rebound_limits.h, never typed here. (Its one force
 #      evaluation, at the cap, on the routes against the elementwise
 #      reference, is --door-selftest's, held by tools/check_door.py.)
 #   4. --library: the drop-in's whole suite (check_dropin --light) with
@@ -448,11 +448,11 @@ def main():
     # 3. The body cap, and one past it.
     print("check_gravity: the body cap's refusal")
     cap = None
-    with open(os.path.join(root, "src", "ias15_limits.h")) as f:
-        m = re.search(r"^#define\s+CFT_MAX_BODIES\s+(\d+)", f.read(), re.M)
+    with open(os.path.join(root, "include", "cft_rebound_limits.h")) as f:
+        m = re.search(r"^#define\s+CFT_REBOUND_MAX_BODIES\s+(\d+)", f.read(), re.M)
         cap = int(m.group(1)) if m else None
     if cap is None:
-        verdict(False, "no #define CFT_MAX_BODIES in src/ias15_limits.h")
+        verdict(False, "no #define CFT_REBOUND_MAX_BODIES in include/cft_rebound_limits.h")
     else:
         past = os.path.join(scratch, "nbody%d.txt" % (cap + 1))
         if not os.path.exists(past):
@@ -460,7 +460,7 @@ def main():
                            stdout=subprocess.DEVNULL)
         rc, out, err = run([cft, "--format", "fp64", "--problem", past, "--steps", "1", "--quiet"])
         verdict(rc != 0 and ("outside 1..%d" % cap) in err,
-                "%d bodies, one past CFT_MAX_BODIES = %d, is refused by name (rc %d): %s"
+                "%d bodies, one past CFT_REBOUND_MAX_BODIES = %d, is refused by name (rc %d): %s"
                 % (cap + 1, cap, rc, err.strip()[-160:]))
 
     # 4. The library half on the new routes, forced on: the routes are

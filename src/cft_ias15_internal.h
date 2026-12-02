@@ -107,6 +107,26 @@ void cft_ias15_release_all(struct cft_ias15_state *s);
  * identity). */
 size_t cft_ias15_identity_take(uint64_t bytes, size_t cap, int *cut);
 
+/* ---- the shim's plumbing (src/reb_integrator_cft.c), not promised ---- */
+
+/* The callbacks. Internal since 1.0: cft_ias15_register() is the one way
+ * to register, and it is where the name is checked (item 8); handing
+ * these to reb_integrator_register() directly would be a second way past
+ * that check. */
+extern const struct reb_integrator cft_ias15_integrator;
+
+/* The predictor-corrector tolerance exponent: the loop stops under
+ * 1e-16 * 2^-shift. -1 (the default) means REBOUND's 1e-16 at binary64
+ * and the same number of ulps in the wider formats (53-p). A tuning knob
+ * that changes bits; nothing in the repository calls it. */
+void cft_ias15_set_pc_tol_shift(int shift);
+
+/* Diagnostics from the engine: the OR of the IEEE flags it has seen, and
+ * how many libcft calls it has made. Nothing outside the shim calls
+ * them. */
+uint32_t           cft_ias15_flags_seen(void);
+unsigned long long cft_ias15_library_calls(void);
+
 /* ---- the archive's own walkers and helpers (src/cft_archive.c) ------ */
 
 /* Check the shape of the descriptor list (names, widths, order, the

@@ -2,18 +2,19 @@
  *
  * cft-rebound: REBOUND's IAS15 at binary64, binary128 or binary256.
  *
- * This is the whole public surface. A REBOUND program adds two lines to
- * its build,
+ * This is the whole public surface of the subprocess API. A REBOUND
+ * program adds to its build the CFLAGS and LDLIBS lines `make install`
+ * prints for it, with the install's own paths in them: this install's
+ * include directory beside REBOUND's headers, and -lcft_rebound -lcft
+ * ahead of REBOUND's own library (round 6, R7, item 14; check_headers
+ * builds a program with exactly those lines). examples/Makefile is the
+ * same in a working makefile. Then it includes this header instead of
+ * (or as well as) rebound.h, and calls cft_rebound_steps() where it would
+ * have called reb_simulation_steps().
  *
- *     CFLAGS  += -I$(PREFIX)/include
- *     LDLIBS  += -L$(PREFIX)/lib -lcft_rebound -lcft
- *
- * where PREFIX is what `make install` was given (the default is
- * /usr/local). examples/Makefile is those two lines in a working
- * makefile.
- *
- * includes this header instead of (or as well as) rebound.h, and calls
- * cft_rebound_steps() where it would have called reb_simulation_steps().
+ * What this header promises (round 6, R7, item 1): all of it, with the
+ * version header it includes. cft_rebound_limits.h, installed beside it,
+ * holds the body cap.
  *
  *
  * WHICH FORM THIS IS
@@ -37,7 +38,7 @@
  *   call.** The registration form does not have this restriction,
  *   because there the state persists.
  *
- *   The registration form (src/cft_ias15.h). It LANDED - ROADMAP
+ *   The registration form (cft_ias15.h). It LANDED - ROADMAP
  *   parcel A - and it is a different header and a different library,
  *   not a change to this one. REBOUND accepts user-provided
  *   integrators, so the port is a struct reb_integrator whose wide
@@ -66,15 +67,21 @@
 #define CFT_REBOUND_H
 
 #include <stddef.h>
-#include "rebound.h"
+#include "cft_rebound_reb.h"       /* rebound.h, so that C++ compiles and links it */
 #include "cft_rebound_version.h"   /* CFT_REBOUND_VERSION, cft_rebound_version() */
+#include "cft_rebound_limits.h"    /* CFT_REBOUND_MAX_BODIES */
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /* The format the integration is carried in. The particles you get back
- * are binary64 whichever you choose. */
+ * are binary64 whichever you choose.
+ *
+ * THE TWO NUMBERINGS (round 6, R7, item 10). 0 is binary64, so a zeroed
+ * options struct is binary64. The drop-in and the archive use libcft's
+ * CFT_FP64 = 1, CFT_FP128 = 2, CFT_FP256 = 3 (cft_ias15.h). Convert by
+ * name: cft_ias15_format_code(cft_rebound_format_name(f)). */
 enum cft_rebound_format {
     CFT_REBOUND_FP64  = 0,   /* bit for bit REBOUND's own IAS15 */
     CFT_REBOUND_FP128 = 1,   /* the one that is usually worth having */
@@ -199,9 +206,9 @@ const char *cft_rebound_program_path(const struct cft_rebound_options *opt);
  * own header instead, because the drop-in needs rebound.h's integrator
  * types and this header's callers may not want them:
  *
- *     src/cft_ias15.h    cft_ias15_register(), struct cft_ias15_state,
+ *     cft_ias15.h        cft_ias15_register(), struct cft_ias15_state,
  *                        cft_ias15_configure(), cft_ias15_format_code()
- *     src/cft_archive.h  the Simulationarchive round trip
+ *     cft_archive.h      the Simulationarchive round trip
  *     -lcft_ias15        the library, beside -lcft_rebound
  *
  * There is no cft_rebound_register(); do not look for one.

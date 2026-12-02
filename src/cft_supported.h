@@ -39,10 +39,8 @@
 extern "C" {
 #endif
 
-/* The subprocess API's spelling of src/ias15_limits.h's cap, kept
- * because callers may have written it. One number, two names, no
- * second value to drift. */
-#define CFT_REBOUND_MAX_BODIES CFT_MAX_BODIES
+/* CFT_REBOUND_MAX_BODIES, the cap, is include/cft_rebound_limits.h's since
+ * round 6 (R7, item 3), and reaches this file through ias15_limits.h. */
 
 /* Which entry point a row applies to. They are not the same list:
  * the drop-in supports collisions and attached ODE sets that the

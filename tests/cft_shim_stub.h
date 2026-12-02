@@ -37,6 +37,7 @@
 
 #include "rebound.h"
 #include "cft_archive.h"
+#include "cft_ias15_internal.h"   /* the walkers, allocators and promotion helpers the stub uses */
 
 /* Register under CFT_IAS15_INTEGRATOR_NAME. Safe to call twice. */
 void cft_shim_register(void);
