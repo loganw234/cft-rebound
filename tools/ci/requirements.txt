@@ -1,0 +1,5 @@
+# What CI's Python installs from PyPI, wheels only (pip --only-binary=:all:),
+# beside REBOUND's wheel, whose version CI derives from the pinned clone
+# (tools/ci/rebound_wheel.sh). mpmath at the version every gate has been
+# measured with on the desktop (docs/VALIDATION.md entry 39).
+mpmath==1.3.0
