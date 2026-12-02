@@ -59,8 +59,6 @@ Round 6's VALIDATION entry is not yet written.
 - check-gpu's verdict reader reads `check_dropin --wide256`'s last line. It is held, with every run, to every last line the gates can print, read from their sources. (commit `c8bd309`; no entry yet)
 - Each leg check-gpu gained holds planted differences at every format it runs, each by the verdict the leg passes by, and `check_gpu.py --standin` runs a leg with one process on the software backend, which must fail it by name. (commits `c8bd309` and `a1acbb6`; no entry yet)
 - `gate_real` passes on `hip:N`. A GPU loads no device image, so its archives' identity is held to the software backend's words, where any artifact but the software backend's had been taken for a card's image. (commit `1a6c541`; no entry yet)
-- `check_seams` runs on a device that does not publish every route. Each route the artifact does not publish is held to its refusal by name, and its crossings and replays are set aside by name. Nothing changes on the software backend. (commit `9b6bd4b`; no entry yet)
-
 ## Before 1.0.0
 
 No version was published before 1.0.0. The history below runs newest first, by round and by each move of the cft-fp256 pin.
