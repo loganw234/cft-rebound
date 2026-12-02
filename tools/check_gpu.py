@@ -1805,6 +1805,7 @@ if _os.environ.get("CHECK_GPU_PYWITNESS") and _os.path.isdir(_os.environ["CHECK_
             try:
                 import ctypes
                 if _os.name == "nt":            # a desktop dry run: the loaded DLL by its name
+                    ctypes.windll.kernel32.GetModuleHandleW.restype = ctypes.c_void_p
                     h = ctypes.windll.kernel32.GetModuleHandleW("libcft_ias15.dll")
                     dll = ctypes.CDLL("libcft_ias15.dll", handle=h) if h else None
                     lib = "libcft_ias15.dll" if h else None
@@ -1906,9 +1907,8 @@ def py_analyse(art, probe_line, dev, sw):
         if bad:
             ok = False
             detail.append("%d process(es) %s: %s" % (len(bad), text, short(bad[0], 300)))
-    if not on:
-        ok = False
-        detail.append("no Python process of this command ran on the device")
+    # (a command whose processes open no engine, check_exports' among them,
+    # has none on the device; the leg as a whole must have some: python_leg())
     # the same processes in software, each with the same count of calls
     key = lambda r: tuple(r["argv"][1:])                     # the interpreter's own path aside
     dc, sc = {}, {}
@@ -2021,9 +2021,12 @@ def python_leg(leg, cmds, build, work, art, probe_line, env_dev, env_sw, standin
         details += ["%s: %s" % (target, x) for x in detail]
         total["calls"] += facts["calls"]
         total["on"] += facts["on"]
-        if ok and not standin:
+        if py_plantable(ok, detail, facts) and not standin:
             plants.append((target, dv, sv))
     log.close()
+    if total["on"] == 0:
+        oks = False
+        details.append("no Python process of the leg ran on the device")
     return oks, texts, details, plants, total, time.time() - t0
 
 
@@ -2187,6 +2190,16 @@ def field_offset(b, k):
             i += 12
             n += 1
     raise ValueError("no field %d" % k)
+
+
+def py_plantable(ok, detail, facts):
+    """Whether a command's planted differences mean something: some process
+    of it ran on the device, and its stdout is the software backend's byte
+    for byte, so that a plant is the only line that differs. A command that
+    fails for another cause alone is planted too, since the plant must still
+    be named by its line: check-python on a HIP build at a6f7b2f, whose rc
+    is 1 on both backends for a phrase its refusal case wants (round 6)."""
+    return ok or (facts["on"] > 0 and not any(x.startswith("stdout line ") for x in detail))
 
 
 def python_plants(art, probe_line, plants):
@@ -2362,17 +2375,19 @@ def reanalyse(d):
     if pyruns:
         # a Python leg (4b): each command's two runs, and its plants
         art = probe_line[len(DEVICE_LINE):].split(" = ")[0] if probe_line else ART[0]
-        plants, ok = [], True
+        plants, ok, on = [], True, 0
         for k in sorted({int(n.split("-")[0]) for n in pyruns}):
             dv = json.load(open(os.path.join(d, "%d-dev.json" % k)))
             sv = json.load(open(os.path.join(d, "%d-sw.json" % k)))
             dr = (dv["rc"], dv["out"], dv["err"], py_records(os.path.join(d, "%d-dev" % k)))
             sr = (sv["rc"], sv["out"], sv["err"], py_records(os.path.join(d, "%d-sw" % k)))
-            good, text, detail, _ = py_analyse(art, probe_line, dr, sr)
+            good, text, detail, facts = py_analyse(art, probe_line, dr, sr)
             ok &= good
-            verdict(good, "%s, re-read, %s: %s" % (leg, dv["target"], text), detail)
-            if good:
+            on += facts["on"]
+            verdict(good, "%s, re-read, %s (%s): %s" % (leg, dv["target"], " ".join(dv["words"][1:2]), text), detail)
+            if py_plantable(good, detail, facts):
                 plants.append((dv["target"], dr, sr))
+        verdict(on > 0, "%s, re-read: %d Python process(es) of the leg on the device" % (leg, on))
         caught, missed, fmts, where = python_plants(art, probe_line, plants)
         verdict(caught > 0 and not missed, "%s, re-read: the planted differences, %d of %d caught by name, at %s (%s)"
                 % (leg, caught, caught + len(missed), ", ".join(fmts) or "no format", "; ".join(where)), missed)
@@ -2574,7 +2589,7 @@ def main():
                     % (leg, pre.stdout.split()[0], int(secs) // 60, int(secs) % 60, " | ".join(texts)),
                     details + ["device: %s" % probe_line])
             summary.append((leg, ok, secs))
-            if ok:
+            if ok or plants:
                 caught, missed, fmts, where = python_plants(art, probe_line, plants)
                 verdict(caught > 0 and not missed,
                         "%s: the planted differences, a hex digit of a value line, each alone in a copy of a command's "
