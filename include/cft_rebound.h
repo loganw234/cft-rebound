@@ -67,6 +67,7 @@
 
 #include <stddef.h>
 #include "rebound.h"
+#include "cft_rebound_version.h"   /* CFT_REBOUND_VERSION, cft_rebound_version() */
 
 #ifdef __cplusplus
 extern "C" {

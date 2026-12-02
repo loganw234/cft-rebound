@@ -66,6 +66,11 @@
  *             [--probe] [--door-selftest] [--corrector-selftest]
  *             [--zonal-selftest]
  *             [--record-iters FILE | --replay-iters FILE]
+ *   ias15_cft --version
+ *
+ * --version prints "ias15_cft (cft-rebound) <version>" and exits 0
+ * (include/cft_rebound_version.h); every record's `# identity` line
+ * begins cft_rebound=<version> as well.
  *
  * --zonal-selftest evaluates the J2 and J4 term and its potential at fixed
  * points on its own constants, a synthetic R with Saturn's J2 and J4 (it
@@ -110,6 +115,11 @@
 #include "cft.h"
 #include "ias15_constants.h"
 #include "ias15_limits.h"
+/* The version (include/cft_rebound_version.h), and the engine's own
+ * header for the one declaration both builds share, the identity's
+ * (ias15_engine_identity()). */
+#include "cft_rebound_version.h"
+#include "ias15_engine.h"
 /* Gravity's sequencer programs, compiled in (ROUND3.md, P1): the library
  * half loads nothing from disk, and gravity runs as programs in both
  * halves. Generated into build/ by tools/embed_programs.py from
@@ -357,11 +367,43 @@ static int engine_routes(const char *artifact){
 static const char  *eng_build_id;
 static cft_image_id eng_image;
 static int          eng_have_image;
+/* And the words both entry points print, formatted here and nowhere else
+ * (round 6, R1; src/ias15_engine.h, ias15_engine_identity()): the
+ * program's `# identity` line and the drop-in's state->identity were two
+ * formatters until then, which differed at the edges - only the shim cut
+ * at 512 bytes and only the shim mapped a missing build id to "unknown".
+ * Both guards are kept, here. */
+static char   eng_identity[IAS15_ENGINE_IDENTITY_MAX];
+static size_t eng_identity_bytes;     /* with the terminator; 0 until formatted */
+static void identity_put(size_t *n, const char *s, int commas){
+    for (; *s && *n + 1 < sizeof eng_identity; s++)
+        eng_identity[(*n)++] = (commas && *s == ' ') ? ',' : *s;
+    eng_identity[*n] = '\0';
+}
 static void engine_identity(void){
+    char part[96];
+    size_t n = 0;
     eng_build_id = cft_build_id();
     memset(&eng_image, 0, sizeof eng_image);
     eng_image.struct_size = sizeof eng_image;
     eng_have_image = cft_get_image_id(dev, &eng_image) == CFT_OK;
+    identity_put(&n, "cft_rebound=" CFT_REBOUND_VERSION " libcft_build=", 0);
+    identity_put(&n, eng_build_id ? eng_build_id : "unknown", 1);
+    if (eng_have_image){
+        identity_put(&n, " image_sha256=", 0);
+        for (int i = 0; i < 32; i++){
+            snprintf(part, sizeof part, "%02x", (unsigned)eng_image.sha256[i]);
+            identity_put(&n, part, 0);
+        }
+        snprintf(part, sizeof part, " image_bytes=%llu image_version=0x%x",
+                 (unsigned long long)eng_image.image_bytes, (unsigned)eng_image.version);
+        identity_put(&n, part, 0);
+    }else identity_put(&n, " image=none", 0);
+    eng_identity_bytes = n + 1;
+}
+const char *ias15_engine_identity(size_t *bytes){
+    if (bytes) *bytes = eng_identity_bytes;
+    return eng_identity_bytes ? eng_identity : NULL;
 }
 
 #ifndef IAS15_CFT_LIBRARY
@@ -4509,7 +4551,11 @@ int main(int argc, char **argv){
     int do_zonal = 0;              /* --zonal-selftest: J2 and J4 at fixed points, every operation traced */
     int do_key = 0;                                   /* --run-key */
     for (int i = 1; i < argc; i++){
-        if (!strcmp(argv[i], "--format") && i + 1 < argc) fmtname = argv[++i];
+        /* One line, exit 0, nothing opened: the version this program was
+         * compiled with (include/cft_rebound_version.h). The version after
+         * the last space, as GNU's --version puts it. */
+        if (!strcmp(argv[i], "--version")){ printf("ias15_cft (cft-rebound) %s\n", CFT_REBOUND_VERSION); return 0; }
+        else if (!strcmp(argv[i], "--format") && i + 1 < argc) fmtname = argv[++i];
         else if (!strcmp(argv[i], "--problem") && i + 1 < argc) problem = argv[++i];
         else if (!strcmp(argv[i], "--dt") && i + 1 < argc) dt_txt = argv[++i];
         else if (!strcmp(argv[i], "--epsilon") && i + 1 < argc) eps_txt = argv[++i];
@@ -4708,15 +4754,15 @@ int main(int argc, char **argv){
     /* The producer's own word on what it ran on. It gets its own line so
      * that tools/check_records.py, which reads `# program=` back as the
      * run's arguments, never sees it. hw/'s normalisers drop it with the
-     * `# route` lines. */
-    printf("# identity libcft_build=");
-    for (const char *p = eng_build_id; *p; p++) putchar(*p == ' ' ? ',' : *p);
-    if (eng_have_image){
-        printf(" image_sha256=");
-        for (int i = 0; i < 32; i++) printf("%02x", eng_image.sha256[i]);
-        printf(" image_bytes=%llu image_version=0x%x", (unsigned long long)eng_image.image_bytes, (unsigned)eng_image.version);
-    }else printf(" image=none");
-    printf("\n");
+     * `# route` lines. Its words are the drop-in's state->identity, byte
+     * for byte, from the one function that formats both
+     * (ias15_engine_identity(); tools/check_version.py holds the two
+     * equal), and they begin with this tree's version. */
+    {
+        const char *id = ias15_engine_identity(NULL);
+        if (!id) die("the identity was not formatted at open");
+        printf("# identity %s\n", id);
+    }
     printf("# dt0="); puthex(E(SDT, 0)); printf(" epsilon="); puthex(EPS); printf(" G="); puthex(G); printf(" pc_tol="); puthex(TOL); printf("\n");
     /* only for a problem that has the line, so no older record moves */
     if (prob_active >= 0)

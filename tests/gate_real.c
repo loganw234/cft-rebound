@@ -310,11 +310,12 @@ static const struct reb_binarydata_field_descriptor *old_list(int format){
  * rather than from the shim that formats it: the standalone record's
  * `# identity` words (the state struct's `identity`), with the image
  * refused by name, as the software backend and a remote handle always
- * refuse it. */
+ * refuse it. Since round 6 they begin with this tree's version, from the
+ * header this gate is compiled against (include/cft_rebound_version.h). */
 static void expected_identity(char *buf, size_t cap){
     size_t n = 0;
     const char *p;
-    for (p = "libcft_build="; *p && n + 1 < cap; p++) buf[n++] = *p;
+    for (p = "cft_rebound=" CFT_REBOUND_VERSION " libcft_build="; *p && n + 1 < cap; p++) buf[n++] = *p;
     for (p = cft_build_id(); *p && n + 1 < cap; p++) buf[n++] = (*p == ' ') ? ',' : *p;
     for (p = " image=none"; *p && n + 1 < cap; p++) buf[n++] = *p;
     buf[n] = '\0';
