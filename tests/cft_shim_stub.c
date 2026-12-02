@@ -4,7 +4,7 @@
 #include <string.h>
 
 #include "cft_shim_stub.h"
-#include "cft_ias15_fields.h"   /* CFT_N_BLOBS: the count comes from the descriptor list */
+#include "cft_ias15_internal.h" /* CFT_N_BLOBS from the descriptor list, and the walkers */
 
 static cft_device *dev;
 
@@ -55,6 +55,7 @@ static void *shim_create(void){
     snprintf(s->cft_abi, sizeof s->cft_abi, "%d.%d",
              CFT_ABI_VERSION_MAJOR, CFT_ABI_VERSION_MINOR);
     s->constants_digest = 0;
+    s->archive_version = CFT_ARCHIVE_VERSION;   /* as the real create() writes */
     return s;
 }
 
@@ -129,8 +130,7 @@ static const struct reb_integrator cft_shim_integrator = {
     .free = shim_free,
     .did_add_particle = NULL,
     .will_remove_particle = NULL,
-    /* The registered default is the binary64 list. cft_archive_bind()
-     * swaps in the list whose element_size matches the run's format. */
+    /* The one list, for every format since round 6's R7; set below. */
     .field_descriptor_list = NULL,
 };
 

@@ -82,14 +82,14 @@ int main(void){
     printf("40 binary256 steps: t = %.17g\n", r->t);
     printf("  p1.x = %a\n", r->particles[1].x);
 
-    /* The checkpoint. cft_archive_bind() points the simulation at the
-     * descriptor list for the state's format, which is what puts the
-     * wide state in the file; without it REBOUND writes a correct but
-     * ordinary binary64 archive. */
-    if (cft_archive_bind(r)){
-        fprintf(stderr, "dropin: cft_archive_bind failed\n");
-        return 1;
-    }
+    /* The checkpoint: REBOUND's own save writes the wide state whole, at
+     * every format, since 1.0. Before 1.0 a save above binary64 needed
+     * cft_archive_bind() first, and without it wrote every wide blob at
+     * half or a quarter of its length - not "an ordinary binary64
+     * archive", as this comment used to say: a file whose load went on
+     * from a wrong state (round 6, R7a). 1.0 refuses such a file by name
+     * at every load path, and cft_archive_bind() is now a no-op, kept so
+     * that code written for earlier builds compiles. */
     remove(ARCHIVE);
     reb_simulation_save_to_file(r, ARCHIVE);
     const double x_saved = r->particles[1].x;

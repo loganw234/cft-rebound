@@ -83,6 +83,102 @@ def run(integrator, G, bodies, dt, steps, lib=None, format="fp64"):
     return out
 
 
+def checkpoint_case(lib, G, bodies, dt, formats, before=20, after=20, expect_differ=False):
+    """Save, load, free and step, from Python (round 6, R7, item 6).
+
+    At every format, at a fixed step and at an adaptive one: a run of
+    ``before`` steps saved with REBOUND's own ``save_to_file()``; that file
+    loaded with REBOUND's own ``rebound.Simulation(file)`` - Python's only
+    load - and freed without a step; loaded again and run ``after`` steps;
+    and held, bit for bit, to an uninterrupted run of ``before + after``.
+
+    Until 1.0 none of this worked on Windows: the wheel's REBOUND allocates
+    the loaded buffers with the UCRT and this library freed them with
+    msvcrt's ``free()``, an access violation on every load, at every format
+    (R7a, MEASURED). And above binary64 a save made no ``cft_archive_bind()``
+    Python could call, so it wrote every wide blob short. Since 1.0 the
+    library frees what REBOUND allocated with REBOUND's ``reb_free()``, and
+    every save is whole.
+
+    ``expect_differ`` inverts the verdict, for the control: run with
+    ``CFT_REBOUND_NO_ADOPT=1`` the resumed run must DIFFER, at every format
+    (the polynomial and the carries it discards move even a binary64 run,
+    MEASURED), or the comparison could not see a resume that lost the
+    state.
+    Returns True when every comparison says what it should.
+    """
+    import gc
+    import tempfile
+    import rebound
+
+    print("\nsave, load, free and step, from Python%s:"
+          % (" (the control: the resumed run must DIFFER)" if expect_differ else ""))
+    path = os.path.join(tempfile.gettempdir(), "cft_rebound_checkpoint_%d.bin" % os.getpid())
+    ok = True
+
+    def fresh(fmt, eps):
+        sim = rebound.Simulation()
+        sim.G = G
+        sim.integrator = "ias15_cft"
+        sim.dt = dt
+        cft_rebound.configure(lib, sim, format=fmt, epsilon=eps)
+        for m, x, y, z, vx, vy, vz in bodies:
+            sim.add(m=m, x=x, y=y, z=z, vx=vx, vy=vy, vz=vz)
+        return sim
+
+    def values(sim):
+        out = [sim.t, sim.dt]
+        for p in sim.particles:
+            out += [p.x, p.y, p.z, p.vx, p.vy, p.vz]
+        return out
+
+    for fmt in formats:
+        for eps in (0.0, 1e-9):
+            label = "%s, %s" % (fmt, "a fixed step" if eps == 0.0 else "epsilon 1e-9")
+            sim = fresh(fmt, eps)
+            sim.steps(before + after)
+            want = values(sim)
+            del sim                      # one engine a process: free it first
+            gc.collect()
+            sim = fresh(fmt, eps)
+            sim.steps(before)
+            t_saved = sim.t
+            if os.path.exists(path):
+                os.remove(path)
+            sim.save_to_file(path)
+            del sim
+            gc.collect()
+            sim = rebound.Simulation(path)
+            del sim                      # loaded and freed without a step
+            gc.collect()
+            sim = rebound.Simulation(path)
+            try:
+                sim.steps(after)
+                got = values(sim)
+            except Exception as e:      # a refusal is a failure here
+                print("  FAIL %s: the resumed run raised %s: %s" % (label, type(e).__name__, e))
+                ok = False
+                del sim
+                gc.collect()
+                continue
+            del sim
+            gc.collect()
+            differ = sum(1 for u, v in zip(want, got) if u.hex() != v.hex())
+            moved = want[0] - t_saved
+            good = differ > 0 if expect_differ else differ == 0
+            print("  %s %s: saved at t = %s, %d steps on to t = %s; the resumed run %s"
+                  % ("ok  " if good else "FAIL", label, t_saved.hex(), after, want[0].hex(),
+                     "is IDENTICAL, %d values" % len(want) if differ == 0
+                     else "DIFFERS in %d of %d values" % (differ, len(want))))
+            if moved <= 0:
+                print("  FAIL %s: the run did not move after the save, so this proves nothing" % label)
+                good = False
+            ok = ok and good
+    if os.path.exists(path):
+        os.remove(path)
+    return ok
+
+
 def refusal_case(lib, G, bodies):
     """The drop-in's refusal, from Python (round 6, R3).
 
@@ -235,7 +331,18 @@ def main():
                          "integrator, so 13 identical values would mean the "
                          "format was accepted and ignored - and that the "
                          "default run is binary64 against binary64, passing "
-                         "against itself.")
+                         "against itself. It also runs the checkpoint case's "
+                         "control: this script again, in a process of its own "
+                         "with CFT_REBOUND_NO_ADOPT=1, where the resumed run "
+                         "must differ at every format.")
+    ap.add_argument("--checkpoint-only", choices=("fp64", "fp128", "fp256"),
+                    help="run the checkpoint case alone, at this format, and "
+                         "nothing else: the engine's format is the process's, "
+                         "so the gate runs this once a format, each in a "
+                         "process of its own")
+    ap.add_argument("--expect-checkpoint-differ", action="store_true",
+                    help="invert the checkpoint case: the control, run with "
+                         "CFT_REBOUND_NO_ADOPT=1")
     args = ap.parse_args()
 
     if not args.library:
@@ -264,15 +371,42 @@ def main():
     print("problem %s: N = %d, G = %s, dt = %s, %d steps\n"
           % (os.path.basename(args.problem), len(bodies), G.hex(), dt.hex(), args.steps))
 
+    if args.checkpoint_only:
+        ok = checkpoint_case(lib, G, bodies, dt, (args.checkpoint_only,),
+                             expect_differ=args.expect_checkpoint_differ)
+        print("CHECKPOINT %s %s" % (args.checkpoint_only, "OK" if ok else "FAILED"))
+        return 0 if ok else 1
+
     # First, and whatever --expect-differ says: its verdict is not
     # inverted, and it opens no engine, so the runs below are unchanged.
     refusal_ok = refusal_case(lib, G, bodies)
 
+    # Then the checkpoint, from Python (round 6, R7): this script again,
+    # once a format, each in a process of its own (the engine's format is
+    # the process's), so the comparison below is unchanged by it. In the
+    # gate each must resume exactly; in the control, run with
+    # CFT_REBOUND_NO_ADOPT=1, each must differ: the polynomial and the
+    # carries it discards move even a binary64 resume.
+    import subprocess
+    env = dict(os.environ)
+    if args.expect_differ:
+        env["CFT_REBOUND_NO_ADOPT"] = "1"
+    checkpoint_ok = True
+    for fmt in ("fp64", "fp128", "fp256"):
+        cmd = [sys.executable, os.path.abspath(__file__), "--library", args.library,
+               "--problem", args.problem, "--dt", args.dt, "--checkpoint-only", fmt]
+        if args.expect_differ:
+            cmd.append("--expect-checkpoint-differ")
+        print("\nthe checkpoint at %s, in a process of its own%s:"
+              % (fmt, " with CFT_REBOUND_NO_ADOPT=1" if args.expect_differ else ""), flush=True)
+        rc = subprocess.run(cmd, env=env).returncode
+        checkpoint_ok = checkpoint_ok and rc == 0
+
     def finish(rc):
-        if refusal_ok:
+        if refusal_ok and checkpoint_ok:
             return rc
-        print("\nThe refusal case above FAILED, so this run fails whatever the "
-              "comparison says.")
+        print("\nThe %s case above FAILED, so this run fails whatever the "
+              "comparison says." % ("refusal" if not refusal_ok else "checkpoint"))
         return 1
 
     print("\nREBOUND's own ias15:")

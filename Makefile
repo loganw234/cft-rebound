@@ -315,7 +315,8 @@ $(B)/ias15_cft_lib.o: src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h 
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) -DIAS15_CFT_LIBRARY -Iinclude -Isrc -I$(B) -I$(CFT)/include -o $@ src/ias15_cft.c
 
-$(B)/reb_integrator_cft.o: src/reb_integrator_cft.c src/cft_ias15.h src/ias15_engine.h src/cft_supported.h
+$(B)/reb_integrator_cft.o: src/reb_integrator_cft.c src/cft_ias15.h src/ias15_engine.h src/cft_supported.h \
+                          src/cft_ias15_internal.h src/cft_ias15_fields.h src/cft_archive.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) -o $@ src/reb_integrator_cft.c
 
@@ -327,13 +328,13 @@ $(B)/cft_supported.o: src/cft_supported.c src/cft_supported.h src/ias15_limits.h
 
 # The header carries the macros the lists are generated from, so an
 # added blob has to rebuild this object as well as cft_archive.o.
-$(B)/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h src/cft_ias15.h
+$(B)/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h src/cft_ias15.h src/cft_ias15_internal.h src/cft_archive.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) -o $@ src/cft_ias15_fields.c
 
 # cft_archive.c compiled for the library rather than for a gate: the
 # gates add -Itests for the stub's header and this does not need it.
-$(B)/cft_archive.o: src/cft_archive.c src/cft_archive.h src/cft_ias15_fields.h src/cft_ias15_state.h src/cft_ias15.h
+$(B)/cft_archive.o: src/cft_archive.c src/cft_archive.h src/cft_ias15_fields.h src/cft_ias15_state.h src/cft_ias15.h src/cft_ias15_internal.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) -o $@ src/cft_archive.c
 
@@ -375,15 +376,16 @@ $(B)/pic/cft_version.o: src/cft_version.c $(VERSION_H)
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_version.c
 
-$(B)/pic/reb_integrator_cft.o: src/reb_integrator_cft.c src/cft_ias15.h src/ias15_engine.h
+$(B)/pic/reb_integrator_cft.o: src/reb_integrator_cft.c src/cft_ias15.h src/ias15_engine.h src/cft_supported.h \
+                              src/cft_ias15_internal.h src/cft_ias15_fields.h src/cft_archive.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/reb_integrator_cft.c
 
-$(B)/pic/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h src/cft_ias15.h
+$(B)/pic/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h src/cft_ias15.h src/cft_ias15_internal.h src/cft_archive.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_ias15_fields.c
 
-$(B)/pic/cft_archive.o: src/cft_archive.c src/cft_archive.h src/cft_ias15_fields.h src/cft_ias15_state.h src/cft_ias15.h
+$(B)/pic/cft_archive.o: src/cft_archive.c src/cft_archive.h src/cft_ias15_fields.h src/cft_ias15_state.h src/cft_ias15.h src/cft_ias15_internal.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_archive.c
 
@@ -548,7 +550,8 @@ constants:
 # --- Simulationarchive support and its gates -------------------------
 # The archive module is compiled against BOTH upstreams: REBOUND for the
 # field descriptors and the loader, libcft for the wide formats.
-ARCHIVE_SRC := src/cft_archive.c src/cft_archive.h src/cft_ias15_state.h src/cft_ias15_fields.c src/cft_ias15_fields.h
+ARCHIVE_SRC := src/cft_archive.c src/cft_archive.h src/cft_ias15_state.h src/cft_ias15_fields.c src/cft_ias15_fields.h \
+               src/cft_ias15_internal.h
 ARCH_CFLAGS := $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -I$(REB) -I$(CFT)/include -Iinclude -Isrc -Itests
 ARCHIVE_GATES := $(B)/gate_restart$(EXE) $(B)/gate_write$(EXE) \
                  $(B)/gate_stock$(EXE) $(B)/gate_promote$(EXE) \

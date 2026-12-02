@@ -72,10 +72,24 @@
  * next save would write blobs of the wrong length. Both entry points
  * here do the repair; nothing else should be used.
  *
- * The list keeps element_size = W anyway, because that is what makes
- * the WRITE side correct (size_data = n_elem*W), and cft_n_elem stays
- * last so that a whole-snapshot load is self-consistent even before the
- * repair runs.
+ * The list kept element_size = W anyway until 1.0, because that was what
+ * made the WRITE side correct (size_data = n_elem*W) - once the list for
+ * the format had been bound, which nothing did automatically. So a save
+ * above binary64 without cft_archive_bind() wrote every blob at n_elem*8
+ * bytes, and REBOUND's own load handed the shim those short buffers to
+ * copy n_elem*W bytes out of (round 6, R7a, MEASURED).
+ *
+ * SINCE 1.0 every wide field is a byte field (element_size 1) with its
+ * own length member - blob_bytes[], alias_bytes[] and clock_field_bytes[]
+ * in the state - so one list writes every format whole, no read writes
+ * n_elem or hiwater_n_elem any more, and after any load the length of
+ * every buffer REBOUND allocated is in the state. cft_ias15_check_loaded()
+ * (src/cft_ias15_fields.c) holds every one of them to the format and the
+ * count before anything is copied, here and in the shim's adoption of a
+ * loaded state, which is where REBOUND's own load arrives. REBOUND writes
+ * no element size to disk, so the bytes of every field are what the
+ * bound list wrote. cft_n_elem stays last, and the repair from the file
+ * stays, for the archives older builds wrote.
  *
  * NOTE 5. cft_alias_g0 .. cft_alias_br6, cft_alias_csx and
  * cft_alias_csv are the arrays REBOUND holds at N_allocated rather than
@@ -184,19 +198,18 @@
 #include "simulationarchive.h"
 
 #include "cft_archive.h"
+#include "cft_ias15_internal.h"
 
 /* ------------------------------------------------------------------ */
-/* the descriptor lists                                               */
+/* the descriptor list                                                */
 /* ------------------------------------------------------------------ */
 
-#include "cft_ias15_fields.h"
-
-/* The lists themselves are defined once, in src/cft_ias15_fields.c,
- * from the macros in the header above; this file only selects among
- * them. CFT_N_BLOBS is 50: eight flat arrays (x0, v0, a0, csx, csv,
- * csa0 and the live x, v) and six seven-level ones. They were
- * file-scope statics here until 2026-09-10, which meant the registered
- * integrator could not name them - see docs/VALIDATION.md entry 25.
+/* The list itself is defined once, in src/cft_ias15_fields.c, from the
+ * macros in src/cft_ias15_fields.h. CFT_N_BLOBS is 50: eight flat arrays
+ * (x0, v0, a0, csx, csv, csa0 and the live x, v) and six seven-level
+ * ones. They were file-scope statics here until 2026-09-10, which meant
+ * the registered integrator could not name them - see docs/VALIDATION.md
+ * entry 25. There were three, one a format, until 1.0 (NOTE 3).
  *
  * CFT_N_ALIAS_BLOBS is a second family, sized by hiwater_n_elem rather
  * than by n_elem and optional on disk - NOTE 5. Every count comes from
@@ -204,35 +217,32 @@
 
 const struct reb_binarydata_field_descriptor *cft_archive_descriptor_list(int format){
     switch (format){
-        case CFT_FP64:  return cft_fd_fp64;
-        case CFT_FP128: return cft_fd_fp128;
-        case CFT_FP256: return cft_fd_fp256;
+        case CFT_FP64:
+        case CFT_FP128:
+        case CFT_FP256: return cft_ias15_field_descriptor_list;
         default:        return NULL;
     }
 }
 
 /* A list that has drifted writes the wrong bytes silently, so check its
- * shape rather than trusting it: CFT_N_BLOBS blobs of n_elem,
- * CFT_N_ALIAS_BLOBS of hiwater_n_elem, the clock family and the
- * identity as byte fields (element_size 1, each its own length member),
- * and CFT_N_SCALARS scalars; every name cft_-prefixed and unique, every
- * blob's element_size the format's width and its offset_N one of the
- * length members the read path is allowed to scribble on, the alias and
- * clock descriptors landing in their walkers' order, every field
- * appended on 2026-11-02 after every older one (NOTE 6), and cft_n_elem
- * last (NOTE 3). Returns 0 if all three lists are sound, otherwise the
- * number of complaints, each printed. */
+ * shape rather than trusting it: CFT_N_BLOBS blobs, CFT_N_ALIAS_BLOBS
+ * alias blobs, the clock family, the identity and CFT_N_SCALARS scalars;
+ * every name cft_-prefixed and unique; every wide field a byte field
+ * (element_size 1) whose length member is the one CFT_LEN_AT() derives
+ * for its own pointer, inside its family's length array; the alias and
+ * clock descriptors landing in their walkers' order; every field
+ * appended on 2026-11-02 or since after every older one (NOTE 6); and
+ * cft_n_elem last (NOTE 3). Returns 0 if the list is sound, otherwise
+ * the number of complaints, each printed. */
 int cft_archive_selftest(void){
     int bad = 0;
-    const int fmts[3] = { CFT_FP64, CFT_FP128, CFT_FP256 };
     const size_t apfx = sizeof CFT_ALIAS_PREFIX - 1;
     /* Addresses in a dummy state, so nothing is allocated and nothing
      * is read; only offsets within it are taken. */
     struct cft_ias15_state probe;
     memset(&probe, 0, sizeof probe);
-    for (int fi = 0; fi < 3; fi++){
-        const struct reb_binarydata_field_descriptor *l = cft_archive_descriptor_list(fmts[fi]);
-        size_t w = cft_format_size((cft_format)fmts[fi]);
+    {
+        const struct reb_binarydata_field_descriptor *l = cft_ias15_field_descriptor_list;
         int n = 0, blobs = 0, alias = 0, clock = 0, ident = 0, scalars = 0;
         int first_new = -1;          /* the first field appended on 2026-11-02 */
         for (; l[n].name[0]; n++){
@@ -258,87 +268,106 @@ int cft_archive_selftest(void){
                         f->name, l[first_new].name, l[first_new].name, f->name);
                 bad++;
             }
-            if (f->dtype == REB_POINTER
-                    && (f->offset_N == CFT_OFF(clock_bytes) || f->offset_N == CFT_OFF(identity_bytes))){
-                /* The byte fields: their length is counted in bytes, so
-                 * element_size is 1 at every format (CFT_FD_B). */
-                if (f->element_size != 1){
-                    fprintf(stderr, "cft_archive_selftest: %s is a byte field and its "
-                                    "element_size is %zu, not 1\n", f->name, f->element_size);
+            if (f->dtype != REB_POINTER){ scalars++; continue; }
+
+            /* Every wide field is a byte field since 1.0: one list for
+             * every format, its length counted in bytes. */
+            if (f->element_size != 1){
+                fprintf(stderr, "cft_archive_selftest: %s is a wide field and its "
+                                "element_size is %zu, not 1\n", f->name, f->element_size);
+                bad++;
+            }
+            if (CFT_IN_LENGTHS(blob_bytes, f->offset_N)){
+                size_t want = CFT_OFF(blob_bytes)
+                            + (f->offset - CFT_OFF(CFT_BLOB_FIRST)) / sizeof(unsigned char *) * sizeof(size_t);
+                if (f->offset_N != want){
+                    fprintf(stderr, "cft_archive_selftest: %s is counted by blob_bytes at offset "
+                                    "%zu, and its own pointer's length is at %zu\n",
+                            f->name, f->offset_N, want); bad++;
+                }
+                if (is_alias_name){
+                    fprintf(stderr, "cft_archive_selftest: %s is named for the alias "
+                                    "family but counted as a blob\n", f->name); bad++;
+                }
+                {
+                    unsigned char **m = cft_archive_state_blob(&probe, blobs);
+                    size_t at = m ? (size_t)((char*)m - (char*)&probe) : (size_t)-1;
+                    if (f->offset != at){
+                        fprintf(stderr, "cft_archive_selftest: blob %d (%s) is at offset %zu, "
+                                        "want %zu; CFT_FD_BLOBS and cft_archive_state_blob() "
+                                        "are out of step\n", blobs, f->name, f->offset, at);
+                        bad++;
+                    }
+                }
+                blobs++;
+            }else if (CFT_IN_LENGTHS(alias_bytes, f->offset_N)){
+                /* Each must land on the member cft_archive_state_alias()
+                 * hands back at the same index: nothing else checks
+                 * that the descriptor order and the member order
+                 * agree, and two families swapped would read each
+                 * other's coefficients back without a word. */
+                unsigned char **m = cft_archive_state_alias(&probe, alias);
+                size_t at = m ? (size_t)((char*)m - (char*)&probe) : (size_t)-1;
+                size_t want = CFT_OFF(alias_bytes)
+                            + (f->offset - CFT_OFF(CFT_ALIAS_FIRST)) / sizeof(unsigned char *) * sizeof(size_t);
+                if (!is_alias_name){
+                    fprintf(stderr, "cft_archive_selftest: %s is counted by alias_bytes "
+                                    "and is not named \"%s...\"\n", f->name, CFT_ALIAS_PREFIX);
                     bad++;
                 }
-                if (f->offset_N == CFT_OFF(clock_bytes)){
-                    /* In cft_archive_state_clock()'s order, for the reason
-                     * the alias family is held to its walker's. */
-                    unsigned char **m = cft_archive_state_clock(&probe, clock);
-                    size_t want = m ? (size_t)((char*)m - (char*)&probe) : (size_t)-1;
-                    if (f->offset != want){
-                        fprintf(stderr, "cft_archive_selftest: clock field %d (%s) is at offset "
-                                        "%zu, want %zu; CFT_FD_CLOCK and "
-                                        "cft_archive_state_clock() are out of step\n",
-                                clock, f->name, f->offset, want);
-                        bad++;
-                    }
-                    clock++;
-                }else{
-                    if (f->offset != CFT_OFF(identity)){
-                        fprintf(stderr, "cft_archive_selftest: %s is sized by identity_bytes "
-                                        "and is not the identity\n", f->name);
-                        bad++;
-                    }
-                    ident++;
-                }
-            }else if (f->dtype == REB_POINTER){
-                if (f->element_size != w){
-                    fprintf(stderr, "cft_archive_selftest: %s element_size %zu, want %zu\n",
-                            f->name, f->element_size, w); bad++;
-                }
-                if (f->offset_N == CFT_OFF(n_elem)){
-                    blobs++;
-                    if (is_alias_name){
-                        fprintf(stderr, "cft_archive_selftest: %s is named for the alias "
-                                        "family but its length is n_elem\n", f->name); bad++;
-                    }
-                }else if (f->offset_N == CFT_OFF(hiwater_n_elem)){
-                    /* Each must land on the member cft_archive_state_alias()
-                     * hands back at the same index: nothing else checks
-                     * that the descriptor order and the member order
-                     * agree, and two families swapped would read each
-                     * other's coefficients back without a word. */
-                    unsigned char **m = cft_archive_state_alias(&probe, alias);
-                    size_t want = m ? (size_t)((char*)m - (char*)&probe) : (size_t)-1;
-                    if (!is_alias_name){
-                        fprintf(stderr, "cft_archive_selftest: %s is sized by hiwater_n_elem "
-                                        "and is not named \"%s...\"\n", f->name, CFT_ALIAS_PREFIX);
-                        bad++;
-                    }
-                    if (f->offset != want){
-                        fprintf(stderr, "cft_archive_selftest: alias blob %d (%s) is at offset "
-                                        "%zu, want %zu; CFT_FD_ALIAS and "
-                                        "cft_archive_state_alias() are out of step\n",
-                                alias, f->name, f->offset, want);
-                        bad++;
-                    }
-                    alias++;
-                }else{
-                    fprintf(stderr, "cft_archive_selftest: %s offset_N names none of n_elem, "
-                                    "hiwater_n_elem, clock_bytes and identity_bytes\n", f->name);
+                if (f->offset != at){
+                    fprintf(stderr, "cft_archive_selftest: alias blob %d (%s) is at offset "
+                                    "%zu, want %zu; CFT_FD_ALIAS and "
+                                    "cft_archive_state_alias() are out of step\n",
+                            alias, f->name, f->offset, at);
                     bad++;
                 }
-            }else scalars++;
+                if (f->offset_N != want){
+                    fprintf(stderr, "cft_archive_selftest: %s is counted at offset %zu, and its "
+                                    "own pointer's length is at %zu\n", f->name, f->offset_N, want);
+                    bad++;
+                }
+                alias++;
+            }else if (CFT_IN_LENGTHS(clock_field_bytes, f->offset_N)){
+                /* In cft_archive_state_clock()'s order, for the reason
+                 * the alias family is held to its walker's. */
+                unsigned char **m = cft_archive_state_clock(&probe, clock);
+                size_t at = m ? (size_t)((char*)m - (char*)&probe) : (size_t)-1;
+                size_t want = CFT_OFF(clock_field_bytes)
+                            + (f->offset - CFT_OFF(CFT_CLOCK_FIRST)) / sizeof(unsigned char *) * sizeof(size_t);
+                if (f->offset != at || f->offset_N != want){
+                    fprintf(stderr, "cft_archive_selftest: clock field %d (%s) is at offset "
+                                    "%zu counted at %zu, want %zu counted at %zu; CFT_FD_CLOCK "
+                                    "and cft_archive_state_clock() are out of step\n",
+                            clock, f->name, f->offset, f->offset_N, at, want);
+                    bad++;
+                }
+                clock++;
+            }else if (f->offset_N == CFT_OFF(identity_bytes)){
+                if (f->offset != CFT_OFF(identity)){
+                    fprintf(stderr, "cft_archive_selftest: %s is sized by identity_bytes "
+                                    "and is not the identity\n", f->name);
+                    bad++;
+                }
+                ident++;
+            }else{
+                fprintf(stderr, "cft_archive_selftest: %s offset_N names none of blob_bytes, "
+                                "alias_bytes, clock_field_bytes and identity_bytes\n", f->name);
+                bad++;
+            }
         }
-        if (blobs != CFT_N_BLOBS){
-            fprintf(stderr, "cft_archive_selftest: %d blobs at %s, want %d\n",
-                    blobs, cft_format_name((cft_format)fmts[fi]), CFT_N_BLOBS); bad++;
+        if (blobs != CFT_N_BLOBS || (size_t)blobs != CFT_LEN_COUNT(blob_bytes)){
+            fprintf(stderr, "cft_archive_selftest: %d blobs, want %d, and blob_bytes has %zu\n",
+                    blobs, CFT_N_BLOBS, CFT_LEN_COUNT(blob_bytes)); bad++;
         }
-        if (alias != CFT_N_ALIAS_BLOBS){
-            fprintf(stderr, "cft_archive_selftest: %d alias blobs at %s, want %d\n",
-                    alias, cft_format_name((cft_format)fmts[fi]), CFT_N_ALIAS_BLOBS); bad++;
+        if (alias != CFT_N_ALIAS_BLOBS || (size_t)alias != CFT_LEN_COUNT(alias_bytes)){
+            fprintf(stderr, "cft_archive_selftest: %d alias blobs, want %d, and alias_bytes has %zu\n",
+                    alias, CFT_N_ALIAS_BLOBS, CFT_LEN_COUNT(alias_bytes)); bad++;
         }
-        if (clock != CFT_N_CLOCK_BLOBS || ident != CFT_N_IDENTITY){
-            fprintf(stderr, "cft_archive_selftest: %d clock fields and %d identity at %s, "
-                            "want %d and %d\n", clock, ident,
-                    cft_format_name((cft_format)fmts[fi]), CFT_N_CLOCK_BLOBS, CFT_N_IDENTITY);
+        if (clock != CFT_N_CLOCK_BLOBS || ident != CFT_N_IDENTITY
+                || (size_t)clock != CFT_LEN_COUNT(clock_field_bytes)){
+            fprintf(stderr, "cft_archive_selftest: %d clock fields and %d identity, "
+                            "want %d and %d\n", clock, ident, CFT_N_CLOCK_BLOBS, CFT_N_IDENTITY);
             bad++;
         }
         if (scalars != CFT_N_SCALARS){
@@ -417,16 +446,15 @@ const char *cft_archive_status_str(enum cft_archive_status s){
         case CFT_ARCHIVE_COUNT_MISMATCH:  return "refused: element count mismatch";
         case CFT_ARCHIVE_NO_FILE:         return "no such archive";
         case CFT_ARCHIVE_BAD:             return "refused: unreadable or inconsistent archive";
+        case CFT_ARCHIVE_UNKNOWN_VERSION: return "refused: an archive format this build does not read";
     }
     return "?";
 }
 
+/* A no-op since 1.0: one list serves every format, so there is nothing
+ * to bind (NOTE 3). It answers what it always checked first. */
 int cft_archive_bind(struct reb_simulation *r){
     if (!r || !r->integrator.state) return -1;
-    struct cft_ias15_state *s = (struct cft_ias15_state*)r->integrator.state;
-    const struct reb_binarydata_field_descriptor *l = cft_archive_descriptor_list(s->format);
-    if (!l) return -1;
-    r->integrator.callbacks.field_descriptor_list = l;
     return 0;
 }
 
@@ -449,11 +477,11 @@ static int blob_class(const char *tag){
     char want[64];
     const struct reb_binarydata_field_descriptor *f;
     if (snprintf(want, sizeof want, "cft_%s", tag) >= (int)sizeof want) return CFT_BLOB_NONE;
-    for (f = cft_fd_fp64; f->name[0]; f++){
+    for (f = cft_ias15_field_descriptor_list; f->name[0]; f++){
         if (f->dtype != REB_POINTER || strcmp(f->name, want)) continue;
-        if (f->offset_N == CFT_OFF(hiwater_n_elem)) return CFT_BLOB_ALIAS;
-        if (f->offset_N == CFT_OFF(clock_bytes))    return CFT_BLOB_CLOCK;
-        if (f->offset_N == CFT_OFF(identity_bytes)) return CFT_BLOB_IDENT;
+        if (CFT_IN_LENGTHS(alias_bytes, f->offset_N))       return CFT_BLOB_ALIAS;
+        if (CFT_IN_LENGTHS(clock_field_bytes, f->offset_N)) return CFT_BLOB_CLOCK;
+        if (f->offset_N == CFT_OFF(identity_bytes))        return CFT_BLOB_IDENT;
         return CFT_BLOB_STATE;
     }
     return CFT_BLOB_NONE;
@@ -519,49 +547,62 @@ unsigned char **cft_archive_state_clock(struct cft_ias15_state *s, int i){
     return NULL;
 }
 
+/* Allocates the wide arrays in THIS library's heap and says so in
+ * own_buffers: a state promote() builds is adopted at its first step,
+ * which must give these back with free() and a loaded state's with
+ * reb_free(). Whatever the state held before is released first, by the
+ * same rule, so it must be all one owner's - a fresh state's NULLs, or a
+ * state this function allocated. */
 int cft_archive_state_alloc(struct cft_ias15_state *s, size_t n_elem){
-    size_t w = cft_ias15_state_width(s);
+    size_t w = cft_format_size((cft_format)s->format);
     if (!w) return -1;
     for (int i = 0; i < CFT_N_BLOBS; i++){
         unsigned char **p = cft_archive_state_blob(s, i);
-        free(*p);
-        *p = calloc(n_elem ? n_elem : 1, w);   /* +0 in every format */
-        if (!*p) return -1;
+        cft_ias15_release(s, *p);
+        *p = NULL;
     }
     /* A freshly allocated state is at its own high-water mark by
      * definition - nothing has been removed from it - so the alias
      * family is empty and its absence is what records that. */
     for (int f = 0; f < CFT_N_ALIAS_BLOBS; f++){
         unsigned char **p = cft_archive_state_alias(s, f);
-        if (p){ free(*p); *p = NULL; }
+        if (p){ cft_ias15_release(s, *p); *p = NULL; }
+    }
+    s->own_buffers = 1;
+    for (int i = 0; i < CFT_N_BLOBS; i++){
+        unsigned char **p = cft_archive_state_blob(s, i);
+        *p = calloc(n_elem ? n_elem : 1, w);   /* +0 in every format */
+        if (!*p) return -1;
     }
     s->hiwater_n_elem = 0;
     s->n_elem = n_elem;
+    cft_ias15_set_lengths(s);
     return 0;
 }
 
 void cft_archive_state_free(struct cft_ias15_state *s){
     for (int i = 0; i < CFT_N_BLOBS; i++){
         unsigned char **p = cft_archive_state_blob(s, i);
-        free(*p);
+        cft_ias15_release(s, *p);
         *p = NULL;
     }
     for (int f = 0; f < CFT_N_ALIAS_BLOBS; f++){
         unsigned char **p = cft_archive_state_alias(s, f);
-        if (p){ free(*p); *p = NULL; }
+        if (p){ cft_ias15_release(s, *p); *p = NULL; }
     }
     /* And NOTE 6's members, which a state this function is used on owns
      * whenever it has them: a loaded one's are the loader's. */
     for (int c = 0; c < CFT_N_CLOCK_BLOBS; c++){
         unsigned char **p = cft_archive_state_clock(s, c);
-        if (p){ free(*p); *p = NULL; }
+        if (p){ cft_ias15_release(s, *p); *p = NULL; }
     }
     s->clock_bytes = 0;
-    free(s->identity);
+    cft_ias15_release(s, s->identity);
     s->identity = NULL;
     s->identity_bytes = 0;
     s->hiwater_n_elem = 0;
     s->n_elem = 0;
+    cft_ias15_set_lengths(s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -685,6 +726,14 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
                 out->constants_digest = v;
                 continue;
             }
+            if (strcmp(tag, "archive_version") == 0){
+                uint32_t v = 0;
+                if (field.size_data != sizeof v) return -1;
+                if (fread(&v, sizeof v, 1, f) != 1) return -1;
+                out->archive_version = v;
+                out->has_archive_version = 1;
+                continue;
+            }
             /* a wide blob: only its length matters here. The families
              * are counted apart because their lengths are different
              * members - CFT_FD_A and CFT_FD_B in src/cft_ias15_fields.h. */
@@ -707,15 +756,19 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
                 case CFT_BLOB_IDENT: {
                     /* The one field whose contents the probe reports: what
                      * the writing run said it ran on. Read whole when it
-                     * fits, which everything this project writes does. */
+                     * fits, which everything this project writes does - a
+                     * field of CFT_ARCHIVE_IDENTITY_MAX bytes, its
+                     * terminator included, among them. Until round 6 that
+                     * one was called cut (VR1, MEASURED with 511
+                     * characters); the rule is cft_ias15_identity_take()'s. */
                     uint64_t n = field.size_data;
-                    size_t take = n < (uint64_t)sizeof out->identity ? (size_t)n
-                                                                      : sizeof out->identity - 1;
+                    int cut = 0;
+                    size_t take = cft_ias15_identity_take(n, sizeof out->identity, &cut);
                     memset(out->identity, 0, sizeof out->identity);
                     if (take && fread(out->identity, take, 1, f) != 1) return -1;
-                    out->identity[sizeof out->identity - 1] = '\0';
+                    out->identity[cut ? take : (take ? take - 1 : 0)] = '\0';
                     out->identity_bytes = n;
-                    out->identity_cut = n > (uint64_t)take;
+                    out->identity_cut = cut;
                     if (fseek(f, (long)(n - (uint64_t)take), SEEK_CUR)) return -1;
                     continue;                  /* consumed: skip the seek below */
                 }
@@ -824,6 +877,10 @@ int cft_archive_probe(const char *filename, int64_t snapshot,
                 memcpy(out->identity, over.identity, sizeof out->identity);
                 out->identity_bytes = over.identity_bytes;
                 out->identity_cut = over.identity_cut;
+            }
+            if (over.has_archive_version){
+                out->archive_version = over.archive_version;
+                out->has_archive_version = 1;
             }
             out->has_cft |= over.has_cft;
             out->n_cft_fields += over.n_cft_fields;
@@ -972,6 +1029,9 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
     if (!cft_format_size((cft_format)info->format)) return CFT_ARCHIVE_BAD;
     if (want_format >= 0 && info->format != want_format) return CFT_ARCHIVE_FORMAT_MISMATCH;
     if (s->format != info->format) return CFT_ARCHIVE_BAD;
+    /* The archive's own format version (round 6, R7, item 7) is held by
+     * the one check below, on what the loader left in the state;
+     * cft_archive_load() also refuses it from the probe, before loading. */
 
     size_t w = cft_format_size((cft_format)info->format);
     if (info->n_blobs_seen != CFT_N_BLOBS)            return CFT_ARCHIVE_COUNT_MISMATCH;
@@ -1067,11 +1127,12 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
             }
         }
         /* And the clock family. REBOUND's reader leaves each member's
-         * byte count in clock_bytes, so that must be the width too. */
+         * byte count in its own clock_field_bytes[] (since 1.0), so each
+         * must be the width too. */
         if (has_clock){
             for (i = 0; i < CFT_N_CLOCK_BLOBS; i++){
                 unsigned char **b = cft_archive_state_clock(s, i);
-                if (!b || !*b || s->clock_bytes != w){
+                if (!b || !*b || s->clock_field_bytes[i] != w){
                     fprintf(stderr,
                             "cft-rebound: the archive names %d wide clock and step fields "
                             "and field %d did not reach memory at %zu bytes. The integrator "
@@ -1082,10 +1143,12 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
                     return CFT_ARCHIVE_BAD;
                 }
             }
+            s->clock_bytes = w;
         }else{
             for (i = 0; i < CFT_N_CLOCK_BLOBS; i++){
                 unsigned char **b = cft_archive_state_clock(s, i);
-                if (b){ free(*b); *b = NULL; }
+                if (b){ cft_ias15_release(s, *b); *b = NULL; }
+                s->clock_field_bytes[i] = 0;
             }
             s->clock_bytes = 0;
         }
@@ -1096,9 +1159,35 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
      * exactly its size_data, and a file is not trusted to have ended it
      * with a NUL. */
     if (s->identity && s->identity_bytes) s->identity[s->identity_bytes - 1] = '\0';
-    else{ free(s->identity); s->identity = NULL; s->identity_bytes = 0; }
+    else{ cft_ias15_release(s, s->identity); s->identity = NULL; s->identity_bytes = 0; }
 
-    if (cft_archive_bind(r)) return CFT_ARCHIVE_BAD;
+    /* THE LENGTH OF EVERY BUFFER THAT REACHED MEMORY (round 6, R7): the
+     * one check the shim runs again when it adopts the state, and the
+     * only one REBOUND's own load reaches. The probe above read the
+     * file; this reads what the loader left in the state. No engine is
+     * open here, so the constants' digest waits for the first step. */
+    {
+        char why[512];
+        int ck = cft_ias15_check_loaded(s, 0, why, sizeof why);
+        if (ck != CFT_CHECK_OK){
+            fprintf(stderr, "cft-rebound: refusing the loaded state: %s\n", why);
+            return ck == CFT_CHECK_VERSION ? CFT_ARCHIVE_UNKNOWN_VERSION
+                 : ck == CFT_CHECK_LENGTH  ? CFT_ARCHIVE_COUNT_MISMATCH
+                 :                           CFT_ARCHIVE_BAD;
+        }
+    }
+    /* A libcft ABI other than this build's is said, and the state takes
+     * this build's: the wide values are IEEE formats and load unchanged,
+     * and the run that continues is this build's (round 6, R7, item 7). */
+    {
+        char now[32], why[512];
+        if (cft_ias15_abi_differs(s, now, sizeof now)){
+            cft_ias15_abi_sentence(s, now, why, sizeof why);
+            reb_simulation_warning(r, why);
+            memset(s->cft_abi, 0, sizeof s->cft_abi);
+            memcpy(s->cft_abi, now, strlen(now) < sizeof s->cft_abi ? strlen(now) : sizeof s->cft_abi - 1);
+        }
+    }
     /* Last, so that it is about THIS load and not about the run that
      * wrote the file - whose own provenance arrived in the cft_ field
      * and has just been overwritten. cft_archive_probe() is where to
@@ -1145,6 +1234,18 @@ struct reb_simulation *cft_archive_load(const char *filename, int64_t snapshot,
         if (status) *status = CFT_ARCHIVE_FORMAT_MISMATCH;
         return NULL;
     }
+    /* And a format version this build does not read, before anything is
+     * loaded too (round 6, R7, item 7). */
+    if (info.has_cft && info.has_archive_version && info.archive_version != CFT_ARCHIVE_VERSION){
+        char detail[512];
+        snprintf(detail, sizeof detail,
+                 "its cft_archive_version is %u, and this build reads archive format %u and "
+                 "the archives from before 1.0, which carry none.",
+                 (unsigned)info.archive_version, (unsigned)CFT_ARCHIVE_VERSION);
+        refuse(filename, snapshot, "it is in an archive format this build does not read", detail);
+        if (status) *status = CFT_ARCHIVE_UNKNOWN_VERSION;
+        return NULL;
+    }
 
     struct reb_simulation *r = reb_simulation_create_from_file((char*)filename, snapshot);
     if (!r){
@@ -1176,6 +1277,12 @@ struct reb_simulation *cft_archive_load(const char *filename, int64_t snapshot,
                     "the archive's cft_format is %s; this run is configured for %s.",
                     fmt_name(info.format), fmt_name(want_format));
                 refuse(filename, snapshot, "it was written at a different precision", detail);
+                break;
+            case CFT_ARCHIVE_UNKNOWN_VERSION:
+                snprintf(detail, sizeof detail,
+                    "its archive format is not %u, the one this build reads.",
+                    (unsigned)CFT_ARCHIVE_VERSION);
+                refuse(filename, snapshot, "it is in an archive format this build does not read", detail);
                 break;
             default:
                 snprintf(detail, sizeof detail,

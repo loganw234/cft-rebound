@@ -80,6 +80,11 @@
  *    from defaults. That is cft_archive_finish_load()'s "reached memory"
  *    refusal, family by family.
  *
+ * 8. What a load refuses, or says, by name (round 6, R7): an unbound
+ *    save from before 1.0 at every load path, the archive's format
+ *    version, its libcft ABI and its constants digest, each planted into
+ *    a real archive; and the probe's identity at its cap.
+ *
  * Sequences 1, 2, 4, 5 and 6 compare bit for bit: the particles and r->t, the
  * wide state's digest, and THE ENGINE'S CLOCK AND STEPS - t, t_hi, t_lo,
  * dt and dt_last - read as wide bytes through ias15_engine_view(). The
@@ -106,6 +111,7 @@
 #include "cft_ias15.h"
 #include "cft_archive.h"
 #include "cft_ias15_fields.h"
+#include "cft_ias15_internal.h"   /* the ABI as the state carries it */
 #include "ias15_limits.h"    /* CFT_DIGEST_SEED, so the seed is not retyped */
 #include "ias15_engine.h"    /* the engine's view: its wide clock and steps */
 
@@ -1090,27 +1096,33 @@ static const struct reb_binarydata_field_descriptor **registered_list(void){
     return NULL;
 }
 
-/* The binary64 list - the one an integrator is registered with, for the
- * reason src/cft_ias15_fields.c's WIDTH note gives - less every REB_POINTER
- * field sized by the length member at len_off. */
-static const struct reb_binarydata_field_descriptor *list_without(size_t len_off){
+/* The list the integrator is registered with - one for every format since
+ * round 6's R7 - less every REB_POINTER field of one family, named by the
+ * length array its fields are counted in (src/cft_ias15_fields.h). */
+enum { FAM_BLOB, FAM_ALIAS, FAM_CLOCK };
+static const struct reb_binarydata_field_descriptor *list_without(int fam){
     static struct reb_binarydata_field_descriptor l[512];
     const struct reb_binarydata_field_descriptor *f = cft_archive_descriptor_list(CFT_FP64);
     int n = 0;
-    for (; f && f->name[0] && n < 511; f++)
-        if (!(f->dtype == REB_POINTER && f->offset_N == len_off)) l[n++] = *f;
+    for (; f && f->name[0] && n < 511; f++){
+        int in = f->dtype == REB_POINTER
+              && (fam == FAM_BLOB  ? CFT_IN_LENGTHS(blob_bytes, f->offset_N)
+                : fam == FAM_ALIAS ? CFT_IN_LENGTHS(alias_bytes, f->offset_N)
+                :                    CFT_IN_LENGTHS(clock_field_bytes, f->offset_N));
+        if (!in) l[n++] = *f;
+    }
     memset(&l[n], 0, sizeof l[n]);
     return l;
 }
 
-static int mismatched_case(int format, const char *fname, const char *family, size_t len_off,
+static int mismatched_case(int format, const char *fname, const char *family, int fam,
                            const char *path){
     const struct reb_binarydata_field_descriptor **reg = registered_list();
     if (!reg){ printf("  %-6s FAIL  the integrator is not registered under \"%s\"\n",
                       fname, CFT_IAS15_INTEGRATOR_NAME); return 0; }
     const struct reb_binarydata_field_descriptor *saved = *reg;
     enum cft_archive_status st = CFT_ARCHIVE_EXACT;
-    *reg = list_without(len_off);
+    *reg = list_without(fam);
     struct reb_simulation *b = cft_archive_load(path, 0, format, NULL, &st);
     *reg = saved;
     int good = !b && st == CFT_ARCHIVE_BAD;
@@ -1153,12 +1165,275 @@ static int mismatched_all(int format, const char *fname){
         printf("  %-6s FAIL  could not write the archives these cases load\n", fname);
         return 0;
     }
-    ok = mismatched_case(format, fname, "clock", CFT_OFF(clock_bytes), MM) && ok;
-    ok = mismatched_case(format, fname, "blob", CFT_OFF(n_elem), MMO) && ok;
-    ok = mismatched_case(format, fname, "alias", CFT_OFF(hiwater_n_elem), MMA) && ok;
+    ok = mismatched_case(format, fname, "clock", FAM_CLOCK, MM) && ok;
+    ok = mismatched_case(format, fname, "blob", FAM_BLOB, MMO) && ok;
+    ok = mismatched_case(format, fname, "alias", FAM_ALIAS, MMA) && ok;
     remove(MM);
     remove(MMO);
     remove(MMA);
+    return ok;
+}
+
+/* ------------------------------------------------------------------ */
+/* Sequence 8: what a load refuses, or says, by name (round 6, R7)     */
+/* ------------------------------------------------------------------ */
+/* Item 6. AN UNBOUND SAVE FROM BEFORE 1.0. A build before 1.0 registered
+ * its integrator with the binary64 list, so a save above binary64 without
+ * cft_archive_bind() wrote every wide blob at 8 bytes an element; REBOUND's
+ * own load then handed the shim those short buffers, and the shim copied a
+ * whole format's worth out of each: a heap over-read and a run that went
+ * on from a wrong state with status 0 (R7a, MEASURED). pre10_unbound_list()
+ * is that list, derived from this build's one list as old_list() derives
+ * the list before 2026-11-02, so the file is the one such a build wrote.
+ * Above binary64 every load path must refuse it by name - cft_archive_load,
+ * REBOUND's own load at its first step (the shim's length check, which is
+ * the only thing REBOUND's load reaches), and REBOUND's load followed by
+ * cft_archive_finish_load. At binary64 the same save is the bound one and
+ * must load exactly.
+ *
+ * Item 7. THE ARCHIVE'S OWN CHECKS, each by a planted mismatch written
+ * into a real archive: cft_archive_version 2 is refused at both load paths;
+ * a cft_abi of 0.17 loads, says so once as a REBOUND warning, and the
+ * state takes this build's; a constants digest one bit off is refused by
+ * the first step, whichever path loaded it. And the probe's identity: a
+ * field of exactly CFT_ARCHIVE_IDENTITY_MAX bytes, its terminator
+ * included, is whole, and one byte more is cut (VR1 measured the first
+ * called cut).
+ *
+ * Every refusal is held by its sentence, not by its status alone, and the
+ * sentence by its whole length, under REBOUND's store. */
+extern const size_t reb_messages_max_N;
+
+static const struct reb_binarydata_field_descriptor *pre10_unbound_list(void){
+    static struct reb_binarydata_field_descriptor l[512];
+    const struct reb_binarydata_field_descriptor *f = cft_archive_descriptor_list(CFT_FP64);
+    int n = 0;
+    for (; f && f->name[0] && n < 511; f++){
+        if (!strcmp(f->name, "cft_archive_version")) continue;     /* none before 1.0 */
+        l[n] = *f;
+        if (f->dtype == REB_POINTER && CFT_IN_LENGTHS(blob_bytes, f->offset_N)){
+            l[n].element_size = 8; l[n].offset_N = CFT_OFF(n_elem);
+        }else if (f->dtype == REB_POINTER && CFT_IN_LENGTHS(alias_bytes, f->offset_N)){
+            l[n].element_size = 8; l[n].offset_N = CFT_OFF(hiwater_n_elem);
+        }
+        n++;
+    }
+    memset(&l[n], 0, sizeof l[n]);
+    return l;
+}
+
+/* The first stored error, without its type byte, and how many there are. */
+static const char *first_error(struct reb_simulation *r, int *n_err){
+    const char *e = NULL;
+    *n_err = 0;
+    for (size_t i = 0; r->messages && i < reb_messages_max_N; i++)
+        if (r->messages[i] && r->messages[i][0] == 'e'){ if (!e) e = r->messages[i] + 1; (*n_err)++; }
+    return e;
+}
+static const char *first_warning(struct reb_simulation *r){
+    for (size_t i = 0; r->messages && i < reb_messages_max_N; i++)
+        if (r->messages[i] && r->messages[i][0] == 'w') return r->messages[i] + 1;
+    return NULL;
+}
+
+/* A planted archive: 3 steps, then `plant` writes into the state, then
+ * the save. plant 0 is none. */
+enum { PLANT_NONE, PLANT_UNBOUND, PLANT_VERSION, PLANT_ABI, PLANT_DIGEST };
+static int write_planted(int format, const char *path, int plant){
+    struct reb_simulation *r = build(format, 0.01);
+    reb_simulation_steps(r, 3);
+    struct cft_ias15_state *s = cft_ias15_get_state(r);
+    if (!s || r->status == REB_STATUS_GENERIC_ERROR){ reb_simulation_free(r); return 0; }
+    if (plant == PLANT_UNBOUND) r->integrator.callbacks.field_descriptor_list = pre10_unbound_list();
+    if (plant == PLANT_VERSION) s->archive_version = 2;
+    if (plant == PLANT_ABI){ memset(s->cft_abi, 0, sizeof s->cft_abi); memcpy(s->cft_abi, "0.17", 4); }
+    if (plant == PLANT_DIGEST) s->constants_digest ^= 1;
+    remove(path);
+    reb_simulation_save_to_file(r, path);
+    reb_simulation_free(r);
+    return 1;
+}
+
+/* REBOUND's own load and one step, with the store on: what the step did. */
+static int reb_load_step(const char *path, int *status, const char **err, int *n_err,
+                         const char **warn, double *t0, double *t1, char *keep, size_t nkeep){
+    struct reb_simulation *r = reb_simulation_create_from_file((char*)path, 0);
+    if (!r) return 0;
+    r->save_messages = 1;
+    *t0 = r->t;
+    reb_simulation_steps(r, 1);
+    *t1 = r->t;
+    *status = (int)r->status;
+    const char *e = first_error(r, n_err), *w = first_warning(r);
+    keep[0] = '\0';
+    if (e) snprintf(keep, nkeep, "%s", e);
+    else if (w) snprintf(keep, nkeep, "%s", w);
+    *err = e ? keep : NULL;
+    *warn = (!e && w) ? keep : NULL;
+    reb_simulation_free(r);
+    return 1;
+}
+
+static int sentence_ok(const char *fname, const char *what, const char *s, const char *must){
+    const size_t cut = (size_t)REB_STRING_SIZE_MAX - 2;      /* REBOUND's store keeps this many */
+    int good = s && strstr(s, must) && strlen(s) < cut;
+    printf("  %-6s %s  %s: %s\n", fname, good ? "ok  " : "FAIL", what,
+           s ? s : "(no message at all)");
+    if (s && strlen(s) >= cut)
+        printf("  %-6s FAIL  that sentence is %zu characters, and REBOUND's store keeps %zu\n",
+               fname, strlen(s), cut);
+    return good;
+}
+
+static int refusals_case(int format, const char *fname){
+    static const char *P = "gate_real_planted.bin";
+    const int wide = format != CFT_FP64;
+    int ok = 1, status, n_err;
+    const char *err, *warn;
+    double t0, t1;
+    char keep[600];
+    enum cft_archive_status st;
+    struct reb_simulation *b;
+
+    /* --- an unbound save from before 1.0 ----------------------------- */
+    if (!write_planted(format, P, PLANT_UNBOUND)){ printf("  %-6s FAIL  could not write\n", fname); return 0; }
+    {
+        struct cft_archive_info info;
+        cft_archive_probe(P, 0, &info);
+        printf("  %-6s ..    a save through the list a build before 1.0 registered: %d blobs of %llu "
+               "bytes, %llu elements at %zu bytes needing %llu\n", fname, info.n_blobs_seen,
+               (unsigned long long)info.blob_bytes, (unsigned long long)info.n_elem,
+               cft_format_size((cft_format)format),
+               (unsigned long long)(info.n_elem * cft_format_size((cft_format)format)));
+    }
+    b = cft_archive_load(P, 0, format, NULL, &st);
+    if (wide){
+        int good = !b && st == CFT_ARCHIVE_COUNT_MISMATCH;
+        printf("  %-6s %s  cft_archive_load of it: %s\n", fname, good ? "ok  " : "FAIL",
+               cft_archive_status_str(st));
+        ok = good && ok;
+    }else{
+        int good = b && st == CFT_ARCHIVE_EXACT;
+        printf("  %-6s %s  cft_archive_load of it at binary64, where it is the bound save: %s\n",
+               fname, good ? "ok  " : "FAIL", cft_archive_status_str(st));
+        ok = good && ok;
+    }
+    if (b) reb_simulation_free(b);
+    if (!reb_load_step(P, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep)){
+        printf("  %-6s FAIL  REBOUND's own load of it returned no simulation\n", fname); ok = 0;
+    }else if (wide){
+        int good = status == REB_STATUS_GENERIC_ERROR && n_err == 1 && t0 == t1;
+        printf("  %-6s %s  REBOUND's own load of it, then a step: status %d, %d error(s), t %s\n",
+               fname, good ? "ok  " : "FAIL", status, n_err, t0 == t1 ? "unmoved" : "MOVED");
+        ok = sentence_ok(fname, "refused by name", err,
+                         "without cft_archive_bind() before 1.0") && good && ok;
+    }else{
+        int good = status != REB_STATUS_GENERIC_ERROR && t1 > t0;
+        printf("  %-6s %s  REBOUND's own load of it at binary64, then a step: status %d\n",
+               fname, good ? "ok  " : "FAIL", status);
+        ok = good && ok;
+    }
+    if (wide){
+        struct reb_simulation *r = reb_simulation_create_from_file((char*)P, 0);
+        struct cft_archive_info info;
+        enum cft_archive_status fs = CFT_ARCHIVE_BAD;
+        if (r && !cft_archive_probe(P, 0, &info)) fs = cft_archive_finish_load(r, &info, format, NULL);
+        int good = fs == CFT_ARCHIVE_COUNT_MISMATCH;
+        printf("  %-6s %s  REBOUND's own load, then cft_archive_finish_load: %s\n",
+               fname, good ? "ok  " : "FAIL", cft_archive_status_str(fs));
+        ok = good && ok;
+        if (r) reb_simulation_free(r);
+    }
+
+    /* --- cft_archive_version 2 --------------------------------------- */
+    if (!write_planted(format, P, PLANT_VERSION)){ printf("  %-6s FAIL  could not write\n", fname); return 0; }
+    b = cft_archive_load(P, 0, format, NULL, &st);
+    {
+        int good = !b && st == CFT_ARCHIVE_UNKNOWN_VERSION;
+        printf("  %-6s %s  cft_archive_version 2, cft_archive_load: %s\n", fname,
+               good ? "ok  " : "FAIL", cft_archive_status_str(st));
+        ok = good && ok;
+        if (b) reb_simulation_free(b);
+    }
+    if (reb_load_step(P, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep)){
+        int good = status == REB_STATUS_GENERIC_ERROR && t0 == t1;
+        ok = sentence_ok(fname, "cft_archive_version 2, REBOUND's own load and a step, refused",
+                         err, "archive format 2") && good && ok;
+    }else ok = 0;
+
+    /* --- a libcft ABI other than this build's -------------------------- */
+    if (!write_planted(format, P, PLANT_ABI)){ printf("  %-6s FAIL  could not write\n", fname); return 0; }
+    b = cft_archive_load(P, 0, format, NULL, &st);
+    {
+        struct cft_ias15_state *s = b ? cft_ias15_get_state(b) : NULL;
+        char now[32];
+        int fresh = s && !cft_ias15_abi_differs(s, now, sizeof now);
+        if (b) b->save_messages = 0;
+        int good = b && st == CFT_ARCHIVE_EXACT && fresh;
+        printf("  %-6s %s  cft_abi 0.17, cft_archive_load: %s, and the state's cft_abi is %s\n",
+               fname, good ? "ok  " : "FAIL", cft_archive_status_str(st),
+               fresh ? "this build's" : "STILL THE ARCHIVE'S");
+        ok = good && ok;
+        if (b) reb_simulation_free(b);
+    }
+    if (reb_load_step(P, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep)){
+        int good = status != REB_STATUS_GENERIC_ERROR && t1 > t0 && !err;
+        printf("  %-6s %s  cft_abi 0.17, REBOUND's own load and a step: status %d, the step %s\n",
+               fname, good ? "ok  " : "FAIL", status, t1 > t0 ? "taken" : "NOT TAKEN");
+        ok = sentence_ok(fname, "said once, as a warning", warn, "libcft ABI 0.17") && good && ok;
+    }else ok = 0;
+
+    /* --- a constants digest one bit off ------------------------------- */
+    if (!write_planted(format, P, PLANT_DIGEST)){ printf("  %-6s FAIL  could not write\n", fname); return 0; }
+    b = cft_archive_load(P, 0, format, NULL, &st);
+    {
+        int loaded = b && st == CFT_ARCHIVE_EXACT;
+        status = -1; t0 = t1 = 0;
+        if (b){
+            b->save_messages = 1;
+            t0 = b->t;
+            reb_simulation_steps(b, 1);
+            t1 = b->t;
+            status = (int)b->status;
+            const char *e = first_error(b, &n_err);
+            snprintf(keep, sizeof keep, "%s", e ? e : "");
+            reb_simulation_free(b);
+        }
+        int good = loaded && status == REB_STATUS_GENERIC_ERROR && t0 == t1;
+        printf("  %-6s %s  constants digest one bit off, cft_archive_load: %s, then the first step: status %d\n",
+               fname, good ? "ok  " : "FAIL", cft_archive_status_str(st), status);
+        ok = sentence_ok(fname, "refused by name", keep[0] ? keep : NULL, "Gauss-Radau constants")
+             && good && ok;
+    }
+    if (reb_load_step(P, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep)){
+        int good = status == REB_STATUS_GENERIC_ERROR && t0 == t1;
+        ok = sentence_ok(fname, "constants digest one bit off, REBOUND's own load and a step, refused",
+                         err, "Gauss-Radau constants") && good && ok;
+    }else ok = 0;
+
+    /* --- the probe's identity, at the cap and one past it ------------- */
+    for (int extra = 0; extra < 2; extra++){
+        static char id[CFT_ARCHIVE_IDENTITY_MAX + 2];
+        const size_t chars = CFT_ARCHIVE_IDENTITY_MAX - 1 + (size_t)extra;
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 1);
+        struct cft_ias15_state *s = cft_ias15_get_state(r);
+        memset(id, 'i', chars); id[chars] = '\0';
+        s->identity = id;
+        s->identity_bytes = chars + 1;
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        struct cft_archive_info info;
+        int prc = cft_archive_probe(P, 0, &info);
+        int good = !prc && info.identity_bytes == chars + 1 && info.identity_cut == extra
+                && strlen(info.identity) == (extra ? CFT_ARCHIVE_IDENTITY_MAX - 1 : chars);
+        printf("  %-6s %s  an identity of %zu characters (%zu bytes with its terminator, the cap is %d): "
+               "the probe says %s, %zu characters\n", fname, good ? "ok  " : "FAIL", chars, chars + 1,
+               CFT_ARCHIVE_IDENTITY_MAX, info.identity_cut ? "cut" : "whole", strlen(info.identity));
+        ok = good && ok;
+    }
+    remove(P);
     return ok;
 }
 
@@ -1490,6 +1765,9 @@ int main(int argc, char **argv){
            "against REBOUND's own resume\n", ADAPT_EPS, REJ_STEPS_A, REJ_DT, REJ_STEPS_B);
     printf("           7. a registration without the blob, alias or clock family must refuse "
            "a file that has it\n");
+    printf("           8. by name: an unbound save from before 1.0 at every load path, "
+           "cft_archive_version 2, a cft_abi of 0.17 (a warning), a constants digest one bit "
+           "off; and the probe's identity at its cap and one past it\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -1509,6 +1787,7 @@ int main(int argc, char **argv){
         ok = rejected_case(fmts[only], alabel, 1) && ok;
         ok = rejected_case(fmts[only], alabel, 0) && ok;
         ok = mismatched_all(fmts[only], names[only]) && ok;
+        ok = refusals_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");

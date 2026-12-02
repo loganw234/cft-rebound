@@ -163,8 +163,9 @@ struct cft_ias15_state {
                                 * polynomial; see the note by
                                 * ias15_engine_remove_body(). */
 
-    /* the wide state: byte blobs, archived as REB_POINTER with
-     * element_size = W. Lengths are 3N or 3N*E elements. */
+    /* the wide state: byte blobs of n_elem elements of W bytes, 3N or
+     * 3N*E elements. Archived as REB_POINTER byte fields since 1.0, each
+     * counted by its own blob_bytes[] (appended below). */
     unsigned char *x, *v;                  /* the live coordinates: what a
                                             * restart continues FROM. x0/v0/a0
                                             * are the step's starting copy and
@@ -313,12 +314,13 @@ struct cft_ias15_state {
      * round 2 leaves open: the wide clock"); at an adaptive step in a
      * particle coordinate. At every format t_lo restarted from zero.
      *
-     * One element each, and their LENGTH IS IN BYTES, not elements.
+     * One element each, and their LENGTH IS IN BYTES, not elements:
      * REBOUND's reader writes size_data/element_size into the length
-     * member, and every load reads through the binary64 list (NOTE 3 in
-     * src/cft_archive.c), so a count of W-byte elements would come back
-     * 2 or 4 where it should be 1. With element_size 1 the count comes
-     * back exact at every format. All five share clock_bytes.
+     * member, and with element_size 1 that is exact at every format.
+     * Since 1.0 each of the five has its own length, clock_field_bytes[]
+     * below, so a load sees every one; clock_bytes is the format's width
+     * while all five are carried, set by the shim and by the load's
+     * length check.
      *
      * Published like the blobs: borrowed from the engine once it is
      * bound, NULL with clock_bytes 0 before. A loaded state owns what
@@ -350,6 +352,54 @@ struct cft_ias15_state {
      * counted in identity_bytes, on clock_bytes' terms. */
     char    *identity;
     size_t   identity_bytes;   /* strlen(identity) + 1 while carried, 0 while not */
+
+    /* ---- appended for 1.0 (round 6, R7) -----------------------------
+     * APPEND ONLY, for the reason the 2026-09-11 block gives, and the
+     * ENGINE'S OWN like every member since `x`: the shim and a load write
+     * them, the load's length check reads them, and a caller has no use
+     * for them.
+     *
+     * THE BYTE LENGTH OF EVERY WIDE BUFFER. Until 1.0 the 50 blobs and the
+     * 44 alias blobs were described with element_size = W, the format's
+     * width, and counted by n_elem and hiwater_n_elem. A descriptor's
+     * element_size is a compile-time constant, so there were three lists
+     * and the right one had to be bound before a save; the integrator was
+     * registered with the binary64 one, so a save above binary64 without
+     * cft_archive_bind() wrote every blob at half or a quarter of its
+     * length, and a load could not see that (round 6, R7a). Now every
+     * wide field is described byte by byte, element_size 1, and each has
+     * a length of its own here, as the clock family and the identity
+     * always had: one list serves every format, and REBOUND's reader
+     * leaves behind the length of every buffer it allocated, which the
+     * length check (src/cft_ias15_fields.c) holds to the format and the
+     * count before anything is copied. REBOUND writes no element size to
+     * disk, so the bytes an archive carries are what they were.
+     *
+     * The order of each array is its descriptor family's: blob_bytes in
+     * CFT_FD_BLOBS's order (x0, v0, a0, csx, csv, csa0, g, b, csb, e, br,
+     * er, x, v), alias_bytes in CFT_FD_ALIAS's, clock_field_bytes in
+     * CFT_FD_CLOCK's. The lengths are their counts in
+     * src/cft_ias15_fields.h, which checks them against these at compile
+     * time. clock_bytes above stays what it was: the format's width while
+     * the clock is carried, 0 while not. */
+    size_t   blob_bytes[50];
+    size_t   alias_bytes[44];
+    size_t   clock_field_bytes[5];
+
+    /* The archive's format version, cft_archive_version: 1, written in
+     * every archive since 1.0. An archive without it was written before
+     * 1.0 and loads as before; one that says anything but 1 is refused by
+     * name. */
+    uint32_t archive_version;
+
+    /* Who allocated the wide buffers a state holds before its first step:
+     * 0, REBOUND's loader, whose buffers go back through REBOUND's own
+     * reb_free(); 1, this library (cft_archive_load()'s promotion). On
+     * Windows the two can be different C runtimes with different heaps -
+     * REBOUND's Python wheel is built against the UCRT and this library
+     * against msvcrt - and a buffer freed into the wrong one crashed every
+     * resume from Python (round 6, R7a). */
+    int      own_buffers;
 };
 
 /* How a state was restored: what cft_ias15_state.provenance holds. The

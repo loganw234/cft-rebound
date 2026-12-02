@@ -53,10 +53,18 @@ enum cft_archive_status {
                                        * were rebuilt from binary64, as every load did then.
                                        * CFT_PROV_EXACT_CLOCK_STEPS64 says what that concedes */
     CFT_ARCHIVE_FORMAT_MISMATCH = -1, /* the archive's cft_format is not the run's format: refused */
-    CFT_ARCHIVE_COUNT_MISMATCH  = -2, /* the element count and the blob lengths disagree: refused */
+    CFT_ARCHIVE_COUNT_MISMATCH  = -2, /* the element count and the blob lengths disagree: refused.
+                                       * Among them every archive a build before 1.0 saved above
+                                       * binary64 without cft_archive_bind(): its blobs are short */
     CFT_ARCHIVE_NO_FILE         = -3,
-    CFT_ARCHIVE_BAD             = -4  /* unreadable or corrupt */
+    CFT_ARCHIVE_BAD             = -4, /* unreadable or corrupt */
+    CFT_ARCHIVE_UNKNOWN_VERSION = -5  /* cft_archive_version is not one this build reads: refused */
 };
+
+/* The archive format this build writes, in every archive's
+ * cft_archive_version, and the one it reads. An archive without the field
+ * was written before 1.0 and loads as it always did. */
+#define CFT_ARCHIVE_VERSION 1
 
 const char *cft_archive_status_str(enum cft_archive_status s);
 
@@ -64,9 +72,11 @@ const char *cft_archive_status_str(enum cft_archive_status s);
  * 0 if sound, otherwise the number of complaints, each on stderr. */
 int cft_archive_selftest(void);
 
-/* The longest identity a probe reports whole. The longest this project
- * writes is under 250 bytes: libcft_build= and a 64-digit commit, then
- * a 64-digit image digest, a byte count and a version. */
+/* The longest identity a probe reports whole, its terminator included:
+ * the engine's own cap (IAS15_ENGINE_IDENTITY_MAX), so every identity
+ * this project writes fits. The longest it writes is about 277 bytes:
+ * cft_rebound=<version>, libcft_build= and a 64-digit commit, then a
+ * 64-digit image digest, a byte count and a version. */
 #define CFT_ARCHIVE_IDENTITY_MAX 512
 
 /* What one snapshot of an archive says about itself, read from the file
@@ -128,6 +138,12 @@ struct cft_archive_info {
     char     identity[CFT_ARCHIVE_IDENTITY_MAX];
     uint64_t identity_bytes;
     int      identity_cut;
+
+    /* cft_archive_version (round 6, R7): CFT_ARCHIVE_VERSION for every
+     * archive written since 1.0, and 0 with has_archive_version 0 for one
+     * written before it. */
+    uint32_t archive_version;
+    int      has_archive_version;
 };
 
 /* The high-water body count an archive implies: hiwater_n_elem/3 when
@@ -141,15 +157,17 @@ uint64_t cft_archive_hiwater_N(const struct cft_archive_info *info);
 int cft_archive_probe(const char *filename, int64_t snapshot,
                       struct cft_archive_info *out);
 
-/* The field_descriptor_list for a given libcft format. The list's
- * REB_POINTER entries carry element_size = cft_format_size(format), so
- * the list in force must match the state's format whenever a simulation
- * is WRITTEN. Returns NULL for a format libcft does not have. */
+/* The field_descriptor_list. Since 1.0 there is one, for every format
+ * (every wide field is counted in bytes); this returns it for any of
+ * libcft's three formats and NULL for anything else. */
 const struct reb_binarydata_field_descriptor *cft_archive_descriptor_list(int format);
 
-/* Point r's integrator at the descriptor list for the state's current
- * format. Call after changing state->format and after a load. Returns 0
- * on success. */
+/* A no-op since 1.0, kept so that a program written for an earlier
+ * build still compiles, links and behaves. It used to point r's
+ * integrator at the descriptor list for the state's format, and a save
+ * above binary64 without it wrote every wide blob short; one list now
+ * serves every format, and every save is whole. Returns 0 when r uses
+ * this integrator's state, -1 otherwise, and changes nothing. */
 int cft_archive_bind(struct reb_simulation *r);
 
 /* Allocate / free the wide arrays for n_elem elements at the state's

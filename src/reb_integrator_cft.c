@@ -39,6 +39,7 @@
 #include "rebound.h"
 #include "cft.h"
 #include "cft_ias15.h"
+#include "cft_ias15_internal.h"
 #include "cft_supported.h"
 #include "ias15_engine.h"
 
@@ -304,6 +305,15 @@ static void publish_state(struct cft_ias15_state *st){
     }
 }
 
+/* publish_state(), then every length REBOUND's writer reads (round 6,
+ * R7): each wide field's size on disk is its own length member, so a
+ * state handed to the writer must say how many bytes each buffer holds.
+ * Separate only because publish_state() has two exits. */
+static void publish(struct cft_ias15_state *st){
+    publish_state(st);
+    cft_ias15_set_lengths(st);
+}
+
 /* REBOUND's ias15->iterations_max_exceeded, and its warning.
  *
  * integrator_ias15.c:394 increments once per predictor-corrector loop
@@ -337,13 +347,32 @@ static void fold_max_exceeded(struct reb_simulation *r, struct cft_ias15_state *
  * "Came out of an archive" needs no flag: publish_state only ever sets
  * these to the engine's own buffers, and bind_engine refuses a second
  * simulation while the first owns the engine, so a non-NULL pointer
- * that is not the engine's can only have been loaded.
+ * that is not the engine's can only have been loaded - or promoted, by
+ * cft_archive_load(), which says so in own_buffers.
+ *
+ * WHOSE BUFFERS (round 6, R7). Every buffer REBOUND's loader allocated
+ * goes back through REBOUND's own reb_free(), and only this library's
+ * own (a promotion's) through free(): cft_ias15_release(). On Windows
+ * REBOUND's Python wheel and this library are two C runtimes with two
+ * heaps, and a loader's buffer handed to this library's free() was an
+ * access violation on every resume from Python, at every format (R7a).
+ *
+ * EVERY LENGTH BEFORE ANY COPY (round 6, R7). REBOUND's own load reaches
+ * here and never calls cft_archive_finish_load(), so the check that
+ * function runs is run again, first: every buffer's length - REBOUND's
+ * reader left each in its own length member - against the format and
+ * cft_n_elem, the archive's format version, and the Gauss-Radau
+ * constants against this engine's. Until 1.0 nothing here could see a
+ * length, and a save above binary64 without cft_archive_bind() was
+ * copied out of buffers half or a quarter as long: a heap over-read, and
+ * a run that went on from a wrong state with status 0 (R7a, MEASURED).
  *
  * Returns 0 having refused; the caller must not go on to step. */
 static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *st){
     struct ias15_engine_view w;
     ias15_engine_view(&w);
-    if (!st->x || st->x == w.x) return 1;          /* nothing was loaded */
+    if (st->x && st->x == w.x) return 1;             /* published: the engine's own */
+    if (!cft_ias15_holds_buffers(st)) return 1;      /* nothing was loaded */
     /* The negative control for tools/check_checkpoint.py. With this set,
      * the loaded state is deliberately NOT carried into the engine - the
      * exact defect gate_real found - so the checker can require its own
@@ -352,28 +381,32 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     if (getenv("CFT_REBOUND_NO_ADOPT")){
         /* Discard rather than leak: publish_state is about to overwrite
          * these pointers either way, and nothing else frees them. */
-        free(st->x);   free(st->v);
-        free(st->x0);  free(st->v0);  free(st->a0);
-        free(st->csx); free(st->csv); free(st->csa0);
-        for (int m = 0; m < 7; m++){
-            free(st->g[m]);  free(st->b[m]);  free(st->e[m]);
-            free(st->br[m]); free(st->er[m]); free(st->csb[m]);
-        }
-        for (int f = 0; f < 6; f++)
-            for (int m = 0; m < 7; m++){ free(st->alias[f][m]); st->alias[f][m] = NULL; }
-        free(st->alias_csx); st->alias_csx = NULL;
-        free(st->alias_csv); st->alias_csv = NULL;
-        st->hiwater_n_elem = 0;
-        free(st->t);  free(st->t_hi); free(st->t_lo);
-        free(st->dt); free(st->dt_last);
-        st->t = st->t_hi = st->t_lo = st->dt = st->dt_last = NULL;
-        st->clock_bytes = 0;
-        free(st->identity); st->identity = NULL; st->identity_bytes = 0;
+        cft_ias15_release_all(st);
         return 1;
     }
 
+    {
+        char why[512];
+        if (cft_ias15_check_loaded(st, ias15_engine_constants_digest(), why, sizeof why)
+                != CFT_CHECK_OK){
+            refuse(r, "ias15_cft: %s", why);
+            return 0;
+        }
+    }
+    /* A libcft ABI other than this build's is said once, and the state
+     * takes this build's: what the next snapshot says produced it. */
+    {
+        char now[32], why[512];
+        if (cft_ias15_abi_differs(st, now, sizeof now)){
+            cft_ias15_abi_sentence(st, now, why, sizeof why);
+            reb_simulation_warning(r, why);
+            memset(st->cft_abi, 0, sizeof st->cft_abi);
+            memcpy(st->cft_abi, now,
+                   strlen(now) < sizeof st->cft_abi ? strlen(now) : sizeof st->cft_abi - 1);
+        }
+    }
+
     size_t width = cft_format_size((cft_format)st->format);
-    if (!width) return 1;
     if (st->n_elem != w.n_elem){
         refuse(r, "ias15_cft: the archive holds %zu wide elements and the engine "
                   "is allocated for %zu (%zu bodies). Load into a simulation with "
@@ -384,7 +417,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     const size_t bytes = st->n_elem * width;
 
 #define CFT_ADOPT(dst, src) do{ \
-        if ((src) && (src) != (dst)){ memcpy((dst), (src), bytes); free(src); (src) = NULL; } \
+        if ((src) && (src) != (dst)){ memcpy((dst), (src), bytes); cft_ias15_release(st, src); (src) = NULL; } \
     }while(0)
     CFT_ADOPT(w.x,    st->x);    CFT_ADOPT(w.v,    st->v);
     CFT_ADOPT(w.x0,   st->x0);   CFT_ADOPT(w.v0,   st->v0);   CFT_ADOPT(w.a0,   st->a0);
@@ -463,14 +496,14 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
          * snapshot's - dead weight that would otherwise leak, because
          * publish_state is about to repoint every one of them. */
         for (int f = 0; f < 6; f++)
-            for (int m = 0; m < 7; m++){ free(st->alias[f][m]); st->alias[f][m] = NULL; }
+            for (int m = 0; m < 7; m++){ cft_ias15_release(st, st->alias[f][m]); st->alias[f][m] = NULL; }
         /* Guarded the way CFT_ADOPT guards: publish_state points these
          * at the engine's own csx and csv, and freeing those would take
          * the engine down. Unreachable while the early return above
          * holds - a published state has st->x == w.x - and one
          * comparison is cheaper than depending on that. */
-        if (st->alias_csx != w.csx) free(st->alias_csx);
-        if (st->alias_csv != w.csv) free(st->alias_csv);
+        if (st->alias_csx != w.csx) cft_ias15_release(st, st->alias_csx);
+        if (st->alias_csv != w.csv) cft_ias15_release(st, st->alias_csv);
         st->alias_csx = NULL;
         st->alias_csv = NULL;
         if (drop) st->hiwater_n_elem = 0;
@@ -509,9 +542,11 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * CFT_REBOUND_NO_STEP the steps, and with either set a comparison
      * that still matches never tested that half. */
     {
-        const int carried = st->clock_bytes == width
-                         && st->t && st->t_hi && st->t_lo && st->dt && st->dt_last
-                         && st->t != w.t;
+        /* Carried: all five, each the format's width by its own length
+         * (the check above refused a clock family present in part or at
+         * another width, so this is all five or none). */
+        int carried = st->t && st->t_hi && st->t_lo && st->dt && st->dt_last && st->t != w.t;
+        for (int k = 0; carried && k < 5; k++) carried = st->clock_field_bytes[k] == width;
         double view;
         if (carried && !getenv("CFT_REBOUND_NO_CLOCK")){
             memcpy(w.t, st->t, width);
@@ -539,7 +574,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
         unsigned char **mine[5] = { &st->t, &st->t_hi, &st->t_lo, &st->dt, &st->dt_last };
         const unsigned char *eng[5] = { w.t, w.t_hi, w.t_lo, w.dt, w.dt_last };
         for (int k = 0; k < 5; k++){
-            if (*mine[k] && *mine[k] != eng[k]) free(*mine[k]);
+            if (*mine[k] && *mine[k] != eng[k]) cft_ias15_release(st, *mine[k]);
             *mine[k] = NULL;
         }
         st->clock_bytes = 0;
@@ -548,7 +583,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
          * cft_archive_probe() still reads the writer's from the file. */
         size_t own_bytes;
         const char *own = identity_text(&own_bytes);
-        if (st->identity && st->identity != own) free(st->identity);
+        if (st->identity && st->identity != own) cft_ias15_release(st, st->identity);
         st->identity = NULL;
         st->identity_bytes = 0;
     }
@@ -655,7 +690,7 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
     view_valid = 0;
     engine_owner = st;
     if (!adopt_loaded_state(r, st)){ engine_owner = NULL; return 0; }
-    publish_state(st);
+    publish(st);
     return 1;
 }
 
@@ -901,7 +936,7 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
          * guards below still promote whatever REBOUND did change - a merged
          * survivor's coordinates, an r->t the driver rewrote. */
         if (!st->accurate) view_valid = 0;
-        publish_state(st);
+        publish(st);
     }
 
     const size_t N = r->N, N3 = 3 * N;
@@ -1041,7 +1076,7 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
     r->dt_last_done = dt_done;
     view_t = r->t; view_dt = r->dt; view_dt_last = r->dt_last_done;
     view_valid = 1;
-    publish_state(st);
+    publish(st);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1068,6 +1103,9 @@ static void *cft_ias15_create(void){
     st->provenance = CFT_PROV_NONE;  /* this run is its own origin */
     snprintf(st->cft_abi, sizeof st->cft_abi, "%u.%u",
              (unsigned)(cft_abi_version() >> 16), (unsigned)(cft_abi_version() & 0xffff));
+    /* What a save before the first step says, and what a load of an
+     * archive from before 1.0 - which carries none - leaves here. */
+    st->archive_version = CFT_ARCHIVE_VERSION;
     return st;
 }
 
@@ -1089,35 +1127,18 @@ static void cft_ias15_free(void *p){
          * leave lying around for the next simulation to adopt. */
         if (ias15_engine_is_open()) ias15_engine_set_force_hook(NULL, NULL, 0);
     }else{
-        /* Never bound, so any blob it holds is one REBOUND's loader
-         * allocated - see adopt_loaded_state for why that is the only
-         * way a non-owner has one. Freeing them here is what keeps a
-         * probe-and-discard load from leaking the whole wide state. */
-        free(st->x);   free(st->v);
-        free(st->x0);  free(st->v0);  free(st->a0);
-        free(st->csx); free(st->csv); free(st->csa0);
-        for (int m = 0; m < 7; m++){
-            free(st->g[m]);  free(st->b[m]);  free(st->e[m]);
-            free(st->br[m]); free(st->er[m]); free(st->csb[m]);
-        }
-        /* The clock, the steps and the identity, appended 2026-11-02,
-         * are the loader's on the same terms. */
-        free(st->t);  free(st->t_hi); free(st->t_lo);
-        free(st->dt); free(st->dt_last);
-        free(st->identity);
+        /* Never bound, so any buffer it holds is one REBOUND's loader
+         * allocated, or a promotion's (own_buffers) - see
+         * adopt_loaded_state for why those are the only ways a non-owner
+         * has one. Releasing them here, each to the heap it came from,
+         * is what keeps a probe-and-discard load from leaking the whole
+         * wide state; the blobs, the alias family, the clock and steps
+         * and the identity alike. An owner's point into the engine and
+         * must not be freed; adopt_loaded_state NULLs each loaded one as
+         * it copies it in, so an owner has none of its own. */
+        cft_ias15_release_all(st);
     }
-    /* The alias family, on the same terms as the blobs above and for
-     * the same reason - an owner's point into the engine and must not
-     * be freed, a non-owner's are the loader's and would otherwise
-     * leak. was_owner, because the branch above has already released
-     * ownership by the time this runs. adopt_loaded_state NULLs each
-     * one as it copies it in, so an owner normally has none at all. */
-    if (!was_owner){
-        for (int f = 0; f < 6; f++)
-            for (int m = 0; m < 7; m++) free(st->alias[f][m]);
-        free(st->alias_csx);
-        free(st->alias_csv);
-    }
+    (void)was_owner;
     free(st);
 }
 
