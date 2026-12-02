@@ -914,7 +914,9 @@ static V KHF[7][7];             /* h_n (j+1)/(j+3), [n-1][lvl], j = 6 - lvl */
 static V KPOSR[8], KVELR[8];    /* 1/((m+2)(m+3)), 1/(m+2); [7] is a0's 1/2 and 1 */
 static V KHALF;
 static int arith_fma = 0;       /* 0: REBOUND's divisions; 1: the FMA form */
+#ifndef IAS15_CFT_LIBRARY
 static int engine_program = 0;  /* 1: predictor, corrector and predict_next_step as sequencer programs */
+#endif
 #ifndef IAS15_CFT_LIBRARY
 static const char *programs_dir = "programs/out";
 #endif
@@ -1978,12 +1980,21 @@ static int corrector_open(const char *artifact){
 /* ------------------------------------------------------------------ */
 /* The same two pieces as sequencer programs (--engine program)         */
 /* ------------------------------------------------------------------ */
+/* The standalone program's alone. The library half loads no programs -
+ * load_programs() and load_one() read them from disk, which it does not
+ * do - so it has no engine_program switch at all, and this whole path is
+ * compiled out of it together with the switch's every use, rather than
+ * left for the compiler to prove unreachable. Left in, gcc 13 with glibc's
+ * fortified memcpy saw predict_positions_program()'s copy from prog_dep,
+ * which only load_programs() allocates, and warned -Wnonnull on every
+ * Linux build of the library (round 6: VR2 read it in CI's log, R4 and R7;
+ * R7 reproduced it here with glibc's nonnull declaration of memcpy). */
+#ifndef IAS15_CFT_LIBRARY
 static cft_program *prog_predict, *prog_predict_ens, *prog_correct[8];
 static V prog_bank, prog_sin, prog_sout, prog_dep;
 static int use_ens_predict;   /* E > 1 with per-system steps: dt rides in the scratch block, not the bank */
 static cft_program *prog_nextstep;   /* predict_next_step, once a step (predict_next_step_vec) */
 
-#ifndef IAS15_CFT_LIBRARY
 static void *read_file(const char *path, size_t *len){
     FILE *f = fopen(path, "rb");
     if (!f) die("cannot open program image %s", path);
@@ -2010,7 +2021,6 @@ static void load_programs(void){
     prog_nextstep = load_one("nextstep");
     prog_bank = valloc(16); prog_sin = valloc(N3 * 22); prog_sout = valloc(N3 * 22); prog_dep = valloc(N3);
 }
-#endif /* !IAS15_CFT_LIBRARY */
 
 static void run_program(cft_program *prog, const V a_, const V bb, const V c, size_t nbank,
                         size_t nsin, size_t nsout, const char *what){
@@ -2030,6 +2040,7 @@ static void run_program(cft_program *prog, const V a_, const V bb, const V c, si
     if (st == CFT_OK && (bus & CFT_STATUS_DEPOSIT_OVERFLOW)) die("%s: deposit overflow", what);
     note(st, fl, what);
 }
+#endif /* !IAS15_CFT_LIBRARY: the program engine's state, its loader and run_program() */
 
 /* The indexed program-run wrapper (ROUND3.md, P1). One run of io->prog
  * over io->n lanes, each of whose four inputs - the streams a, b and c,
@@ -2172,6 +2183,9 @@ static void vprog_ix(int r, const struct prog_io *io, const char *what){
     note(st, fl, what);
 }
 
+/* The program engine's predictor and corrector: the standalone program's
+ * alone, compiled out of the library half with its state above. */
+#ifndef IAS15_CFT_LIBRARY
 static void predict_positions_program(int n){
     for (int l = 0; l < 7; l++) memcpy(E(prog_bank, l), KHF[n - 1][l], ESZ);
     if (!use_ens_predict){
@@ -2219,6 +2233,7 @@ static void correct_program(int n){
     }
     if (n == 7 && !sched_in) pc_error(prog_dep);   /* a replay already knows the answer */
 }
+#endif /* !IAS15_CFT_LIBRARY: the program engine's path */
 
 /* ------------------------------------------------------------------ */
 /* predict_next_step, verbatim in structure, over every lane at once   */
@@ -2243,8 +2258,11 @@ static void correct_program(int n){
  * Each run is counted in the trailer's nextstep_calls, so the gate can
  * hold that the program ran, once per step that predicts: a comparison
  * of the two engines passes just as well if neither runs it. */
+#ifndef IAS15_CFT_LIBRARY
 static unsigned long long ncalls_nextstep;
+#endif
 static void predict_next_step_vec(const V rb, V *_e, V *_b, V *eo, V *bo){
+#ifndef IAS15_CFT_LIBRARY
     if (engine_program){
         size_t nk = 0;
         ncalls_nextstep++;
@@ -2268,6 +2286,7 @@ static void predict_next_step_vec(const V rb, V *_e, V *_b, V *eo, V *bo){
             }
         return;
     }
+#endif
     static V q[8], be[7], s, u;
     if (!s){ for (int i = 1; i < 8; i++) q[i] = valloc(N3); for (int m = 0; m < 7; m++) be[m] = valloc(N3); s = valloc(N3); u = valloc(N3); }
     vcopy(q[1], rb, N3);
@@ -2992,7 +3011,10 @@ static void step_attempt(void){
         if (!any) break;
         npass++;
         for (int n = 1; n < 8; n++){
-            if (engine_program) predict_positions_program(n); else predict_positions(n);
+#ifndef IAS15_CFT_LIBRARY
+            if (engine_program) predict_positions_program(n); else
+#endif
+            predict_positions(n);
 #ifdef IAS15_CFT_LIBRARY
             /* REBOUND predicts the node's velocities only for a
              * velocity-dependent force (or MEGNO, which is refused);
@@ -3005,7 +3027,10 @@ static void step_attempt(void){
             gravity();
 #endif
             vcopy(at, a, N3);
-            if (engine_program) correct_program(n); else correct(n);
+#ifndef IAS15_CFT_LIBRARY
+            if (engine_program) correct_program(n); else
+#endif
+            correct(n);
         }
         /* a system that left the corrector keeps the state it left with */
         for (size_t s = 0; s < E; s++) if (active[s] && !pc_active[s]) restore_system(s);
@@ -4998,7 +5023,9 @@ static uint64_t digest_constants(void){
 int ias15_engine_alloc(size_t n_cap, int max_iter_, int arith_fma_, int cs_aug, int tol_shift, int quiet){
     if (!eng_open || eng_cap) return -1;
     if (n_cap < 1) return -2;
-    max_iter = max_iter_; arith_fma = arith_fma_; cs_augmented = cs_aug; engine_program = 0;
+    /* No engine_program here: the program engine's path is the
+     * standalone program's alone and is compiled out of this half. */
+    max_iter = max_iter_; arith_fma = arith_fma_; cs_augmented = cs_aug;
     /* size everything for n_cap bodies, one system */
     E = 1; N = n_cap; NB = n_cap; N3 = 3 * NB; L = 3 * N;
     PS = N * (N - 1) / 2; P = E * PS;
