@@ -468,7 +468,16 @@ def main():
             cmd.append("--expect-checkpoint-differ")
         print("\nthe checkpoint at %s, in a process of its own%s:"
               % (fmt, " with CFT_REBOUND_NO_ADOPT=1" if args.expect_differ else ""), flush=True)
-        rc = subprocess.run(cmd, env=env).returncode
+        p = subprocess.run(cmd, env=env, stderr=subprocess.PIPE, text=True)
+        sys.stderr.write(p.stderr)
+        rc = p.returncode
+        if args.expect_differ:
+            # The hook acts aloud (round 6, R7, item 9): one line on stderr
+            # for the one load it discards, naming itself.
+            said = p.stderr.count("cft-rebound: CFT_REBOUND_NO_ADOPT is set:")
+            print("  CFT_REBOUND_NO_ADOPT said so %d time%s on stderr%s" % (
+                said, "" if said == 1 else "s", "" if said == 1 else ", not once: FAIL"))
+            rc = rc or (said != 1)
         checkpoint_ok = checkpoint_ok and rc == 0
 
     def finish(rc):

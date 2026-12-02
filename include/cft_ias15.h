@@ -468,11 +468,16 @@ const char *cft_ias15_provenance_str(int provenance);
  * The integrator
  * -------------------------------------------------------------------- */
 
-/* Register under `name` (NULL means "ias15_cft"). Registering the same
- * name twice is a REBOUND error, so this is a no-op after the first
- * call with the same name. Call it, not REBOUND's own
- * reb_integrator_register(): the callbacks are not declared here since
- * 1.0, so that no second way past this function's checks exists.
+/* Register the integrator under CFT_IAS15_INTEGRATOR_NAME, "ias15_cft",
+ * which is the one name it takes (NULL means that name). Returns 0 when it
+ * is registered, by this call or an earlier one: a second call is a no-op,
+ * because registering a name twice is a REBOUND error. Any other name is
+ * refused, with one line on stderr, before REBOUND is asked, and -1 is
+ * returned (since 1.0; it returned nothing and registered any name, and a
+ * run under another name wrote archives that its own load refused, R7a).
+ * Call it, not REBOUND's own reb_integrator_register(): the callbacks are
+ * not declared here since 1.0, so that no second way past this function's
+ * checks exists.
  *
  * ONE CUSTOM INTEGRATOR PER PROCESS, and that is upstream's limit, not
  * this one. rebound.c's reb_integrator_register scans the existing list
@@ -485,14 +490,14 @@ const char *cft_ias15_provenance_str(int provenance);
  * host (REBOUND bdfda4bd, mingw64) the call never returns. So do not
  * register another custom integrator alongside this one until upstream
  * moves the increment. */
-void cft_ias15_register(const char *name);
+int cft_ias15_register(const char *name);
 
-/* The name this integrator is registered under by everything in this
- * repository, and the one the Simulationarchive's field prefix is
- * built from. Lower case is not a style choice: REBOUND's Python layer
- * lower-cases what you assign to sim.integrator before it reaches the
- * C strcmp, so a name with a capital in it registers fine and can
- * never be selected. */
+/* The name this integrator is registered under, the only one
+ * cft_ias15_register() takes since 1.0, and the one the
+ * Simulationarchive's field prefix is built from. Lower case is not a
+ * style choice: REBOUND's Python layer lower-cases what you assign to
+ * sim.integrator before it reaches the C strcmp, so a name with a
+ * capital in it could never be selected from Python. */
 #define CFT_IAS15_INTEGRATOR_NAME "ias15_cft"
 
 /* The state of a simulation using this integrator, or NULL if it is

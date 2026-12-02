@@ -66,6 +66,27 @@ static void refuse(struct reb_simulation *r, const char *fmt, ...){
 /* Process-wide settings and the binary64 view                         */
 /* ------------------------------------------------------------------ */
 static size_t      reserve_N;          /* cft_ias15_reserve(); 0 = the N of the first step */
+
+/* THE TEST HOOKS (round 6, R7, item 9). Four negative controls of the
+ * checkpoint gates - CFT_REBOUND_NO_ADOPT, NO_ALIAS, NO_CLOCK and NO_STEP -
+ * each of which makes a resume WRONG on purpose, so that a gate can show
+ * it would notice. They stay in the shipped library because the gates
+ * must run the library a user gets. Each acts only on the value "1",
+ * which is what every gate sets (tools/check_checkpoint.py,
+ * tools/check_seams.py, python/example_equivalence.py), and when it acts
+ * it says so: one line on stderr, naming itself and what it drops. The
+ * gates hold that line, so a hook that acts silently fails them. A user
+ * never sets one. (CFT_REBOUND_HIDE_FEATURES is not one of them: it hides
+ * a device's route, every route gives the same bits, and the record says
+ * by=hidden. It is a setting, validated by name in src/ias15_cft.c.) */
+static int test_hook(const char *name, const char *drops){
+    const char *v = getenv(name);
+    if (!v || strcmp(v, "1") != 0) return 0;
+    fprintf(stderr, "cft-rebound: %s is set: this restore %s (a negative control of the checkpoint "
+            "gates; never set it). Unset it to resume.\n", name, drops);
+    fflush(stderr);
+    return 1;
+}
 static const char *artifact_path;
 
 /* The artifact this process will open, or NULL for the software
@@ -378,7 +399,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * exact defect gate_real found - so the checker can require its own
      * comparison to FAIL and thereby prove it would notice. A gate that
      * cannot fail on demand is not evidence. */
-    if (getenv("CFT_REBOUND_NO_ADOPT")){
+    if (test_hook("CFT_REBOUND_NO_ADOPT", "discards the loaded state")){
         /* Discard rather than leak: publish_state is about to overwrite
          * these pointers either way, and nothing else frees them. */
         cft_ias15_release_all(st);
@@ -449,7 +470,8 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
          * With it set the wide state is still adopted in full and only
          * the mark and the high-water arrays are dropped, so a
          * comparison that still matches is one that never tested them. */
-        const int drop = hi3 == 0 || getenv("CFT_REBOUND_NO_ALIAS") != NULL;
+        const int drop = hi3 == 0 ||
+                         test_hook("CFT_REBOUND_NO_ALIAS", "drops the high-water mark and its arrays");
         struct ias15_engine_alias_view av;
         memset(&av, 0, sizeof av);
         if (!drop){
@@ -548,7 +570,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
         int carried = st->t && st->t_hi && st->t_lo && st->dt && st->dt_last && st->t != w.t;
         for (int k = 0; carried && k < 5; k++) carried = st->clock_field_bytes[k] == width;
         double view;
-        if (carried && !getenv("CFT_REBOUND_NO_CLOCK")){
+        if (carried && !test_hook("CFT_REBOUND_NO_CLOCK", "rebuilds the wide clock from binary64")){
             memcpy(w.t, st->t, width);
             memcpy(w.t_hi, st->t_hi, width);
             memcpy(w.t_lo, st->t_lo, width);
@@ -557,7 +579,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
         }else{
             ias15_engine_put_t_f64(r->t);
         }
-        if (carried && !getenv("CFT_REBOUND_NO_STEP")){
+        if (carried && !test_hook("CFT_REBOUND_NO_STEP", "rebuilds the wide dt and dt_last from binary64")){
             ias15_engine_put_dt_wide(st->dt);
             view = ias15_engine_get_dt_f64();
             if (memcmp(&view, &r->dt, sizeof view) != 0) ias15_engine_put_dt_f64(r->dt);
@@ -1288,13 +1310,27 @@ const struct reb_integrator cft_ias15_integrator = {
 /* ------------------------------------------------------------------ */
 /* The registration and the process-wide settings                      */
 /* ------------------------------------------------------------------ */
-static char registered_name[64];
+static int registered;
 
-void cft_ias15_register(const char *name){
-    if (!name) name = "ias15_cft";
-    if (registered_name[0] && strcmp(registered_name, name) == 0) return;   /* already done */
-    reb_integrator_register(cft_ias15_integrator, name);
-    if (!registered_name[0]) snprintf(registered_name, sizeof registered_name, "%s", name);
+/* One name (round 6, R7, item 8). The archive writes its fields under
+ * "integrator.<name>." and every load reads them under
+ * CFT_IAS15_INTEGRATOR_NAME, so a run registered under another name wrote
+ * archives that its own load refused (R7a, MEASURED). And a second name is
+ * a second custom registration, which REBOUND's scan does not survive (the
+ * note in cft_ias15.h). So any other name is refused, before REBOUND is
+ * asked, and nothing is registered. */
+int cft_ias15_register(const char *name){
+    if (!name) name = CFT_IAS15_INTEGRATOR_NAME;
+    if (strcmp(name, CFT_IAS15_INTEGRATOR_NAME) != 0){
+        fprintf(stderr, "cft_ias15_register: refusing \"%.64s\": this integrator registers only as \""
+                CFT_IAS15_INTEGRATOR_NAME "\", the name its archives are written and read under.\n", name);
+        fflush(stderr);
+        return -1;
+    }
+    if (registered) return 0;                                   /* already done */
+    reb_integrator_register(cft_ias15_integrator, CFT_IAS15_INTEGRATOR_NAME);
+    registered = 1;
+    return 0;
 }
 
 struct cft_ias15_state *cft_ias15_get_state(struct reb_simulation *r){

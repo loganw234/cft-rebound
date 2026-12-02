@@ -182,17 +182,20 @@ def across_checkpoint(exe, formats, wd, pool, verdict):
         if not ok:
             return False, False, "%s: the resume with %s=%s failed: %s" % (head, var, read, err.strip()[-200:])
         okr, at_resume = carried(routes_in(err, GATE_ROUTE), route, read)
-        okc, control, _ = CC.run(exe, [flag] + extra + ["--resume", ckpt], True,
-                                 {var: read, "CFT_REBOUND_NO_ADOPT": "1"})
-        sensitive = okc and control != ref
+        okc, control, cerr = CC.run(exe, [flag] + extra + ["--resume", ckpt], True,
+                                    {var: read, "CFT_REBOUND_NO_ADOPT": "1"})
+        # the hook acts aloud (round 6, R7, item 9): one stderr line, once
+        sensitive = okc and control != ref and CC.hook_said(cerr, "CFT_REBOUND_NO_ADOPT") == 1
         same = resumed == ref
         return (same and sensitive and okw and okr, okw and okr,
                 "%s (%s), %s at the resume (%s): %s; %s"
                 % (head, at_save, read, at_resume,
                    "%d values identical to the straight run" % len(ref.splitlines())
                    if same else "the resume DIFFERS - %s" % CC.first_difference(ref, resumed),
-                   "CFT_REBOUND_NO_ADOPT differs, so the comparison bites" if sensitive
-                   else "NOT SENSITIVE: a resume that discards the archive still matches"))
+                   "CFT_REBOUND_NO_ADOPT differs and says so, so the comparison bites" if sensitive
+                   else "NOT SENSITIVE: a resume that discards the archive still matches" if control == ref
+                   else "CFT_REBOUND_NO_ADOPT said so %d times on stderr, not once"
+                   % CC.hook_said(cerr, "CFT_REBOUND_NO_ADOPT")))
 
     print("check_seams 1: a route across a checkpoint, routes %s, formats %s, sequences %s"
           % (", ".join(ROUTES), ", ".join(formats), ", ".join(s[0] for s in SEQUENCES)))

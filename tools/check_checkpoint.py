@@ -151,6 +151,13 @@ def run(exe, args, want_stdout, extra_env=None):
     return ok, p.stdout, p.stderr
 
 
+def hook_said(err, var):
+    """How many times a test hook said, on stderr, that it acted (round 6,
+    R7, item 9): src/reb_integrator_cft.c's test_hook() prints one line,
+    naming itself, each time it acts."""
+    return err.count("cft-rebound: %s is set:" % var)
+
+
 def first_difference(a, b):
     la, lb = a.splitlines(), b.splitlines()
     for i in range(min(len(la), len(lb))):
@@ -203,16 +210,26 @@ def one_sequence(exe, fmt, workdir, seq, extra, controls, keep=None):
     for var, where in controls:
         if fmt not in where:
             continue
-        ok, control, _ = run(exe, [flag] + extra + ["--resume", ckpt], True, {var: "1"})
+        ok, control, cerr = run(exe, [flag] + extra + ["--resume", ckpt], True, {var: "1"})
         if not ok:
             return False, "the %s control run would not start" % var
         if control == straight:
             return False, ("NOT SENSITIVE to %s - a resume that drops that part of "
                            "the loaded state still matches, so this comparison "
                            "proves nothing" % var)
+        if hook_said(cerr, var) != 1:
+            return False, ("the %s control acted and said so %d times on stderr, not once: a hook "
+                           "acts aloud or not at all" % (var, hook_said(cerr, var)))
+        # A hook acts on "1" alone, which is what every gate sets.
+        ok, other, oerr = run(exe, [flag] + extra + ["--resume", ckpt], True, {var: "yes"})
+        if not ok or other != straight or hook_said(oerr, var):
+            return False, ("%s=yes acted: the resume %s and the hook said so %d times; a hook acts "
+                           "on the value 1 alone" % (var, "differs" if ok and other != straight
+                                                     else "failed" if not ok else "matches",
+                                                     hook_said(oerr, var)))
         used.append(var)
 
-    return True, "%d values identical, %s differ, archive %d B%s" % (
+    return True, "%d values identical, %s differ and say so once on stderr, =yes does nothing, archive %d B%s" % (
         len(straight.splitlines()), " and ".join(used), size,
         (" | " + note) if note else "")
 
@@ -234,10 +251,14 @@ def old_sequence(exe, fmt, workdir, straight, new_ckpt):
     ok, old, err2 = run(exe, [flag, "--resume", ckpt], True)
     if not ok:
         return False, "the resume of the old archive failed: %s" % err2.strip()
-    ok, rebuilt, _ = run(exe, [flag, "--resume", new_ckpt], True,
-                         {"CFT_REBOUND_NO_CLOCK": "1", "CFT_REBOUND_NO_STEP": "1"})
+    ok, rebuilt, rerr = run(exe, [flag, "--resume", new_ckpt], True,
+                            {"CFT_REBOUND_NO_CLOCK": "1", "CFT_REBOUND_NO_STEP": "1"})
     if not ok:
         return False, "the resume with the clock's and steps' loads removed would not start"
+    if hook_said(rerr, "CFT_REBOUND_NO_CLOCK") != 1 or hook_said(rerr, "CFT_REBOUND_NO_STEP") != 1:
+        return False, ("the clock's and steps' loads were removed and the hooks said so %d and %d times "
+                       "on stderr, not once each" % (hook_said(rerr, "CFT_REBOUND_NO_CLOCK"),
+                                                     hook_said(rerr, "CFT_REBOUND_NO_STEP")))
     if old != rebuilt:
         return False, ("an old archive does not resume as a new one whose clock and steps "
                        "were rebuilt from binary64 - %s" % first_difference(rebuilt, old))
@@ -286,6 +307,10 @@ def resume_all(exe, flag, prefix, straight, extra_env=None):
                                  "--resume", "%s%d.bin" % (prefix, s)], True, extra_env)
         if not ok:
             return "the resume of split %d failed: %s" % (s, err.strip()), by, shown
+        for var in (extra_env or {}):
+            if var.startswith("CFT_REBOUND_NO_") and hook_said(err, var) != 1:
+                return ("split %d's resume under %s: the hook said so %d times on stderr, not once"
+                        % (s, var, hook_said(err, var))), by, shown
         want = straight.get(s + AFTER)
         if want is None:
             return "the straight run has no dump at step %d" % (s + AFTER), by, shown
