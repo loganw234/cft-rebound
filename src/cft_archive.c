@@ -492,7 +492,8 @@ uint64_t cft_archive_hiwater_N(const struct cft_archive_info *info){
      * N_allocated from a field length too - see NOTE 5. No alias
      * family means the mark was the live count, which is what its
      * absence records. */
-    if (info->hiwater_n_elem) return info->hiwater_n_elem / 3u;
+    if (info->hiwater_n_elem && info->hiwater_n_elem != (uint64_t)CFT_IAS15_HIWATER_ABSENT)
+        return info->hiwater_n_elem / 3u;
     return info->n_elem / 3u;
 }
 
@@ -1114,9 +1115,13 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
     if (info->n_blobs_seen != CFT_N_BLOBS)            return CFT_ARCHIVE_COUNT_MISMATCH;
     if (!info->blob_lengths_agree)                    return CFT_ARCHIVE_COUNT_MISMATCH;
     if (!info->n_elem)                                return CFT_ARCHIVE_COUNT_MISMATCH;
+    /* Bounded before it multiplies the width, or a count larger by
+     * 3 x 2^64/w gives the same product (round 6, R7; the lead's READ). */
+    if (info->n_elem > CFT_IAS15_MAX_ELEM)            return CFT_ARCHIVE_COUNT_MISMATCH;
     if (info->blob_bytes != info->n_elem * (uint64_t)w) return CFT_ARCHIVE_COUNT_MISMATCH;
     {
         uint64_t E = info->E ? info->E : 1;
+        if (E > CFT_IAS15_MAX_ELEM)                   return CFT_ARCHIVE_COUNT_MISMATCH;
         /* At accurate = 0 a state saved between a body-count change and the
          * next step holds the count before the change, and the shim adopts
          * it at that count (round 6, R7, item 16): its own fields must
@@ -1141,6 +1146,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
     if (info->hiwater_n_elem){
         if (info->n_alias_blobs_seen != CFT_N_ALIAS_BLOBS) return CFT_ARCHIVE_COUNT_MISMATCH;
         if (!info->alias_lengths_agree)                    return CFT_ARCHIVE_COUNT_MISMATCH;
+        if (info->hiwater_n_elem > CFT_IAS15_MAX_ELEM)     return CFT_ARCHIVE_COUNT_MISMATCH;
         if (info->alias_blob_bytes != info->hiwater_n_elem * (uint64_t)w)
             return CFT_ARCHIVE_COUNT_MISMATCH;
         /* three coordinates a body, and a high-water mark that cannot

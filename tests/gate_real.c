@@ -1359,6 +1359,69 @@ static int add_field(const char *in, const char *out, const char *field, const v
     return done && f != NULL;
 }
 
+/* A copy of a one-snapshot archive in which every field of one family -
+ * the integrator's REB_POINTER fields whose length member lies in [lo, hi)
+ * of the state, read from the descriptor list - is grown or cut to
+ * `bytes` (its data kept, zeros after), and the size_t field `name` is set
+ * to `value` (round 6, R7; the bounds). Returns how many family fields
+ * were rewritten, or -1 when `name` was not found once. */
+static int resize_family(const char *in, const char *out, size_t lo, size_t hi, uint64_t bytes,
+                         const char *name, size_t value){
+    FILE *f = fopen(in, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *b = malloc((size_t)size);
+    if (!b || fread(b, (size_t)size, 1, f) != 1){ fclose(f); free(b); return -1; }
+    fclose(f);
+    unsigned char *o = malloc((size_t)size + 128 * (size_t)bytes + 64);
+    if (!o){ free(b); return -1; }
+    const char *pre = "integrator." CFT_IAS15_INTEGRATOR_NAME ".";
+    const size_t lp = strlen(pre);
+    size_t i = 64, k = 64;
+    int n_fam = 0, n_set = 0, done = 0;
+    memcpy(o, b, 64);
+    while (i + sizeof(struct reb_binarydata_field) <= (size_t)size){
+        struct reb_binarydata_field fl;
+        memcpy(&fl, b + i, sizeof fl);
+        const char *fld = (const char *)b + i + sizeof fl;
+        const unsigned char *data = b + i + sizeof fl + (size_t)fl.size_name;
+        const size_t whole = sizeof fl + (size_t)fl.size_name + (size_t)fl.size_data;
+        const int ours = !strncmp(fld, pre, lp);
+        int fam = 0;
+        for (const struct reb_binarydata_field_descriptor *d = cft_ias15_field_descriptor_list;
+             ours && d->name[0]; d++)
+            if (d->dtype == REB_POINTER && !strcmp(d->name, fld + lp) && d->offset_N >= lo && d->offset_N < hi){
+                fam = 1;
+                break;
+            }
+        if (fam){
+            struct reb_binarydata_field nf = fl;
+            const size_t keep = fl.size_data < bytes ? (size_t)fl.size_data : (size_t)bytes;
+            nf.size_data = bytes;
+            memcpy(o + k, &nf, sizeof nf); k += sizeof nf;
+            memcpy(o + k, fld, (size_t)fl.size_name); k += (size_t)fl.size_name;
+            memcpy(o + k, data, keep);
+            memset(o + k + keep, 0, (size_t)bytes - keep);
+            k += (size_t)bytes;
+            n_fam++;
+        }else if (ours && !strcmp(fld + lp, name) && fl.size_data == sizeof value){
+            memcpy(o + k, b + i, sizeof fl + (size_t)fl.size_name); k += sizeof fl + (size_t)fl.size_name;
+            memcpy(o + k, &value, sizeof value); k += sizeof value;
+            n_set++;
+        }else{
+            memcpy(o + k, b + i, whole); k += whole;
+        }
+        i += whole;
+        if (!strcmp(fld, "end")){ memcpy(o + k, b + i, (size_t)size - i); k += (size_t)size - i; done = 1; break; }
+    }
+    int ret = -1;
+    if (done && n_set == 1 && (f = fopen(out, "wb")) != NULL){ fwrite(o, k, 1, f); fclose(f); ret = n_fam; }
+    free(b); free(o);
+    return ret;
+}
+
 static int sentence_ok(const char *fname, const char *what, const char *s, const char *must){
     const size_t cut = (size_t)REB_STRING_SIZE_MAX - 2;      /* REBOUND's store keeps this many */
     int good = s && strstr(s, must) && strlen(s) < cut;
@@ -1749,6 +1812,118 @@ static int snapshot0_case(int format, const char *fname){
                                            "the file is damaged") && ok;
         remove(Q); remove(Qb);
     }
+    return ok;
+}
+
+/* ------------------------------------------------------------------ */
+/* Every count bounded before it multiplies a width (round 6, R7; the
+ * lead's READ of 2026-12-02, at a6f7b2f). Each length check compares a
+ * blob's bytes with a count times the width, and a count larger by
+ * 3 x 2^64/w gives the same product: at fp128, 3 x 2^60 + 12 elements
+ * "take" 192 bytes, the length of 12. Planted at accurate = 0, where a
+ * load adopts the archive at its own count (item 16): cft_n_elem, and
+ * then a removal's mark, each refused as damaged at every path.
+ *
+ * And the largest legal archive still loads: copies grown to
+ * CFT_REBOUND_MAX_BODIES bodies - every state blob at that length, and
+ * then a mark of that many bodies with every high-water array at its
+ * length, the most the engine's mark (REBOUND's N_allocated here) can
+ * reach - each loaded "restored exactly" by cft_archive_load and by load
+ * + finish_load, and passed by the one check REBOUND's own load meets at
+ * its first step; and one body more is refused at every path. This
+ * process's engine is reserved for NBODY + 1 bodies, so the grown copies
+ * are not stepped here: their step would be refused by the engine's
+ * capacity, which is what cft_ias15_reserve() is for, and is not the
+ * check under test. */
+static int bounds_case(int format, const char *fname){
+    static const char *P0 = "gate_real_bnd0.bin", *P1 = "gate_real_bnd1.bin", *P = "gate_real_bnd.bin";
+    const char *pre = "integrator." CFT_IAS15_INTEGRATOR_NAME ".";
+    const size_t w = cft_format_size((cft_format)format);
+    const size_t lap = (size_t)3 * (SIZE_MAX / w + 1);                 /* 3 x 2^64/w */
+    const size_t cap3 = (size_t)3 * (size_t)CFT_REBOUND_MAX_BODIES;
+    const size_t blo = offsetof(struct cft_ias15_state, blob_bytes);
+    const size_t bhi = blo + sizeof(((struct cft_ias15_state *)0)->blob_bytes);
+    const size_t alo = offsetof(struct cft_ias15_state, alias_bytes);
+    const size_t ahi = alo + sizeof(((struct cft_ias15_state *)0)->alias_bytes);
+    char field[128];
+    int ok = 1;
+
+    /* the two archives: 4 bodies after 3 steps; a removal's, mark 4, live 3 */
+    struct reb_simulation *r = build(format, 0.01);
+    reb_simulation_steps(r, 3);
+    const size_t n0 = 3 * r->N;
+    remove(P0);
+    reb_simulation_save_to_file(r, P0);
+    reb_simulation_free(r);
+    r = build(format, 0.01);
+    reb_simulation_steps(r, 3);
+    reb_simulation_remove_particle(r, 1);
+    reb_simulation_steps(r, 2);
+    struct cft_ias15_state *s = cft_ias15_get_state(r);
+    const size_t n1 = 3 * r->N, h1 = s && CFT_IAS15_HAS_MARK(s) ? s->hiwater_n_elem : 0;
+    remove(P1);
+    reb_simulation_save_to_file(r, P1);
+    reb_simulation_free(r);
+
+    /* the count, wrapped */
+    {
+        const size_t v = n0 + lap;
+        snprintf(field, sizeof field, "%scft_n_elem", pre);
+        const int planted = plant_field(P0, P, field, &v, (long)sizeof v) && v * w == n0 * w;
+        printf("  %-6s %s  bounds: cft_n_elem %zu planted as %zu, which times %zu bytes wraps to the "
+               "blobs' own %zu\n", fname, planted ? "..  " : "FAIL", n0, v, w, n0 * w);
+        ok = planted && three_paths_refuse(fname, "bounds, a count that wraps", P, format,
+                                           "the file is damaged") && ok;
+    }
+    /* the mark, wrapped */
+    {
+        const size_t v = h1 + lap;
+        snprintf(field, sizeof field, "%scft_hiwater_n_elem", pre);
+        const int planted = h1 > n1 && plant_field(P1, P, field, &v, (long)sizeof v) && v * w == h1 * w;
+        printf("  %-6s %s  bounds: a removal's mark of %zu (live %zu) planted as %zu, which times %zu "
+               "bytes wraps to the arrays' own %zu\n", fname, planted ? "..  " : "FAIL", h1, n1, v, w, h1 * w);
+        ok = planted && three_paths_refuse(fname, "bounds, a mark that wraps", P, format,
+                                           "the file is damaged") && ok;
+    }
+    /* the largest legal archive, and one body more */
+    for (int k = 0; k < 4; k++){
+        const int mark = k >= 2, over = k & 1;
+        const size_t v = cap3 + (over ? 3 : 0);
+        const int n = mark ? resize_family(P1, P, alo, ahi, (uint64_t)v * w, "cft_hiwater_n_elem", v)
+                           : resize_family(P0, P, blo, bhi, (uint64_t)v * w, "cft_n_elem", v);
+        const int want_n = mark ? CFT_N_ALIAS_BLOBS : CFT_N_BLOBS;
+        char what[160];
+        snprintf(what, sizeof what, "bounds, %s of %zu bodies (%s)", mark ? "a mark" : "a count", v / 3,
+                 over ? "one past the cap" : "the cap");
+        printf("  %-6s %s  %s: %d of the %d %s fields grown to %zu bytes\n", fname,
+               n == want_n ? "..  " : "FAIL", what, n, want_n, mark ? "high-water" : "state", v * w);
+        if (n != want_n){ ok = 0; continue; }
+        if (over){
+            ok = three_paths_refuse(fname, what, P, format, "the file is damaged") && ok;
+            continue;
+        }
+        enum cft_archive_status st = CFT_ARCHIVE_BAD, fs = CFT_ARCHIVE_BAD;
+        struct reb_simulation *b = cft_archive_load(P, 0, format, NULL, &st);
+        const int loaded = b != NULL;
+        if (b) reb_simulation_free(b);
+        char why[512] = "";
+        int ck = -1;
+        struct reb_simulation *c = reb_simulation_create_from_file((char*)P, 0);
+        if (c){
+            struct cft_archive_info info;
+            /* what REBOUND's own load meets at its first step, before
+             * finish_load touches the state */
+            ck = cft_ias15_check_loaded(cft_ias15_get_state(c), 0, why, sizeof why);
+            if (!cft_archive_probe(P, 0, &info)) fs = cft_archive_finish_load(c, &info, format, NULL);
+            reb_simulation_free(c);
+        }
+        const int good = loaded && st == CFT_ARCHIVE_EXACT && ck == CFT_CHECK_OK && fs == CFT_ARCHIVE_EXACT;
+        printf("  %-6s %s  %s: cft_archive_load %s; the one check, on REBOUND's own load: %s; "
+               "load + finish_load %s\n", fname, good ? "ok  " : "FAIL", what, cft_archive_status_str(st),
+               ck == CFT_CHECK_OK ? "passes" : why, cft_archive_status_str(fs));
+        ok = good && ok;
+    }
+    remove(P0); remove(P1); remove(P);
     return ok;
 }
 
@@ -2357,6 +2532,8 @@ int main(int argc, char **argv){
            "every load path, held to the run through it\n");
     printf("          11. item 6: REBOUND's interval and step snapshots armed before the first step; "
            "every snapshot, 0 included, by every load path, held to the run\n");
+    printf("          12. bounds: a count and a mark whose product with the width wraps, refused; "
+           "the largest legal count and mark, loaded; one body more, refused\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -2380,6 +2557,7 @@ int main(int argc, char **argv){
         ok = planted_fields_case(fmts[only], names[only]) && ok;
         ok = count_change_case(fmts[only], names[only]) && ok;
         ok = snapshot0_case(fmts[only], names[only]) && ok;
+        ok = bounds_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");

@@ -189,6 +189,21 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                  (unsigned)s->archive_version, (unsigned)CFT_ARCHIVE_VERSION);
         return CFT_CHECK_VERSION;
     }
+    /* Every count bounded before it multiplies a width below: at fp128 a
+     * cft_n_elem of 3 x 2^60 + 12 times 16 bytes is 192, the length of 12
+     * elements, and passed (round 6, R7; the lead's READ of 2026-12-02). */
+    if (s->n_elem > CFT_IAS15_MAX_ELEM){
+        snprintf(why, n, "the archive's cft_n_elem is %zu, and %d bodies, the most this build holds, "
+                         "are %zu: the file is damaged.",
+                 s->n_elem, (int)CFT_REBOUND_MAX_BODIES, CFT_IAS15_MAX_ELEM);
+        return CFT_CHECK_LENGTH;
+    }
+    if (s->hiwater_n_elem != CFT_IAS15_HIWATER_ABSENT && s->hiwater_n_elem > CFT_IAS15_MAX_ELEM){
+        snprintf(why, n, "the archive's high-water mark cft_hiwater_n_elem is %zu, and %d bodies, the "
+                         "most this build holds, are %zu: the file is damaged.",
+                 s->hiwater_n_elem, (int)CFT_REBOUND_MAX_BODIES, CFT_IAS15_MAX_ELEM);
+        return CFT_CHECK_LENGTH;
+    }
     /* No wide state at all: a simulation that has not stepped - one just
      * made, or a save before its first step, as REBOUND's interval and step
      * snapshots take snapshot 0. Its first step promotes the binary64

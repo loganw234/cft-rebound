@@ -64,6 +64,13 @@ REB_API void reb_free(void *p);
 /* A mark above nothing: present, and not 0. */
 #define CFT_IAS15_HAS_MARK(s) \
     ((s)->hiwater_n_elem != 0 && (s)->hiwater_n_elem != CFT_IAS15_HIWATER_ABSENT)
+/* The most elements a count or a mark of this build's can be: three
+ * coordinates of CFT_REBOUND_MAX_BODIES bodies. The engine never holds
+ * more, so its high-water mark - REBOUND's N_allocated here - cannot rise
+ * past it either. Every count an archive carries is held to it BEFORE it
+ * multiplies a width: a count larger by 3 x 2^64/w gives the same product
+ * (round 6, R7; the lead's READ of 2026-12-02). */
+#define CFT_IAS15_MAX_ELEM ((size_t)3 * (size_t)CFT_REBOUND_MAX_BODIES)
 
 enum cft_ias15_check {
     CFT_CHECK_OK       = 0,
