@@ -183,15 +183,47 @@ static void record_free(struct record *rec){
     rec->tok = NULL; rec->ntok = 0;
 }
 
+/* One line of any length into *buf, growing it as it goes; NULL at the
+ * end of the file or if memory runs out (*oom says which).
+ *
+ * Until round 6 the record was read through one fgets() buffer of
+ * 1 << 16 bytes. A sample line is every body's six coordinates in the
+ * run's format, about 130 characters a body at binary64, 220 at binary128
+ * and 406 at binary256, so it passed that buffer near 505, 297 and 162
+ * bodies, all under the 1,024 cap: the first piece still began "sample ",
+ * and the call failed with "record has N fields, expected M" (MEASURED,
+ * round 6's R3). mingw64 has no POSIX getline(), so this is fgets() in a
+ * loop that doubles the buffer until a newline arrives. */
+static char *read_line(FILE *f, char **buf, size_t *cap, int *oom){
+    size_t n = 0;
+    *oom = 0;
+    for (;;){
+        size_t room = *cap - n;
+        if (room > (size_t)0x7fffffff) room = 0x7fffffff;   /* fgets takes an int */
+        if (!fgets(*buf + n, (int)room, f)) return n ? *buf : NULL;
+        n += strlen(*buf + n);
+        if (n && (*buf)[n - 1] == '\n') return *buf;
+        if (n + 1 < *cap) return *buf;            /* the last line, with no newline */
+        {
+            size_t nc = *cap * 2;
+            char *nb = realloc(*buf, nc);
+            if (!nb){ *oom = 1; return NULL; }
+            *buf = nb;
+            *cap = nc;
+        }
+    }
+}
+
 static int record_read(const char *path, struct record *rec, size_t nfields){
     FILE *f = fopen(path, "r");
     char *line;
     size_t cap = 1 << 16;
+    int oom = 0;
     memset(rec, 0, sizeof *rec);
     if (!f) return 1;
     line = malloc(cap);
     if (!line){ fclose(f); return 1; }
-    while (fgets(line, (int)cap, f)){
+    while (read_line(f, &line, &cap, &oom)){
         if (!strncmp(line, "sample ", 7)){
             char *save = line, *t;
             size_t k = 0;
@@ -221,6 +253,11 @@ static int record_read(const char *path, struct record *rec, size_t nfields){
     }
     free(line);
     fclose(f);
+    if (oom){
+        fprintf(stderr, "cft_rebound: out of memory reading a line of %s\n", path);
+        record_free(rec);
+        return 1;
+    }
     return rec->ntok ? 0 : 1;
 }
 

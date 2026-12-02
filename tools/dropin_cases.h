@@ -113,5 +113,10 @@ void cases_gravity(void); /* tools/cases_gravity.c - gravity's two routes in the
                            * library half, and its tables rebuilt mid-run */
 void cases_scalar(void);  /* tools/cases_scalar.c - the scalar route in the library
                            * half, and the calls its sites sent */
+void cases_clock(void);   /* tools/cases_clock.c - a body-count change at accurate = 1
+                           * above binary64: the wide clock and steps across it.
+                           * Run by --wide and --wide256 only, unscaled by --light */
+void cases_promote(void); /* tools/cases_promote.c - a stock REBOUND archive promoted
+                           * and run: the corrector's pass cap, at every format */
 
 #endif /* DROPIN_CASES_H */

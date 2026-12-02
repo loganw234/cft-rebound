@@ -805,35 +805,31 @@ static void cft_force_hook(void *user, int n, double h_n, double dt,
      * REBOUND's gravity would have re-read at this node. */
     size_t i_bad = 0;
     const char *field = force_write_found(r, N, x, v, tmp_m, &i_bad);
+    /* Both sentences fit REBOUND's message store whole at their widest
+     * (src/cft_supported.c says why that matters; the arithmetic is in
+     * round 6's R3 report). The long account of what REBOUND carries and
+     * this port does not is the comment above cft_force_hook: a write at
+     * the attempt's first call becomes the step's initial condition
+     * (integrator_ias15.c:296, then :311), a velocity written at a node
+     * survives to the next while force_is_velocity_dependent is clear
+     * (:434), and gravity picks a mass up at the next node. */
     if (field && !strcmp(field, "N")){
         force_refused = 1;
         snprintf(force_refused_why, sizeof force_refused_why,
                  "the r->additional_forces routine changed the particle count from "
-                 "%zu to %zu. IAS15 is mid-step: REBOUND's own ias15 would read the "
-                 "new particles into a polynomial sized for the old count, and this "
-                 "port refuses rather than reproduce that. Add and remove particles "
-                 "between steps, where both this port and REBOUND resize. The step "
-                 "in progress has been discarded.",
+                 "%zu to %zu mid-step, which neither this port nor REBOUND's ias15 "
+                 "can follow. Add and remove particles between steps. The step was "
+                 "discarded.",
                  N, r->N);
         return;
     }
     if (field){
         force_refused = 1;
         snprintf(force_refused_why, sizeof force_refused_why,
-                 "the r->additional_forces routine wrote r->particles[%zu].%s, and "
-                 "this port carries only ax, ay and az out of that call. REBOUND "
-                 "carries the rest: a position or velocity written at the call at "
-                 "the top of the step attempt becomes the step's initial condition "
-                 "(integrator_ias15.c:296, then :311), a velocity written at a "
-                 "Gauss-Radau node survives into the next one while "
-                 "force_is_velocity_dependent is clear (:434), and a mass is picked "
-                 "up by gravity at the next node. So the run would answer a "
-                 "different problem, and this refuses instead of computing it. "
-                 "Write ax, ay and az only; edit coordinates from "
-                 "r->pre_timestep_modifications, which REBOUND's own driver calls "
-                 "between steps and which this port does carry. The step in "
-                 "progress has been discarded - the simulation is exactly as it "
-                 "was when the step began.",
+                 "the r->additional_forces routine wrote r->particles[%zu].%s, which "
+                 "REBOUND would carry into the step and this port cannot. Write only "
+                 "ax, ay and az; edit particles in r->pre_timestep_modifications. The "
+                 "step was discarded.",
                  i_bad, field);
         return;
     }
@@ -892,7 +888,19 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
             engine_hiwater_N = r->N;
         }
         view_N = r->N;
-        view_valid = 0;
+        /* The view says what was rebuilt from binary64 below, and the
+         * hooks have already said it: did_add_particle and an accurate = 0
+         * removal invalidated it, so x, v, the clock and both steps are
+         * promoted from r->particles, r->t, r->dt and r->dt_last_done -
+         * REBOUND's behaviour, and at accurate = 0 not one bit of it moves
+         * here. An accurate = 1 removal shifted the wide state AND the view
+         * (cft_ias15_will_remove_particle), so the view still describes the
+         * state, and invalidating it again rebuilt the wide clock, the
+         * exact-time pair and both steps from binary64 at every merge
+         * (ROADMAP item 7, measured by round 6's R3, which this ends). The
+         * guards below still promote whatever REBOUND did change - a merged
+         * survivor's coordinates, an r->t the driver rewrote. */
+        if (!st->accurate) view_valid = 0;
         publish_state(st);
     }
 

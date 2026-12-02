@@ -41,6 +41,12 @@
  *      applies to the drop-in rows, which until now covered the
  *      subprocess rows not at all.
  *
+ *   3. A RECORD LINE PAST 64 KiB (round 6). One step with enough bodies
+ *      for a sample line longer than the old reader's buffer, held bit
+ *      for bit to the program's own record of that run. binary256 in
+ *      every tier; all three formats with --long-lines all, which
+ *      `make check` passes.
+ *
  * This program needs the ias15_cft executable. It sets
  * CFT_REBOUND_IAS15 from --program, or --build, before running.
  */
@@ -55,10 +61,22 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include <stdint.h>
 
 #include "rebound.h"
 #include "cft_rebound.h"
 #include "cft_supported.h"
+#include "cft.h"
+
+#ifdef _WIN32
+#include <process.h>
+#define GATE_PID _getpid
+#else
+#include <unistd.h>
+#include <sys/stat.h>
+#define GATE_PID getpid
+#endif
 
 static int failures;
 static int verbose;
@@ -350,16 +368,263 @@ static void case_refusals(void){
 }
 
 /* ------------------------------------------------------------------ */
+/* 3. A record line longer than the old reader's 64 KiB                 */
+/* ------------------------------------------------------------------ */
+/* cft_rebound_steps() reads the program's record back a line at a time,
+ * and until round 6 it read through one buffer of 1 << 16 bytes
+ * (src/cft_rebound_run.c, record_read). A sample line is every body's
+ * six coordinates in the run's format - about 130 characters a body at
+ * binary64, 220 at binary128 and 406 at binary256 - so it passed the
+ * 65,535 characters fgets takes near 505, 297 and 162 bodies, all under
+ * the 1,024 cap. The call then failed with "record has N fields,
+ * expected M" (MEASURED, round 6's R3 ledger).
+ *
+ * Each case runs ONE step at one format with enough bodies for a sample
+ * line past 65,536 characters, and holds the API's answer, bit for bit,
+ * to the record of that very integration. The API is pointed at a
+ * wrapper that runs the real program with the API's own arguments and
+ * keeps a copy of what it writes: the record compared is the one of the
+ * run the API asked for, with no second integration, and the gate reads
+ * that copy itself, whole, and prints the line's length beside the bits.
+ * Whether the body count is enough is not trusted: a line that does not
+ * pass the old limit fails the case, which would otherwise pass against
+ * the old reader. */
+#define OLD_LINE_LIMIT 65536      /* the old reader's buffer, 1 << 16 */
+
+static char ias15_path[1024];      /* the program, as main() resolved it */
+static const char *work_dir = ".";
+
+/* A star and n-1 light planets, built with +, -, *, / and sqrt alone,
+ * which IEEE 754 rounds the same everywhere: no libm function whose last
+ * bit a platform chooses. Each planet a little further out than the
+ * last, at its own angle on a rational parametrisation of the circle,
+ * and a little out of the plane. */
+static struct reb_simulation *build_many(size_t n){
+    struct reb_simulation *r = reb_simulation_create();
+    struct reb_integrator_ias15_state *s;
+    struct reb_particle p;
+    r->G = 1.0;
+    r->dt = 0x1p-20;
+    r->exact_finish_time = 1;
+    s = reb_simulation_set_integrator(r, "ias15");
+    if (!s){ fprintf(stderr, "gate_subprocess: ias15 missing\n"); exit(2); }
+    s->epsilon = 0.0;
+    s->adaptive_mode = 2;
+    memset(&p, 0, sizeof p);
+    p.m = 1.0;
+    reb_simulation_add(r, p);
+    for (size_t i = 1; i < n; i++){
+        const double a = 1.0 + 0.05 * (double)i;
+        const double u = (double)((i * 37) % 101) / 50.5 - 1.0;
+        const double c = (1.0 - u * u) / (1.0 + u * u), sn = 2.0 * u / (1.0 + u * u);
+        const double v = sqrt(1.0 / a);
+        memset(&p, 0, sizeof p);
+        p.m = 1e-9;
+        p.x = a * c; p.y = a * sn; p.z = a * 0.01 * (double)((int)(i % 7) - 3);
+        p.vx = -v * sn; p.vy = v * c;
+        reb_simulation_add(r, p);
+    }
+    return r;
+}
+
+static void native_path(char *dst, size_t n, const char *src){
+    snprintf(dst, n, "%s", src);
+#ifdef _WIN32
+    for (char *q = dst; *q; q++) if (*q == '/') *q = '\\';   /* cmd's `type` reads / as a switch */
+#endif
+}
+
+/* The wrapper: the real program with exactly the API's arguments, its
+ * record kept as `copy` and handed on unchanged. */
+static int write_wrapper(const char *wrap, const char *copy){
+    char prog[1024], cp[1024];
+    FILE *f = fopen(wrap, "w");
+    if (!f) return 1;
+    native_path(prog, sizeof prog, ias15_path);
+    native_path(cp, sizeof cp, copy);
+#ifdef _WIN32
+    fprintf(f, "@echo off\n\"%s\" %%* > \"%s\"\nif errorlevel 1 exit /b 1\ntype \"%s\"\n", prog, cp, cp);
+    fclose(f);
+#else
+    fprintf(f, "#!/bin/sh\n\"%s\" \"$@\" > \"%s\" || exit 1\ncat \"%s\"\n", prog, cp, cp);
+    fclose(f);
+    chmod(wrap, 0755);
+#endif
+    return 0;
+}
+
+/* A whole file, NUL-terminated, whatever its line lengths. */
+static char *slurp(const char *path, size_t *len){
+    FILE *f = fopen(path, "rb");
+    size_t cap = 1 << 20, n = 0;
+    char *b;
+    if (!f) return NULL;
+    b = malloc(cap);
+    while (b){
+        size_t k = fread(b + n, 1, cap - n - 1, f);
+        n += k;
+        if (k == 0) break;
+        if (n + 1 >= cap){
+            char *nb = realloc(b, cap *= 2);
+            if (!nb){ free(b); b = NULL; }
+            else b = nb;
+        }
+    }
+    fclose(f);
+    if (b){ b[n] = 0; *len = n; }
+    return b;
+}
+
+static void case_long_line(enum cft_rebound_format format, size_t n){
+    const char *fname = cft_rebound_format_name(format);
+    char wrap[1100], copy[1100], wrap_native[1100];
+    struct cft_rebound_options opt;
+    struct cft_rebound_result res;
+    struct reb_simulation *r;
+    int rc, bad = 0, ok = 1;
+    size_t flen = 0, nvals = 4 + 6 * n + 2;
+    char *text, *line = NULL, *tail = NULL;
+
+    printf("\n%s, %zu bodies, one step: a record line past the old reader's 65,536\n", fname, n);
+#ifdef _WIN32
+    snprintf(wrap, sizeof wrap, "%s/gate_subprocess_wrap_%d.cmd", work_dir, (int)GATE_PID());
+#else
+    snprintf(wrap, sizeof wrap, "%s/gate_subprocess_wrap_%d.sh", work_dir, (int)GATE_PID());
+#endif
+    snprintf(copy, sizeof copy, "%s/gate_subprocess_copy_%d.rec", work_dir, (int)GATE_PID());
+    native_path(wrap_native, sizeof wrap_native, wrap);
+    remove(copy);
+    if (write_wrapper(wrap, copy)){
+        printf("  FAIL %s long line: cannot write the wrapper %s\n", fname, wrap);
+        failures++; return;
+    }
+    r = build_many(n);
+    memset(&opt, 0, sizeof opt);
+    opt.format = format;
+    opt.epsilon = 0.0;                 /* a fixed step: the dt below, exactly */
+    opt.program = wrap_native;
+    opt.workdir = work_dir;
+    memset(&res, 0, sizeof res);
+    rc = cft_rebound_steps(r, 1, &opt, &res);
+    remove(wrap);
+    text = slurp(copy, &flen);
+    remove(copy);
+    if (rc != 0){
+        printf("  FAIL %s long line: cft_rebound_steps returned %d - it could not read back the\n"
+               "       record of its own run (its reason is on stderr above)\n", fname, rc);
+        failures++; ok = 0;
+    }
+    if (!text){
+        printf("  FAIL %s long line: the program's own record was not kept\n", fname);
+        failures++; reb_simulation_free(r); return;
+    }
+    /* the last sample line and the trailer, CR and LF both ends of a line */
+    for (char *p = text; *p; ){
+        char *e = p + strcspn(p, "\r\n");
+        char save = *e;
+        *e = 0;
+        if (!strncmp(p, "sample ", 7)) line = p;
+        else if (!strncmp(p, "# steps_done=", 13)) tail = p;
+        p = save ? e + 1 : e;
+        if (save == '\r' && *p == '\n') p++;
+    }
+    if (!line || !tail){
+        printf("  FAIL %s long line: the record has no sample line or no trailer\n", fname);
+        failures++; free(text); reb_simulation_free(r); return;
+    }
+    const size_t L = strlen(line);
+    printf("    a sample line of %zu characters, %s the old %d\n", L,
+           L > OLD_LINE_LIMIT ? "over" : "NOT over", OLD_LINE_LIMIT);
+    if (L <= OLD_LINE_LIMIT){
+        printf("  FAIL %s long line: %zu bodies make a line of %zu characters, which the old\n"
+               "       reader took whole - this case would pass against it\n", fname, n, L);
+        failures++; ok = 0;
+    }
+
+    /* the line's words: three labels, then every value, the bar skipped */
+    const char **in = malloc(nvals * sizeof *in);
+    double *vals = malloc(nvals * sizeof *vals);
+    size_t k = 0, words = 0;
+    for (char *t = strtok(line, " \t"); t; t = strtok(NULL, " \t")){
+        if (!strcmp(t, "|")) continue;
+        if (words++ < 3) continue;
+        if (k < nvals) in[k] = t;
+        k++;
+    }
+    if (k != nvals){
+        printf("  FAIL %s long line: the record's line has %zu values, and %zu bodies want %zu\n",
+               fname, k, n, nvals);
+        failures++; ok = 0;
+    }else if (rc == 0){
+        cft_device *dev = NULL;
+        size_t bad_index = 0;
+        uint32_t fl = 0;
+        if (cft_open(NULL, 0, &dev) != CFT_OK ||
+            cft_from_hex_char(dev, CFT_FP64, CFT_RNE, in, vals, nvals, &bad_index, &fl) != CFT_OK){
+            printf("  FAIL %s long line: libcft could not read the record's values\n", fname);
+            failures++; ok = 0;
+        }else{
+            /* the API's answer against the record's own words, every one */
+            const double api[6] = { r->t, r->dt, r->dt_last_done, res.energy, res.t_hi, res.t_lo };
+            const double rec[6] = { vals[0], vals[1], vals[2], vals[3], vals[nvals - 2], vals[nvals - 1] };
+            for (int q = 0; q < 6; q++) if (bits_differ(api[q], rec[q])) bad++;
+            if (bits_differ(res.t, vals[0]) || bits_differ(res.dt_next, vals[1]) ||
+                bits_differ(res.dt_last, vals[2])) bad++;
+            if (strcmp(res.energy_hex, in[3])) bad++;
+            for (size_t i = 0; i < n; i++){
+                const struct reb_particle *pp = &r->particles[i];
+                const double pv[6] = { pp->x, pp->y, pp->z, pp->vx, pp->vy, pp->vz };
+                for (int c = 0; c < 6; c++) if (bits_differ(pv[c], vals[4 + 6 * i + c])) bad++;
+            }
+            {
+                const char *sd = strstr(tail, "steps_done="), *mx = strstr(tail, "iterations_max_exceeded="),
+                           *rj = strstr(tail, "steps_rejected="), *mp = strstr(tail, "max_pc_iterations=");
+                if (!sd || !mx || !rj || !mp ||
+                    res.steps_done != atol(sd + 11) ||
+                    res.iterations_max_exceeded != atol(mx + 24) ||
+                    res.steps_rejected != atol(rj + 15) ||
+                    res.max_pc_iterations != atoi(mp + 18)) bad++;
+            }
+            printf("    one step of 2^-20 at %s: t = %a, the record's energy %.17g, at most %d\n"
+                   "      corrector passes; compared: %zu coordinates, t, dt_next, dt_last, the\n"
+                   "      energy and its hex word, t_hi, t_lo and four trailer counters\n",
+                   fname, r->t, vals[3], res.max_pc_iterations, 6 * n);
+            if (bad){
+                printf("  FAIL %s long line: %d of them differ from the program's own record\n", fname, bad);
+                failures++; ok = 0;
+            }
+        }
+        if (dev) cft_close(dev);
+    }
+    if (ok)
+        printf("  ok   %s long line: %zu bodies, a sample line of %zu characters, over the old\n"
+               "       %d: the API's answer is the program's own record, bit for bit\n",
+               fname, n, L, OLD_LINE_LIMIT);
+    free(in); free(vals); free(text);
+    reb_simulation_free(r);
+}
+
+/* ------------------------------------------------------------------ */
 int main(int argc, char **argv){
     const char *build_dir = NULL, *program = NULL;
+    /* Which formats get a line past the old 64 KiB. One step of a
+     * hundreds-of-bodies problem is this gate's whole cost, so `make check`
+     * names all three and the cheaper tiers binary256's alone, which needs
+     * the fewest bodies (the Makefile's legs). */
+    const char *long_lines = "fp256";
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     for (int i = 1; i < argc; i++){
         if (!strcmp(argv[i], "-v")) verbose = 1;
         else if (!strcmp(argv[i], "--build") && i + 1 < argc) build_dir = argv[++i];
         else if (!strcmp(argv[i], "--program") && i + 1 < argc) program = argv[++i];
+        else if (!strcmp(argv[i], "--long-lines") && i + 1 < argc) long_lines = argv[++i];
         else { fprintf(stderr, "usage: gate_subprocess [-v] [--build DIR] "
-                               "[--program PATH]\n"); return 2; }
+                               "[--program PATH] [--long-lines all|fp256|none]\n"); return 2; }
+    }
+    if (strcmp(long_lines, "all") && strcmp(long_lines, "fp256") && strcmp(long_lines, "none")){
+        fprintf(stderr, "gate_subprocess: --long-lines is all, fp256 or none, not \"%s\"\n", long_lines);
+        return 2;
     }
 
     /* The API finds the program through $CFT_REBOUND_IAS15 before it
@@ -377,6 +642,9 @@ int main(int argc, char **argv){
                       );
         putenv(buf);
     }
+    /* the program the long-line wrapper runs: the one the API would */
+    snprintf(ias15_path, sizeof ias15_path, "%s", cft_rebound_program_path(NULL));
+    if (build_dir) work_dir = build_dir;
 
     printf("gate_subprocess: the subprocess API against REBOUND's own ias15,\n"
            "                 one call per run, at every step criterion\n\n");
@@ -384,6 +652,13 @@ int main(int argc, char **argv){
     case_modes("kepler",      kepler, 2,      0.05, 1e-9, 120);
     case_modes("pythagorean", pythagorean, 3, 0.01, 1e-9, 120);
     case_refusals();
+    /* Body counts with room over the measured thresholds of 505, 297 and
+     * 162: case_long_line() fails rather than passes if one falls short. */
+    if (!strcmp(long_lines, "all")){
+        case_long_line(CFT_REBOUND_FP64, 520);
+        case_long_line(CFT_REBOUND_FP128, 305);
+    }
+    if (strcmp(long_lines, "none")) case_long_line(CFT_REBOUND_FP256, 168);
 
     printf("\n");
     if (failures){ printf("gate_subprocess: %d FAILURES\n", failures); return 1; }
