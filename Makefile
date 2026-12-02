@@ -1085,6 +1085,14 @@ check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 # (check_dropin from check-light's), with CFT_REBOUND_ARTIFACT=$(GPU_ARTIFACT);
 # every process a leg starts goes through its witness, which holds the
 # device line and the software backend's record from the same arguments.
+# Round 6 (G1) adds the subprocess API (gate_subprocess), the drop-in's
+# checkpoints (gate_real at each format, check_checkpoint; every archive held
+# field by field), check_version, check_record_grammar, check_dropin
+# --wide256, and Python: the check-python and check-python-control recipes'
+# commands on the device, each Python process held by its own witness. So it
+# builds the archive gates, the version probes, the host twin check_version
+# reads, and with HIP=1 the Python library, which needs a rebound module for
+# its Python leg to run (make HIP=1 python-lib; docs/PYTHON.md).
 # Not through the gate cache: a GPU run is its own evidence, and a cached
 # pass would carry no device line. GPU_LEGS names a subset (and then the
 # controls, routes and seam do not run), GPU_SKIP leaves legs out,
@@ -1101,7 +1109,7 @@ GPU_LEGS     ?=
 GPU_SKIP     ?=
 GPU_EXPECT   ?=
 .PHONY: check-gpu
-check-gpu: check-pins all programs $(if $(filter 1,$(HIP)),wave)
+check-gpu: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(if $(filter 1,$(HIP)),wave $(B)/$(SHLIB))
 	$(PYTHON) tools/check_gpu.py --build $(B) --artifact $(GPU_ARTIFACT) --hip '$(HIP)' --expect '$(GPU_EXPECT)' \
 	    $(if $(GPU_LEGS),--legs $(GPU_LEGS)) $(if $(GPU_SKIP),--skip $(GPU_SKIP))
 	$(PYTHON) tools/check_wave.py --build $(B) --device gpu --quick --expect '$(GPU_EXPECT)'
