@@ -137,7 +137,7 @@ extern "C" {
  *     csx, csv, csa0, g, b, e, br, er, csb), the high-water family
  *     (alias, alias_csx, alias_csv, hiwater_n_elem), the wide clock (t,
  *     t_hi, t_lo, dt, dt_last, clock_bytes), and everything appended for
- *     1.0 (the byte lengths, archive_version, own_buffers).
+ *     1.0 (the byte lengths and archive_version).
  *
  * This struct is the contract between the integrator (parcel A) and the
  * Simulationarchive support (parcel B): src/cft_ias15_fields.c writes
@@ -192,7 +192,17 @@ struct cft_ias15_state {
                                 * zeros; see ias15_engine_remove_body() and
                                 * ias15_engine_add_body(). A merge keeps
                                 * every body but the survivor, which is
-                                * REBOUND's binary64 merge. */
+                                * REBOUND's binary64 merge.
+                                *
+                                * A checkpoint saved between a count change
+                                * and the next step - REBOUND's own snapshot
+                                * after a step whose collision merged two
+                                * bodies is one - resumes at either setting
+                                * since 1.0 (round 6, R7, item 16): at 1 the
+                                * hooks publish the changed state; at 0 a
+                                * load takes the state at the count it was
+                                * saved at, and the first step takes the
+                                * change, as REBOUND's own resume does. */
 
     /* the wide state: byte blobs of n_elem elements of W bytes, 3N or
      * 3N*E elements. Archived as REB_POINTER byte fields since 1.0, each
@@ -298,7 +308,15 @@ struct cft_ias15_state {
      * digest. */
     unsigned char *alias[6][7];   /* g, b, e, csb, er, br - THAT order */
     unsigned char *alias_csx, *alias_csv;
-    size_t   hiwater_n_elem;      /* 3*N_allocated, or 0 - see above */
+    size_t   hiwater_n_elem;      /* 3*N_allocated, or 0 - see above. Since 1.0
+                                   * a fresh state holds (size_t)-1, "no mark
+                                   * read", until a step or a load writes it,
+                                   * so that a file carrying the alias blobs
+                                   * and no cft_hiwater_n_elem is told apart
+                                   * from one whose mark was 0, and refused
+                                   * (round 6, VR7's A). A save before the
+                                   * first step writes it, and loads back as
+                                   * the same "absent". */
 
     /* How this state was RESTORED - how the wide bytes in it arrived:
      * one of the cft_ias15_provenance values below. Until this existed
@@ -428,14 +446,12 @@ struct cft_ias15_state {
      * name. */
     uint32_t archive_version;
 
-    /* Who allocated the wide buffers a state holds before its first step:
-     * 0, REBOUND's loader, whose buffers go back through REBOUND's own
-     * reb_free(); 1, this library (cft_archive_load()'s promotion). On
-     * Windows the two can be different C runtimes with different heaps -
-     * REBOUND's Python wheel is built against the UCRT and this library
-     * against msvcrt - and a buffer freed into the wrong one crashed every
-     * resume from Python (round 6, R7a). */
-    int      own_buffers;
+    /* Which heap a loaded state's buffers came from is NOT a member: an
+     * 8-byte cft_archive_version wrote the member that said so, because
+     * REBOUND's reader copies a scalar field's whole length into the struct
+     * unchecked, and the next release crashed (round 6, VR7's C). The
+     * record of what this library allocated is src/cft_ias15_fields.c's,
+     * out of every struct REBOUND writes. */
 };
 
 /* How a state was restored: what cft_ias15_state.provenance holds. The

@@ -171,7 +171,12 @@ int cft_archive_bind(struct reb_simulation *r);
  *                a software one.
  *
  * If the archive carries cft_ fields and the format and element count
- * agree, the wide state is restored exactly (CFT_ARCHIVE_EXACT).
+ * agree, the wide state is restored exactly (CFT_ARCHIVE_EXACT). The count
+ * is the archive's own, held to its own blobs: at accurate = 0 a save
+ * made between a body-count change and the next step holds the count
+ * before the change, and the first step takes the change, as the run that
+ * saved it would have (since 1.0; at accurate = 1 such a save holds the
+ * count after it).
  * If it carries none, REBOUND's binary64 state - the particles, and
  * REBOUND's own IAS15 arrays when the archive was written by "ias15" -
  * is promoted into the wide arrays (CFT_ARCHIVE_PROMOTED).

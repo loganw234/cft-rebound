@@ -79,16 +79,55 @@ void cft_ias15_set_lengths(struct cft_ias15_state *s){
     for (int k = 0; k < CFT_N_BLOBS; k++)
         s->blob_bytes[k] = *BLOB_PTR(s, k) ? s->n_elem * w : 0;
     for (int k = 0; k < CFT_N_ALIAS_BLOBS; k++)
-        s->alias_bytes[k] = *ALIAS_PTR(s, k) ? s->hiwater_n_elem * w : 0;
+        s->alias_bytes[k] = *ALIAS_PTR(s, k) && CFT_IAS15_HAS_MARK(s) ? s->hiwater_n_elem * w : 0;
     for (int k = 0; k < CFT_N_CLOCK_BLOBS; k++)
         s->clock_field_bytes[k] = *CLOCK_PTR(s, k) ? s->clock_bytes : 0;
     s->archive_version = CFT_ARCHIVE_VERSION;
 }
 
+/* WHICH HEAP (round 6, R7). On Windows REBOUND's Python wheel is built
+ * against the UCRT and this library against msvcrt, so a buffer REBOUND's
+ * loader allocated must go back through reb_free() and one this library
+ * allocated through free(): the wrong one crashed every resume from Python
+ * (R7a). The choice was a member of the state, own_buffers, until VR7
+ * wrote it from a file: REBOUND's reader copies a scalar field's whole
+ * length into the struct unchecked, and an 8-byte cft_archive_version
+ * reached the member after it. So the record is kept here instead, out of
+ * every struct REBOUND writes: every buffer this library allocates for a
+ * state is listed until it is released, and anything not listed is the
+ * loader's. */
+static void  **owned;
+static size_t  n_owned, cap_owned;
+
+void *cft_ias15_own_alloc(size_t n, size_t size){
+    void *p = calloc(n ? n : 1, size ? size : 1);
+    if (!p) return NULL;
+    if (n_owned == cap_owned){
+        size_t c = cap_owned ? 2 * cap_owned : 64;
+        void **g = realloc(owned, c * sizeof *g);
+        if (!g){ free(p); return NULL; }
+        owned = g;
+        cap_owned = c;
+    }
+    owned[n_owned++] = p;
+    return p;
+}
+
+int cft_ias15_is_own(const void *p){
+    for (size_t i = 0; p && i < n_owned; i++) if (owned[i] == p) return 1;
+    return 0;
+}
+
 void cft_ias15_release(const struct cft_ias15_state *s, void *p){
+    (void)s;
     if (!p) return;
-    if (s->own_buffers) free(p);
-    else reb_free(p);
+    for (size_t i = 0; i < n_owned; i++)
+        if (owned[i] == p){
+            owned[i] = owned[--n_owned];
+            free(p);
+            return;
+        }
+    reb_free(p);
 }
 
 int cft_ias15_holds_buffers(const struct cft_ias15_state *s){
@@ -172,7 +211,20 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
     /* The alias family is optional; when the mark is above the live
      * count it is whole, at the mark's length. With no mark, whatever an
      * earlier snapshot left of it is dead weight and is not read. */
-    if (s->hiwater_n_elem){
+    /* High-water arrays with no mark at all: the file carries the arrays
+     * REBOUND re-reads at a count change and not the length they were
+     * written at (round 6, R7; VR7's A). A mark of 0 is something else:
+     * an appended snapshot whose mark rose back to the live count, which
+     * leaves what the base snapshot wrote as dead weight. */
+    if (s->hiwater_n_elem == CFT_IAS15_HIWATER_ABSENT){
+        for (int k = 0; k < CFT_N_ALIAS_BLOBS; k++)
+            if (*ALIAS_PTR(s, k) && s->alias_bytes[k]){
+                snprintf(why, n, "the archive carries the high-water arrays (%.32s among them) and "
+                                 "no high-water mark, cft_hiwater_n_elem: the file is damaged.",
+                         field_name_of(ALIAS_OFF(k)));
+                return CFT_CHECK_LENGTH;
+            }
+    }else if (s->hiwater_n_elem){
         if (s->hiwater_n_elem % 3 || s->hiwater_n_elem < s->n_elem){
             snprintf(why, n, "the archive's high-water mark cft_hiwater_n_elem is %zu against "
                              "cft_n_elem %zu; it is three coordinates a body and never below "

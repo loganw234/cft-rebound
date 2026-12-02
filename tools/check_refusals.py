@@ -131,6 +131,34 @@ def literal(expr, macros):
     return out
 
 
+def ternary_literals(expr, macros):
+    """The two branches of `cond ? A : B` when each is string literals, or
+    None. The ? and : are found outside strings and parentheses."""
+    depth, q, cut = 0, None, []
+    i = 0
+    while i < len(expr):
+        c = expr[i]
+        if q:
+            if c == "\\":
+                i += 2
+                continue
+            if c == q:
+                q = None
+        elif c in "\"'":
+            q = c
+        elif c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif c in "?:" and depth == 0:
+            cut.append(i)
+        i += 1
+    if len(cut) != 2 or expr[cut[0]] != "?" or expr[cut[1]] != ":":
+        return None
+    a, b = literal(expr[cut[0] + 1:cut[1]], macros), literal(expr[cut[1] + 1:], macros)
+    return None if a is None or b is None else (a, b)
+
+
 FUNC = re.compile(r"^[A-Za-z_][\w \*]*?\b(\w+)\s*\([^;{}]*\)\s*\{", re.M)
 
 
@@ -174,9 +202,9 @@ def widest(fmt, args, where, bounds, macros):
             if lit is not None:
                 total += len(lit)
                 continue
-            tern = re.match(r'^[^?]+\?\s*"([^"]*)"\s*:\s*"([^"]*)"$', arg.strip())
-            if tern:
-                total += max(len(tern.group(1)), len(tern.group(2)))
+            branches = ternary_literals(arg, macros)
+            if branches is not None:          # cond ? "..." : "...", each side literals
+                total += max(len(b) for b in branches)
                 continue
             key = re.sub(r"\s+", "", arg)
             if key.startswith("cut_mark("):           # "..." or "": src/ias15_cft.c's cut_mark()

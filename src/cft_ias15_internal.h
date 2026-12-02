@@ -55,6 +55,16 @@ REB_API void reb_free(void *p);
  * Returns 0 when the state may be adopted. Otherwise writes one sentence
  * into why (without the "ias15_cft: " prefix, and short enough with it to
  * fit REBOUND's message store whole) and returns one of: */
+/* What create() puts in hiwater_n_elem, so that a load that carried no
+ * cft_hiwater_n_elem is told apart from one whose mark was 0 (round 6, R7;
+ * VR7's A): REBOUND's reader writes the member only when the file has the
+ * field. A step's publish and every load path replace it; a save before
+ * the first step writes it, and loads back as the same "absent". */
+#define CFT_IAS15_HIWATER_ABSENT ((size_t)-1)
+/* A mark above nothing: present, and not 0. */
+#define CFT_IAS15_HAS_MARK(s) \
+    ((s)->hiwater_n_elem != 0 && (s)->hiwater_n_elem != CFT_IAS15_HIWATER_ABSENT)
+
 enum cft_ias15_check {
     CFT_CHECK_OK       = 0,
     CFT_CHECK_FORMAT   = 1,  /* cft_format is not one of libcft's three */
@@ -87,10 +97,14 @@ void cft_ias15_abi_sentence(const struct cft_ias15_state *s, const char *now,
  * promotion and allocation helpers below. */
 void cft_ias15_set_lengths(struct cft_ias15_state *s);
 
-/* Release one buffer of a state that is not the engine's: through
- * REBOUND's reb_free() when REBOUND's loader allocated it, through free()
- * when this library did (s->own_buffers). */
-void cft_ias15_release(const struct cft_ias15_state *s, void *p);
+/* Release one buffer of a state that is not the engine's: through free()
+ * when this library allocated it (cft_ias15_own_alloc(), which records
+ * it), and through REBOUND's reb_free() otherwise, since then REBOUND's
+ * loader did. The record is kept apart from the state, which REBOUND's
+ * reader writes (round 6, R7; VR7's C). */
+void *cft_ias15_own_alloc(size_t n, size_t size);   /* calloc, recorded */
+int   cft_ias15_is_own(const void *p);
+void  cft_ias15_release(const struct cft_ias15_state *s, void *p);
 
 /* Whether a state holds any wide buffer at all (a blob, an alias blob, a
  * clock field or the identity), and every one of them released, by the
@@ -158,7 +172,7 @@ unsigned char **cft_archive_state_clock(struct cft_ias15_state *s, int i);
 
 /* Allocate or free a state's wide arrays, n_elem elements at the state's
  * format, zero-filled (+0 in every format). Allocation marks the state's
- * buffers as this library's (own_buffers) and sets every length. */
+ * buffers as this library's (cft_ias15_own_alloc()) and sets every length. */
 int  cft_archive_state_alloc(struct cft_ias15_state *s, size_t n_elem);
 void cft_archive_state_free(struct cft_ias15_state *s);
 

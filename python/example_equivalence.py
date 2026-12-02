@@ -175,9 +175,72 @@ def checkpoint_case(lib, G, bodies, dt, formats, before=20, after=20, expect_dif
                 print("  FAIL %s: the run did not move after the save, so this proves nothing" % label)
                 good = False
             ok = ok and good
+            if eps == 0.0 and not expect_differ:
+                ok = eight_byte_version_case(path, label, after, want, values) and ok
     if os.path.exists(path):
         os.remove(path)
     return ok
+
+
+def rewrite_field(src, dst, name, data):
+    """A copy of a one-snapshot archive with one field's data replaced:
+    REBOUND's format is a 64-byte header, then {uint64 size_name, uint64
+    size_data, name, data} fields to "end". Refuses unless the field is
+    there once."""
+    import struct
+    b = open(src, "rb").read()
+    out, i, found = bytearray(b[:64]), 64, 0
+    while i + 16 <= len(b):
+        size_name, size_data = struct.unpack_from("<QQ", b, i)
+        field = b[i + 16:i + 16 + size_name].split(b"\0")[0].decode("ascii", "replace")
+        whole = 16 + size_name + size_data
+        if field == name:
+            found += 1
+            out += struct.pack("<QQ", size_name, len(data)) + b[i + 16:i + 16 + size_name] + data
+        else:
+            out += b[i:i + whole]
+        i += whole
+        if field == "end":
+            out += b[i:]
+            break
+    if found != 1:
+        raise RuntimeError("%s is in the archive %d times, not once" % (name, found))
+    with open(dst, "wb") as f:
+        f.write(bytes(out))
+
+
+def eight_byte_version_case(path, label, after, want, values):
+    """VR7's C (round 6, R7): the archive at path with its cft_archive_version
+    written as 8 bytes, 01000000 01000000. REBOUND's own reader copies a
+    scalar field's whole length into the state, so the 4 bytes after the
+    version are written too; until the heap's record left the state they
+    were the member that said which heap a loaded buffer came from, and
+    this resume died, rc 127 at fp128 and an access violation at fp256
+    (VR7, MEASURED). Now: loaded, freed, loaded again and stepped, with no
+    crash, and the run identical to the unplanted file's. A crash ends this
+    process, which the line before it names."""
+    import gc
+    import rebound
+    planted = path + ".v8"
+    rewrite_field(path, planted, "integrator.ias15_cft.cft_archive_version",
+                  b"\x01\x00\x00\x00\x01\x00\x00\x00")
+    print("  .. %s: the same archive with an 8-byte cft_archive_version, 01000000 01000000, "
+          "through REBOUND's own load" % label, flush=True)
+    sim = rebound.Simulation(planted)
+    del sim
+    gc.collect()
+    sim = rebound.Simulation(planted)
+    sim.steps(after)
+    got = values(sim)
+    del sim
+    gc.collect()
+    os.remove(planted)
+    differ = sum(1 for u, v in zip(want, got) if u.hex() != v.hex())
+    print("  %s %s: loaded, freed, loaded and run %d steps with no crash; the resumed run %s"
+          % ("ok  " if differ == 0 else "FAIL", label, after,
+             "is IDENTICAL, %d values" % len(want) if differ == 0
+             else "DIFFERS in %d of %d values" % (differ, len(want))))
+    return differ == 0
 
 
 def python_api_case(lib, library):

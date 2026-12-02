@@ -547,12 +547,11 @@ unsigned char **cft_archive_state_clock(struct cft_ias15_state *s, int i){
     return NULL;
 }
 
-/* Allocates the wide arrays in THIS library's heap and says so in
- * own_buffers: a state promote() builds is adopted at its first step,
- * which must give these back with free() and a loaded state's with
- * reb_free(). Whatever the state held before is released first, by the
- * same rule, so it must be all one owner's - a fresh state's NULLs, or a
- * state this function allocated. */
+/* Allocates the wide arrays in THIS library's heap, through
+ * cft_ias15_own_alloc(), which records them: a state promote() builds is
+ * adopted at its first step, which must give these back with free() and a
+ * loaded state's with reb_free() (cft_ias15_release() looks each one up).
+ * Whatever the state held before is released first, by the same rule. */
 int cft_archive_state_alloc(struct cft_ias15_state *s, size_t n_elem){
     size_t w = cft_format_size((cft_format)s->format);
     if (!w) return -1;
@@ -568,10 +567,9 @@ int cft_archive_state_alloc(struct cft_ias15_state *s, size_t n_elem){
         unsigned char **p = cft_archive_state_alias(s, f);
         if (p){ cft_ias15_release(s, *p); *p = NULL; }
     }
-    s->own_buffers = 1;
     for (int i = 0; i < CFT_N_BLOBS; i++){
         unsigned char **p = cft_archive_state_blob(s, i);
-        *p = calloc(n_elem ? n_elem : 1, w);   /* +0 in every format */
+        *p = cft_ias15_own_alloc(n_elem ? n_elem : 1, w);   /* +0 in every format */
         if (!*p) return -1;
     }
     s->hiwater_n_elem = 0;
@@ -644,6 +642,25 @@ int cft_archive_demote_doubles(cft_device *dev, int fmt, const unsigned char *sr
 /* ------------------------------------------------------------------ */
 
 /* The prefix an integrator field carries: "integrator.<name>." */
+/* The size a scalar field of this integrator's list takes, by its
+ * descriptor's type, or 0 when the name is not a scalar of the list. */
+static size_t scalar_size(const char *field_name){
+    for (const struct reb_binarydata_field_descriptor *d = cft_ias15_field_descriptor_list; d->name[0]; d++){
+        if (strcmp(d->name, field_name) != 0) continue;
+        switch (d->dtype){
+            case REB_DOUBLE:  return sizeof(double);
+            case REB_INT:     return sizeof(int);
+            case REB_UINT:    return sizeof(unsigned int);
+            case REB_UINT32:  return sizeof(uint32_t);
+            case REB_INT64:   return sizeof(int64_t);
+            case REB_UINT64:  return sizeof(uint64_t);
+            case REB_SIZE_T:  return sizeof(size_t);
+            default:          return 0;
+        }
+    }
+    return 0;
+}
+
 static int cft_field_suffix(const char *name, const char *integrator, const char **suffix){
     size_t l = strlen(integrator);
     if (strncmp(name, "integrator.", 11) != 0) return 0;
@@ -772,7 +789,18 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
                     if (fseek(f, (long)(n - (uint64_t)take), SEEK_CUR)) return -1;
                     continue;                  /* consumed: skip the seek below */
                 }
-                default: break;
+                default: {
+                    /* Every other scalar this integrator archives, at its
+                     * own type's size and nothing else (round 6, R7; VR7's
+                     * C). REBOUND's reader copies a scalar field's whole
+                     * length into the state unchecked, so a longer one
+                     * writes the members after it - cft_accurate's next is
+                     * the x pointer. The size is the descriptor list's,
+                     * read, not typed here. */
+                    const size_t want = scalar_size(suffix);
+                    if (want && (uint64_t)field.size_data != (uint64_t)want) return -1;
+                    break;
+                }
             }
         }
         if (fseek(f, (long)field.size_data, SEEK_CUR)) return -1;
@@ -1040,7 +1068,13 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
     if (info->blob_bytes != info->n_elem * (uint64_t)w) return CFT_ARCHIVE_COUNT_MISMATCH;
     {
         uint64_t E = info->E ? info->E : 1;
-        if (info->n_elem != 3ull * (uint64_t)r->N * E) return CFT_ARCHIVE_COUNT_MISMATCH;
+        /* At accurate = 0 a state saved between a body-count change and the
+         * next step holds the count before the change, and the shim adopts
+         * it at that count (round 6, R7, item 16): its own fields must
+         * agree, and they are held to that below and by the one check. At
+         * accurate = 1 the count is REBOUND's, as it always was. */
+        if (info->n_elem != 3ull * (uint64_t)r->N * E && (s->accurate || E != 1 || info->n_elem % 3))
+            return CFT_ARCHIVE_COUNT_MISMATCH;
         s->E = (size_t)E;
     }
 
@@ -1072,9 +1106,11 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
          * that is an appended snapshot whose mark has risen back to the
          * live count, so what the base snapshot wrote is dead weight
          * and is dropped rather than refused. */
-        if (info->n_alias_blobs_seen && !info->has_hiwater)
-            return CFT_ARCHIVE_COUNT_MISMATCH;
-        s->hiwater_n_elem = 0;
+        if (info->n_alias_blobs_seen && !info->has_hiwater){
+            /* The one check below refuses this by name, as it does on
+             * REBOUND's own load (round 6, R7; VR7's A). */
+            s->hiwater_n_elem = CFT_IAS15_HIWATER_ABSENT;
+        }else s->hiwater_n_elem = 0;
     }
 
     /* The clock family, NOTE 6: OPTIONAL, like the alias family, because
@@ -1112,7 +1148,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
         }
         /* The alias family, by the same argument: the file names six of
          * them, so six must have reached memory. */
-        if (s->hiwater_n_elem){
+        if (CFT_IAS15_HAS_MARK(s)){
             for (i = 0; i < CFT_N_ALIAS_BLOBS; i++){
                 unsigned char **b = cft_archive_state_alias(s, i);
                 if (!b || !*b){
@@ -1154,13 +1190,6 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
         }
     }
 
-    /* The identity is the writer's, stated and not checked, and nothing
-     * is refused over it. It must still be a string: REBOUND allocated
-     * exactly its size_data, and a file is not trusted to have ended it
-     * with a NUL. */
-    if (s->identity && s->identity_bytes) s->identity[s->identity_bytes - 1] = '\0';
-    else{ cft_ias15_release(s, s->identity); s->identity = NULL; s->identity_bytes = 0; }
-
     /* THE LENGTH OF EVERY BUFFER THAT REACHED MEMORY (round 6, R7): the
      * one check the shim runs again when it adopts the state, and the
      * only one REBOUND's own load reaches. The probe above read the
@@ -1176,6 +1205,14 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
                  :                           CFT_ARCHIVE_BAD;
         }
     }
+    /* The identity is the writer's, stated and not checked beyond the one
+     * check's "present and empty". It must still be a string: REBOUND
+     * allocated exactly its size_data, and a file is not trusted to have
+     * ended it with a NUL. After the check, not before it, so that the
+     * check sees what REBOUND's own load would hand the shim (round 6, R7;
+     * VR7's B). */
+    if (s->identity && s->identity_bytes) s->identity[s->identity_bytes - 1] = '\0';
+    else{ cft_ias15_release(s, s->identity); s->identity = NULL; s->identity_bytes = 0; }
     /* A libcft ABI other than this build's is said, and the state takes
      * this build's: the wide values are IEEE formats and load unchanged,
      * and the run that continues is this build's (round 6, R7, item 7). */

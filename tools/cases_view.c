@@ -426,7 +426,7 @@ static struct reb_simulation *reference(const struct full *f, const int *order, 
     const size_t row = 3 * W;
     for (int i = 0; i < CFT_N_BLOBS; i++){
         unsigned char **b = cft_archive_state_blob(st, i);
-        *b = calloc(n, row);
+        *b = cft_ias15_own_alloc(n, row);   /* this program's, not REBOUND's loader's */
         for (size_t k = 0; k < n; k++)
             if (order[k] >= 0) memcpy(*b + k * row, f->blob[i] + (size_t)order[k] * row, row);
     }
@@ -439,10 +439,9 @@ static struct reb_simulation *reference(const struct full *f, const int *order, 
         }
     }
     unsigned char **c[5] = { &st->t, &st->t_hi, &st->t_lo, &st->dt, &st->dt_last };
-    for (int k = 0; k < 5; k++){ *c[k] = malloc(W); memcpy(*c[k], f->clk[k], W); }
+    for (int k = 0; k < 5; k++){ *c[k] = cft_ias15_own_alloc(1, W); memcpy(*c[k], f->clk[k], W); }
     st->n_elem = 3 * n;
     st->clock_bytes = W;
-    st->own_buffers = 1;           /* this program's calloc, not REBOUND's loader */
     cft_ias15_set_lengths(st);
     r->t = f->t; r->dt = f->dt; r->dt_last_done = f->dtl;
     return r;
