@@ -108,9 +108,7 @@ struct cft_archive_info {
      * written by a run that never removed a particle - and so for every
      * archive this project wrote before 2026-09-11, which is why the
      * family is optional on read rather than required. */
-    uint64_t hiwater_n_elem;   /* cft_hiwater_n_elem: 3*N_allocated. 2^64-1 in a
-                                * save before the first step, which has no
-                                * mark yet (since 1.0; 0 before) */
+    uint64_t hiwater_n_elem;   /* cft_hiwater_n_elem: 3*N_allocated, or 0 */
     int      has_hiwater;      /* the field is NAMED, whatever its value.
                                 * A zero value and an absent field are
                                 * different facts: an appended snapshot is

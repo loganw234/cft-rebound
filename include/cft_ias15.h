@@ -290,8 +290,11 @@ struct cft_ias15_state {
      * field, every pointer names it as offset_N, and the reader divides
      * size_data by element_size.
      *
-     * hiwater_n_elem is 0, and every pointer NULL, whenever the mark is
-     * the live count - which is every run that never shrank. REBOUND's
+     * hiwater_n_elem is 0, and every pointer NULL, until the mark first
+     * rises above the live count - so in every run that never shrank.
+     * Once it has, the mark and the family stay for the rest of the
+     * binding, even when the live count grows back to the mark: a diff
+     * cannot say that a field has gone (publish_state). REBOUND's
      * writer skips a REB_POINTER field whose length is zero (its test is
      * on size_data, derived from offset_N, not on the pointer:
      * binarydata.c:584), so such an archive carries none of the 44 alias
@@ -308,15 +311,14 @@ struct cft_ias15_state {
      * digest. */
     unsigned char *alias[6][7];   /* g, b, e, csb, er, br - THAT order */
     unsigned char *alias_csx, *alias_csv;
-    size_t   hiwater_n_elem;      /* 3*N_allocated, or 0 - see above. Since 1.0
-                                   * a fresh state holds (size_t)-1, "no mark
-                                   * read", until a step or a load writes it,
-                                   * so that a file carrying the alias blobs
-                                   * and no cft_hiwater_n_elem is told apart
-                                   * from one whose mark was 0, and refused
-                                   * (round 6, VR7's A). A save before the
-                                   * first step writes it, and loads back as
-                                   * the same "absent". */
+    size_t   hiwater_n_elem;      /* 3*N_allocated, or 0 - see above. A
+                                   * length in elements, never a sentinel:
+                                   * the 2^64-1 some of R7's development
+                                   * builds wrote for a save before the
+                                   * first step is read as 0 by every load
+                                   * path. The alias blobs beside a mark of
+                                   * 0 are refused as damaged (round 6,
+                                   * VR7's A). */
 
     /* How this state was RESTORED - how the wide bytes in it arrived:
      * one of the cft_ias15_provenance values below. Until this existed

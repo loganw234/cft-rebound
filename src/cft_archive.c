@@ -1101,7 +1101,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
             && (!info->hiwater_n_elem || info->hiwater_n_elem == (uint64_t)CFT_IAS15_HIWATER_ABSENT)){
         char why[512];
         s->n_elem = 0;
-        s->hiwater_n_elem = CFT_IAS15_HIWATER_ABSENT;   /* create()'s, until a step writes it */
+        s->hiwater_n_elem = 0;                          /* no mark */
         const int ck = cft_ias15_check_loaded(s, 0, why, sizeof why);
         if (ck != CFT_CHECK_OK){
             fprintf(stderr, "cft-rebound: refusing the loaded state: %s\n", why);
@@ -1146,7 +1146,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
      * before 2026-09-11, so its absence means a mark of n_elem/3 and
      * an empty shadow - which is what a load did before these fields
      * existed, and still the right answer. NOTE 5. */
-    if (info->hiwater_n_elem){
+    if (info->hiwater_n_elem && info->hiwater_n_elem != (uint64_t)CFT_IAS15_HIWATER_ABSENT){
         if (info->n_alias_blobs_seen != CFT_N_ALIAS_BLOBS) return CFT_ARCHIVE_COUNT_MISMATCH;
         if (!info->alias_lengths_agree)                    return CFT_ARCHIVE_COUNT_MISMATCH;
         if (info->hiwater_n_elem > CFT_IAS15_MAX_ELEM)     return CFT_ARCHIVE_COUNT_MISMATCH;
@@ -1159,16 +1159,16 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
         if (info->hiwater_n_elem < info->n_elem)           return CFT_ARCHIVE_COUNT_MISMATCH;
         s->hiwater_n_elem = (size_t)info->hiwater_n_elem;
     }else{
-        /* Blobs with no field naming their length is a file that
-         * disagrees with itself. Blobs with a length of ZERO are not:
-         * that is an appended snapshot whose mark has risen back to the
-         * live count, so what the base snapshot wrote is dead weight
-         * and is dropped rather than refused. */
-        if (info->n_alias_blobs_seen && !info->has_hiwater){
-            /* The one check below refuses this by name, as it does on
-             * REBOUND's own load (round 6, R7; VR7's A). */
-            s->hiwater_n_elem = CFT_IAS15_HIWATER_ABSENT;
-        }else s->hiwater_n_elem = 0;
+        /* No mark: the field absent, 0, or the 2^64-1 that R7's builds
+         * from 7d8b1db to 2701e2d wrote for a save before the first step,
+         * read as no mark here as the one check reads it - never as a
+         * length. High-water arrays beside no mark are a file that
+         * disagrees with itself: no build writes the family without its
+         * mark, since publish_state keeps the family and its mark for the
+         * rest of a binding once they appear. The one check below refuses
+         * them by name, as it does on REBOUND's own load (round 6, R7;
+         * VR7's A, and the lead's ruling 2 on VR7's second look). */
+        s->hiwater_n_elem = 0;
     }
 
     /* The clock family, NOTE 6: OPTIONAL, like the alias family, because

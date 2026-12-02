@@ -1201,7 +1201,7 @@ static void *cft_ias15_create(void){
     st->arith_fma = 0;               /* REBOUND's sequence of roundings */
     st->E = 1;
     st->iterations_max_exceeded = 0; /* REBOUND's, per simulation and monotonic */
-    st->hiwater_n_elem = CFT_IAS15_HIWATER_ABSENT;   /* until a step or a load writes it */
+    st->hiwater_n_elem = 0;          /* the mark is the live count until it is not */
     st->provenance = CFT_PROV_NONE;  /* this run is its own origin */
     snprintf(st->cft_abi, sizeof st->cft_abi, "%u.%u",
              (unsigned)(cft_abi_version() >> 16), (unsigned)(cft_abi_version() & 0xffff));

@@ -55,11 +55,11 @@ REB_API void reb_free(void *p);
  * Returns 0 when the state may be adopted. Otherwise writes one sentence
  * into why (without the "ias15_cft: " prefix, and short enough with it to
  * fit REBOUND's message store whole) and returns one of: */
-/* What create() puts in hiwater_n_elem, so that a load that carried no
- * cft_hiwater_n_elem is told apart from one whose mark was 0 (round 6, R7;
- * VR7's A): REBOUND's reader writes the member only when the file has the
- * field. A step's publish and every load path replace it; a save before
- * the first step writes it, and loads back as the same "absent". */
+/* What R7's builds from 7d8b1db to 2701e2d wrote as cft_hiwater_n_elem for
+ * a save before the first step. Nothing writes it now - a state with no
+ * mark holds 0, as at b4df656, and a save writes 0 (the lead's ruling 2 on
+ * VR7's second look) - and every path reads it as no mark. It is never a
+ * length. */
 #define CFT_IAS15_HIWATER_ABSENT ((size_t)-1)
 /* A mark above nothing: present, and not 0. */
 #define CFT_IAS15_HAS_MARK(s) \

@@ -235,15 +235,17 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
             return CFT_CHECK_LENGTH;
         }
     }
-    /* The alias family is optional; when the mark is above the live
-     * count it is whole, at the mark's length. With no mark, whatever an
-     * earlier snapshot left of it is dead weight and is not read. */
-    /* High-water arrays with no mark at all: the file carries the arrays
-     * REBOUND re-reads at a count change and not the length they were
-     * written at (round 6, R7; VR7's A). A mark of 0 is something else:
-     * an appended snapshot whose mark rose back to the live count, which
-     * leaves what the base snapshot wrote as dead weight. */
-    if (s->hiwater_n_elem == CFT_IAS15_HIWATER_ABSENT){
+    /* The alias family is optional, and whole at the mark's length when
+     * there is a mark. No mark - 0, or the 2^64-1 R7's builds from 7d8b1db
+     * to 2701e2d wrote for a save before the first step, which is never a
+     * length - with high-water arrays beside it is a file that disagrees
+     * with itself: no build writes the family without its mark
+     * (publish_state keeps both for the rest of a binding once they
+     * appear), and REBOUND re-reads those arrays at a count change (round
+     * 6, R7; VR7's A). Refused here on every path, REBOUND's own load
+     * included, which cannot tell an absent field from a 0. */
+    const size_t mark = s->hiwater_n_elem == CFT_IAS15_HIWATER_ABSENT ? 0 : s->hiwater_n_elem;
+    if (!mark){
         for (int k = 0; k < CFT_N_ALIAS_BLOBS; k++)
             if (*ALIAS_PTR(s, k) && s->alias_bytes[k]){
                 snprintf(why, n, "the archive carries the high-water arrays (%.32s among them) and "
@@ -251,22 +253,22 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                          field_name_of(ALIAS_OFF(k)));
                 return CFT_CHECK_LENGTH;
             }
-    }else if (s->hiwater_n_elem){
-        if (s->hiwater_n_elem % 3 || s->hiwater_n_elem < s->n_elem){
+    }else{
+        if (mark % 3 || mark < s->n_elem){
             snprintf(why, n, "the archive's high-water mark cft_hiwater_n_elem is %zu against "
                              "cft_n_elem %zu; it is three coordinates a body and never below "
                              "the live count: the file is damaged.",
-                     s->hiwater_n_elem, s->n_elem);
+                     mark, s->n_elem);
             return CFT_CHECK_LENGTH;
         }
         for (int k = 0; k < CFT_N_ALIAS_BLOBS; k++){
-            const size_t want = s->hiwater_n_elem * w;
+            const size_t want = mark * w;
             if (!*ALIAS_PTR(s, k) || s->alias_bytes[k] != want){
                 snprintf(why, n, "the archive's %.32s is %zu bytes; its high-water mark of "
                                  "%zu elements at %s takes %zu. A save above binary64 without "
                                  "cft_archive_bind() before 1.0 is short so.",
                          field_name_of(ALIAS_OFF(k)), *ALIAS_PTR(s, k) ? s->alias_bytes[k] : 0,
-                         s->hiwater_n_elem, fname(s->format), want);
+                         mark, fname(s->format), want);
                 return CFT_CHECK_LENGTH;
             }
         }

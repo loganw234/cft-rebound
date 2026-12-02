@@ -2009,6 +2009,97 @@ static int bounds_case(int format, const char *fname){
     return ok;
 }
 
+/* ------------------------------------------------------------------ */
+/* The mark's bytes (round 6, R7; the lead's ruling 2 on VR7's second
+ * look). A save before the first step writes cft_hiwater_n_elem as 0, as
+ * b4df656 did: a state with no mark holds 0. The 2^64-1 that R7's builds
+ * from 7d8b1db to 2701e2d wrote there is read as no mark by every path:
+ * a stepped archive with no high-water arrays and that mark loads by all
+ * three, and the high-water arrays beside it, or beside a mark of 0, are
+ * refused by all three, as beside an absent mark (VR7's A). */
+static int mark_case(int format, const char *fname){
+    static const char *P0 = "gate_real_mk0.bin", *P = "gate_real_mk.bin";
+    char field[128];
+    int ok = 1;
+    snprintf(field, sizeof field, "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_hiwater_n_elem");
+    /* a save before the first step */
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        remove(P0);
+        reb_simulation_save_to_file(r, P0);
+        reb_simulation_free(r);
+        struct cft_archive_info info;
+        memset(&info, 0, sizeof info);
+        const int good = !cft_archive_probe(P0, 0, &info) && info.has_hiwater && info.hiwater_n_elem == 0;
+        printf("  %-6s %s  the mark: a save before the first step writes cft_hiwater_n_elem %llu "
+               "(present %d), b4df656's 0\n", fname, good ? "ok  " : "FAIL",
+               (unsigned long long)info.hiwater_n_elem, info.has_hiwater);
+        ok = good && ok;
+    }
+    /* a stepped archive with no high-water arrays, its mark 2^64-1 */
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        remove(P0);
+        reb_simulation_save_to_file(r, P0);
+        reb_simulation_free(r);
+        const size_t v = (size_t)-1;
+        const int planted = plant_field(P0, P, field, &v, (long)sizeof v);
+        enum cft_archive_status st = CFT_ARCHIVE_BAD, fs = CFT_ARCHIVE_BAD;
+        int s1 = 0, s2 = 0, s3 = 0;
+        struct reb_simulation *b = cft_archive_load(P, 0, format, NULL, &st);
+        if (b){
+            reb_simulation_steps(b, 1);
+            s1 = b->status != REB_STATUS_GENERIC_ERROR;
+            reb_simulation_free(b);
+        }
+        struct reb_simulation *c = reb_simulation_create_from_file((char*)P, 0);
+        if (c){
+            c->save_messages = 1;
+            reb_simulation_steps(c, 1);
+            s2 = c->status != REB_STATUS_GENERIC_ERROR;
+            reb_simulation_free(c);
+        }
+        struct reb_simulation *d = reb_simulation_create_from_file((char*)P, 0);
+        if (d){
+            struct cft_archive_info info;
+            if (!cft_archive_probe(P, 0, &info)) fs = cft_archive_finish_load(d, &info, format, NULL);
+            if (fs == CFT_ARCHIVE_EXACT){
+                reb_simulation_steps(d, 1);
+                s3 = d->status != REB_STATUS_GENERIC_ERROR;
+            }
+            reb_simulation_free(d);
+        }
+        const int good = planted && st == CFT_ARCHIVE_EXACT && s1 && s2 && fs == CFT_ARCHIVE_EXACT && s3;
+        printf("  %-6s %s  the mark: a 3-step archive, no high-water arrays, its mark planted as "
+               "2^64-1: cft_archive_load %s%s; REBOUND's own load %s; load + finish_load %s%s\n",
+               fname, good ? "ok  " : "FAIL", cft_archive_status_str(st), s1 ? ", a step" : "",
+               s2 ? "and a step" : "REFUSED its step", cft_archive_status_str(fs), s3 ? ", a step" : "");
+        ok = good && ok;
+    }
+    /* a removal's high-water arrays beside a mark of 0, and of 2^64-1 */
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        reb_simulation_remove_particle(r, 1);
+        reb_simulation_steps(r, 2);
+        remove(P0);
+        reb_simulation_save_to_file(r, P0);
+        reb_simulation_free(r);
+        for (int k = 0; k < 2; k++){
+            const size_t v = k ? (size_t)-1 : 0;
+            char what[128];
+            snprintf(what, sizeof what, "the mark: a removal's high-water arrays beside a mark of %s",
+                     k ? "2^64-1" : "0");
+            const int planted = plant_field(P0, P, field, &v, (long)sizeof v);
+            printf("  %-6s %s  %s, planted\n", fname, planted ? "..  " : "FAIL", what);
+            ok = planted && three_paths_refuse(fname, what, P, format, "no high-water mark") && ok;
+        }
+    }
+    remove(P0); remove(P);
+    return ok;
+}
+
 /* VR7's A, B and C (round 6, R7), each by a planted copy of a real archive. */
 static int planted_fields_case(int format, const char *fname){
     static const char *P0 = "gate_real_plant0.bin", *P = "gate_real_plant1.bin";
@@ -2616,6 +2707,8 @@ int main(int argc, char **argv){
            "every snapshot, 0 included, by every load path, held to the run\n");
     printf("          12. bounds: a count and a mark whose product with the width wraps, refused; "
            "the largest legal count and mark, loaded; one body more, refused\n");
+    printf("          13. the mark: 0 in a save before the first step; a file's 2^64-1 read as no mark "
+           "by every path; high-water arrays beside no mark refused by every path\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -2640,6 +2733,7 @@ int main(int argc, char **argv){
         ok = count_change_case(fmts[only], names[only]) && ok;
         ok = snapshot0_case(fmts[only], names[only]) && ok;
         ok = bounds_case(fmts[only], names[only]) && ok;
+        ok = mark_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");
