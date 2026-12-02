@@ -58,7 +58,8 @@
 #      arguments, rc 0, no record, and the software run printing the same;
 #      and a DRIVER, gate_subprocess, which opens no device by design and
 #      starts the ias15_cft processes that do, held to printing no device
-#      line;
+#      line of its own (its children inherit its stderr: its device lines
+#      may be no more than theirs, each read from its own record);
 #    - its record: the software backend's from the same arguments, every line,
 #      every counter and every output file (--dt-out, --attempts-out,
 #      --record-iters) byte for byte. Set aside: the header's backend= value
@@ -281,8 +282,10 @@ CWD_ARCHIVES = {"gate_real": re.compile(r"^gate_real\w*\.bin$")}
 # A DRIVER opens no device of its own by design, and starts the processes
 # that do: gate_subprocess runs the subprocess API, which runs ias15_cft
 # (each a witnessed process), and opens only the software backend itself,
-# to read hex (tests/gate_subprocess.c). Held to that: a driver that prints
-# a device line is a device process like any other.
+# to read hex (tests/gate_subprocess.c). Held to that: its children inherit
+# its stderr, so a driver whose stderr holds more device lines than its
+# children's own records do opened the device itself, and is a device
+# process like any other.
 DRIVERS = ("gate_subprocess",)
 # The arguments with which a program opens no device and computes nothing:
 # `ias15_cft --version` and a version probe with no arguments, which print
@@ -949,14 +952,28 @@ def analyse(d, probe_line, unpublished):
             res["software"].append(what)
             continue
         lines = [l for l in dev_err.splitlines() if l.startswith(DEVICE_LINE)]
-        if not lines and (prog in DRIVERS or opened_none(prog, r, d, dev_out, dev_err)):
-            # a driver opens no device of its own, by design, and its children
-            # carry it; and some arguments open none (NO_DEVICE_ARGV)
-            res["drivers" if prog in DRIVERS else "opened_none"].append(
-                "%s (rc %d)" % (what, r["rc"]) if prog in DRIVERS else what)
+        if prog in DRIVERS:
+            # A driver's children inherit its stderr, so their device lines
+            # are in what it printed: its own are what is left once its
+            # children's, each read from its own record, are counted out.
+            # Its children are the witnessed processes that started while it
+            # ran (a leg runs one driver at a time).
+            t0, t1 = r.get("started", 0), r.get("started", 0) + r.get("seconds", 0)
+            kids = [q for q in invs if q is not r and t0 <= q.get("started", 0) <= t1]
+            theirs = sum(len([l for l in (read(os.path.join(d, q["tag"] + ".dev.err")) or "").splitlines()
+                              if l.startswith(DEVICE_LINE)]) for q in kids)
+            if len(lines) <= theirs:
+                res["drivers"].append("%s (rc %d; %d device line(s) in its stderr, its %d children's %d)"
+                                      % (what, r["rc"], len(lines), len(kids), theirs))
+                res["per_prog"].setdefault(prog, [0, 0, 0])
+                res["per_prog"][prog][0] += 1
+                res["per_prog"][prog][2] += r["rc"] != 0
+                continue
+        if not lines and opened_none(prog, r, d, dev_out, dev_err):
+            # some arguments open no device (NO_DEVICE_ARGV)
+            res["opened_none"].append(what)
             res["per_prog"].setdefault(prog, [0, 0, 0])
             res["per_prog"][prog][0] += 1
-            res["per_prog"][prog][2] += r["rc"] != 0
             continue
         res["device"] += 1
         res["lines"].update(lines)
@@ -1115,8 +1132,8 @@ def witness_verdict(label, res, need_device=True):
         text += ("; %d refused by the device by name, each forced onto a route it does not publish, which the "
                  "software backend's run of it took (%s)" % (len(dref), short(dref[0], 160)))
     if drivers:
-        text += "; %d driver(s) that open no device by design, and printed no device line (%s)" % (
-            len(drivers), ", ".join(sorted({x.split()[0] for x in drivers})))
+        text += "; %d driver(s) that open no device by design and printed no device line of their own (%s)" % (
+            len(drivers), "; ".join(sorted({x.split()[0] + " " + x[x.index("("):] for x in drivers})))
     if none:
         text += "; %d that opened none by their own arguments, as the software backend's run of them prints (%s)" % (
             len(none), ", ".join(sorted(set(none))))
