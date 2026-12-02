@@ -118,5 +118,9 @@ void cases_clock(void);   /* tools/cases_clock.c - a body-count change at accura
                            * Run by --wide and --wide256 only, unscaled by --light */
 void cases_promote(void); /* tools/cases_promote.c - a stock REBOUND archive promoted
                            * and run: the corrector's pass cap, at every format */
+void cases_view(void);    /* tools/cases_view.c - the binary64 view above binary64 at
+                           * accurate = 1: its owner, and what a merge, an edit and an
+                           * add keep (round 6, R7). Run by --wide and --wide256 only,
+                           * unscaled by --light */
 
 #endif /* DROPIN_CASES_H */

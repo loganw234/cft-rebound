@@ -536,11 +536,11 @@ CASES_SRC := tools/check_dropin.c tools/dropin_common.c \
              tools/cases_forces.c tools/cases_modes.c \
              tools/cases_pairs.c tools/cases_seam.c tools/cases_corrector.c \
              tools/cases_gravity.c tools/cases_scalar.c \
-             tools/cases_clock.c tools/cases_promote.c
+             tools/cases_clock.c tools/cases_promote.c tools/cases_view.c
 
 # cft_archive.o because tools/cases_promote.c loads a stock REBOUND archive
 # through cft_archive_load() and runs the real integrator on what it promotes.
-$(B)/check_dropin$(EXE): $(CASES_SRC) tools/dropin_cases.h src/cft_supported.h src/cft_archive.h $(DROPIN_OBJ) $(B)/cft_archive.o $(B)/librebound.a $(CFTLIB)
+$(B)/check_dropin$(EXE): $(CASES_SRC) tools/dropin_cases.h src/cft_supported.h src/cft_archive.h src/cft_ias15_internal.h $(DROPIN_OBJ) $(B)/cft_archive.o $(B)/librebound.a $(CFTLIB)
 	$(CC) $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) \
 	      -o $@ $(CASES_SRC) $(DROPIN_OBJ) $(B)/cft_archive.o $(B)/librebound.a $(CFTLIB) $(LIBS)
 

@@ -916,25 +916,37 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
             refuse(r, "ias15_cft: the engine refused %zu bodies.", r->N); return; }
         /* And zero only past the high-water mark, which is what
          * REBOUND's `if (N3 > N_allocated)` amounts to: realloc_dp7
-         * zeroes the whole array, and nothing below the mark does. */
+         * zeroes the whole array, and nothing below the mark does.
+         *
+         * At accurate = 1 nothing is zeroed (round 6, R7, item 15): the
+         * add hook has already given the new body a slot of zeros and the
+         * promotion of what was added (ias15_engine_add_body), and every
+         * other body keeps its polynomial, as at a removal. The mark still
+         * rises, because it is REBOUND's N_allocated: what the archive
+         * carries as cft_hiwater_n_elem, and what an accurate = 0 step
+         * after a later change compares against. */
         if (r->N > engine_hiwater_N){
-            ias15_engine_reset_state();
-            engine_mx_seen = 0;          /* reset_state zeroes the engine's counter */
+            if (!st->accurate){
+                ias15_engine_reset_state();
+                engine_mx_seen = 0;      /* reset_state zeroes the engine's counter */
+            }
             engine_hiwater_N = r->N;
         }
         view_N = r->N;
         /* The view says what was rebuilt from binary64 below, and the
-         * hooks have already said it: did_add_particle and an accurate = 0
-         * removal invalidated it, so x, v, the clock and both steps are
-         * promoted from r->particles, r->t, r->dt and r->dt_last_done -
-         * REBOUND's behaviour, and at accurate = 0 not one bit of it moves
-         * here. An accurate = 1 removal shifted the wide state AND the view
-         * (cft_ias15_will_remove_particle), so the view still describes the
-         * state, and invalidating it again rebuilt the wide clock, the
-         * exact-time pair and both steps from binary64 at every merge
-         * (ROADMAP item 7, measured by round 6's R3, which this ends). The
-         * guards below still promote whatever REBOUND did change - a merged
-         * survivor's coordinates, an r->t the driver rewrote. */
+         * hooks have already said it: at accurate = 0 an add or a removal
+         * invalidated it, so x, v, the clock and both steps are promoted
+         * from r->particles, r->t, r->dt and r->dt_last_done - REBOUND's
+         * behaviour, and at accurate = 0 not one bit of it moves here. At
+         * accurate = 1 a removal shifted the wide state AND the view
+         * (cft_ias15_will_remove_particle), and an add gave the new body
+         * its own slot and its view (cft_ias15_did_add_particle), so the
+         * view still describes the state; invalidating it again rebuilt
+         * the wide clock, the exact-time pair and both steps from binary64
+         * at every merge (ROADMAP item 7, measured by round 6's R3) and
+         * every body at every add (R7). The guard below still promotes
+         * whatever REBOUND did change - a merged survivor's coordinates,
+         * an r->t the driver rewrote - and since 1.0 only that. */
         if (!st->accurate) view_valid = 0;
         publish(st);
     }
@@ -963,21 +975,29 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
                             (int)r->gravity_ignore_terms);
 
     /* --- the particles ------------------------------------------------
-     * The wide state is the truth. r->particles are re-promoted only if
-     * they differ, bit for bit, from the view this integrator last wrote
-     * into them - which happens on the first step, after a particle was
-     * added or removed, and whenever the user or a
-     * pre_timestep_modifications callback edited a coordinate. At
-     * CFT_FP64 the two paths are the same bits, so the equivalence gate
-     * cannot tell them apart; at CFT_FP128 and above, re-reading a view
-     * that nobody touched would truncate the run to binary64 once a
-     * step, which is exactly the mistake this guard exists to avoid. */
+     * The wide state is the truth. A component of r->particles is
+     * promoted only where it differs, bit for bit, from the view this
+     * integrator last wrote into it - which happens wherever the user, a
+     * pre_timestep_modifications callback or REBOUND's merge edited a
+     * coordinate - and then only that component: every other keeps its
+     * wide value (round 6, R7, item 15; until 1.0 one changed component
+     * re-promoted every body's x and v, so a merge or one write between
+     * steps truncated the whole state to binary64 at a wide format).
+     * Without a valid view - the first step, a new binding, a count
+     * change at accurate = 0, a discarded step - every component is
+     * promoted, as REBOUND's step re-reads every particle. At CFT_FP64
+     * the two paths are the same bits, so the equivalence gate cannot
+     * tell them apart; at CFT_FP128 and above, re-reading a view that
+     * nobody touched would truncate the run to binary64 once a step,
+     * which is exactly the mistake this guard exists to avoid. */
     for (size_t i = 0; i < N; i++){
         tmp_x[3*i] = r->particles[i].x; tmp_x[3*i+1] = r->particles[i].y; tmp_x[3*i+2] = r->particles[i].z;
         tmp_v[3*i] = r->particles[i].vx; tmp_v[3*i+1] = r->particles[i].vy; tmp_v[3*i+2] = r->particles[i].vz;
     }
-    if (!view_valid || !same_bits(tmp_x, view_x, N3) || !same_bits(tmp_v, view_v, N3))
+    if (!view_valid)
         ias15_engine_put_xv_f64(tmp_x, tmp_v);
+    else if (!same_bits(tmp_x, view_x, N3) || !same_bits(tmp_v, view_v, N3))
+        ias15_engine_put_xv_changed_f64(tmp_x, view_x, tmp_v, view_v);
 
     /* --- the clock and the step ---------------------------------------
      * r->dt is REBOUND's, and the driver rewrites it to land exactly on
@@ -1142,9 +1162,9 @@ static void cft_ias15_free(void *p){
     free(st);
 }
 
-/* Adding or removing a particle invalidates the view: the next step
- * resizes the engine and re-promotes every coordinate from
- * r->particles.
+/* Adding or removing a particle, at accurate = 0, invalidates the view:
+ * the next step resizes the engine and re-promotes every coordinate
+ * from r->particles.
  *
  * What happens to the polynomial is REBOUND's, in both directions.
  * Past the high-water mark reb_integrator_ias15_alloc() reallocates
@@ -1158,10 +1178,37 @@ static void cft_ias15_free(void *p){
  * At a wide format accurate = 0 still costs the survivors their wide
  * coordinates, because after the shift the only thing describing them
  * is the binary64 view. Nothing is lost at CFT_FP64, where the view is
- * the state. Above it, set state->accurate = 1, which shifts the wide
- * state itself - a removal only; an add there still re-promotes. */
+ * the state. Above it, set state->accurate = 1: a removal shifts the
+ * wide state itself, and an add (round 6, R7, item 15) gives the new
+ * body a slot of its own - zeros, and the promotion of what was added -
+ * and leaves every other body, the clock and both steps as they were.
+ *
+ * ONLY FOR THE ENGINE'S OWNER (round 6, R7; VR3 found it). The view
+ * and the engine are the process's, and these hooks fire for every
+ * simulation using this integrator - including one built, filled and
+ * never stepped while another runs, which until 1.0 invalidated the
+ * running one's view and truncated its x, v and clock to binary64 at its
+ * next step (VR3 MEASURED 40 of 40 steps differing). A simulation that
+ * is not the owner has nothing here to change: its first step binds the
+ * engine, and a new binding starts from an invalid view. */
 static void cft_ias15_did_add_particle(struct reb_simulation *r){
-    (void)r;
+    struct cft_ias15_state *st = cft_ias15_get_state(r);
+    if (!st || engine_owner != st) return;
+    if (st->accurate && engine_ready && r->N >= 1 && r->N <= ias15_engine_capacity()){
+        /* REBOUND appended it: particle.c's reb_simulation_add() writes
+         * r->particles[r->N] and then increments N, then calls this. */
+        const size_t k = r->N - 1;
+        const struct reb_particle *p = &r->particles[k];
+        const double xs[3] = { p->x, p->y, p->z }, vs[3] = { p->vx, p->vy, p->vz };
+        if (ias15_engine_add_body(k, xs, vs) == 0){
+            /* The new body's view is what it was added with, exactly
+             * (binary64 is a subset of the wide format), so the step's
+             * guard sees nothing to promote, there or anywhere. */
+            memcpy(&view_x[3*k], xs, sizeof xs);
+            memcpy(&view_v[3*k], vs, sizeof vs);
+            return;
+        }
+    }
     view_valid = 0;
 }
 
@@ -1175,7 +1222,8 @@ static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t inde
     if (!r || index >= r->N) return;
 
     struct cft_ias15_state *st = cft_ias15_get_state(r);
-    if (st && st->accurate && engine_owner == st && engine_ready){
+    if (!st || engine_owner != st) return;          /* not the engine's: see above */
+    if (st->accurate && engine_ready){
         /* Shift the wide state with the particles, so each survivor
          * keeps its own polynomial. Not what REBOUND does. */
         if (ias15_engine_remove_body(index) == 0){

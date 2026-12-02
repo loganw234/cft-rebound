@@ -5111,6 +5111,18 @@ int ias15_engine_set_bodies(size_t n){
     for (size_t s = 0; s < E; s++)
         for (size_t i = 1; i < N; i++) for (size_t j = 0; j < i; j++){ pair_i[l] = s * N + i; pair_j[l] = s * N + j; l++; }
     build_scatter();                        /* the rows depend on N too */
+    /* DTB is every lane's copy of its system's step (bcast_sys), refreshed
+     * at the end of each step over the lanes that step had. Lanes a larger
+     * count adds held whatever they held, and the next step's predictor
+     * reads them, so the copy is made again over the new count. Every lane
+     * that already existed holds SDT, so this moves none of them; a caller
+     * that puts a new step afterwards, as every binding and every count
+     * change at accurate = 0 does, overwrites it the same way. Until round
+     * 6 nothing grew the count without putting a step after it; an add at
+     * accurate = 1 keeps the step (R7, item 15), and its new body was
+     * predicted with a stale step (MEASURED: its run left the reference at
+     * the first step). */
+    if (DTB && SDT) bcast_sys(DTB, SDT);
     return 0;
 }
 
@@ -5235,6 +5247,61 @@ void ias15_engine_set_masses_f64(const double *m){
 }
 
 void ias15_engine_put_xv_f64(const double *xs, const double *vs){ eng_promote(x, xs, N3); eng_promote(v, vs, N3); }
+
+/* THE COMPONENTS THAT CHANGED, AND NO OTHER (round 6, R7, item 15).
+ * xs and vs are r->particles' coordinates now; x_view and v_view are the
+ * binary64 view this engine last handed out. A component whose bits are
+ * the view's keeps its wide value; one that differs is promoted from what
+ * it now is. Until 1.0 the shim promoted the whole of x and v whenever one
+ * component differed, so one edit between steps - a merge's survivor, a
+ * pre_timestep_modifications callback, a user's write - rebuilt every
+ * body's x and v from binary64 at a wide format (VR3 MEASURED the cost of
+ * a merge: 7.8e-18 relative in a body that took no part, 4.0e-15 after
+ * 512 steps). One promotion a vector, into scratch, and then a copy of the
+ * elements that changed: each libcft call is a launch on a device.
+ * At binary64 the view IS the wide state, so the whole copy is the same
+ * bits and is what is done. */
+static V XVW;
+void ias15_engine_put_xv_changed_f64(const double *xs, const double *x_view,
+                                     const double *vs, const double *v_view){
+    if (F == CFT_FP64){ ias15_engine_put_xv_f64(xs, vs); return; }
+    if (!XVW) XVW = valloc(N3);
+    eng_promote(XVW, xs, N3);
+    for (size_t k = 0; k < N3; k++)
+        if (memcmp(&xs[k], &x_view[k], sizeof(double)) != 0) memcpy(E(x, k), E(XVW, k), ESZ);
+    eng_promote(XVW, vs, N3);
+    for (size_t k = 0; k < N3; k++)
+        if (memcmp(&vs[k], &v_view[k], sizeof(double)) != 0) memcpy(E(v, k), E(XVW, k), ESZ);
+}
+
+/* ADD ONE BODY to the wide state at index, leaving every other body as it
+ * is (round 6, R7, item 15): the opposite of what REBOUND's add does to
+ * IAS15, and so, like ias15_engine_remove_body(), only for a caller that
+ * has asked for accuracy over equivalence (cft_ias15_state.accurate = 1).
+ *
+ * Every per-body vector's slot at index starts at zero - the polynomial,
+ * the compensations, the step's start copies - and x and v are the
+ * promotion of what was added. Below the high-water mark the slot would
+ * otherwise hold what the last removal left there: the old top body's
+ * values, which ias15_engine_remove_body()'s shift duplicates rather than
+ * clears (R7 MEASURED, b4df656: a new body after a removal started with
+ * that body's polynomial, 90 of 90 components). Past the mark REBOUND
+ * zeroes every body (realloc_dp7), and this zeroes the new one only.
+ *
+ * The engine's live count follows REBOUND's at once, so that a removal
+ * before the next step shifts the new body with the rest. Returns 0, or
+ * non-zero (nothing changed) for an ensemble or an index past the
+ * allocation. */
+int ias15_engine_add_body(size_t index, const double xs[3], const double vs[3]){
+    if (E != 1) return 1;              /* an ensemble's pair list is shared */
+    if (!eng_cap || index >= eng_cap) return 2;
+    for (size_t k = 0; k < NSLICE; k++) vzero(E(slice_ptr[k], 3 * index), 3);
+    vzero(E(gcs, 3 * index), 3);
+    eng_promote(E(x, 3 * index), xs, 3);
+    eng_promote(E(v, 3 * index), vs, 3);
+    if (index + 1 > NB) return ias15_engine_set_bodies(index + 1) ? 3 : 0;
+    return 0;
+}
 void ias15_engine_get_xv_f64(double *xs, double *vs){ eng_round(xs, x, N3); eng_round(vs, v, N3); }
 void ias15_engine_get_a_f64(double *as){ eng_round(as, a, N3); }
 void ias15_engine_put_dt_f64(double dt){ eng_promote(SDT, &dt, 1); bcast_sys(DTB, SDT); }

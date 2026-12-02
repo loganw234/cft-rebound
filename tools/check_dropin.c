@@ -520,6 +520,7 @@ int main(int argc, char **argv){
         printf("check_dropin --wide: the same shim at binary128, a smoke test\n\n");
         cases_wide();
         cases_clock();
+        cases_view();
         cases_promote();
         if (failures){ printf("check_dropin --wide: %d FAILURES\n", failures); return 1; }
         printf("check_dropin --wide: passed\n");
@@ -528,6 +529,7 @@ int main(int argc, char **argv){
     if (wide == 2){
         printf("check_dropin --wide256: the shim at binary256, the cases whose claim names it\n\n");
         cases_clock();
+        cases_view();
         cases_promote();
         if (failures){ printf("check_dropin --wide256: %d FAILURES\n", failures); return 1; }
         printf("check_dropin --wide256: passed\n");
