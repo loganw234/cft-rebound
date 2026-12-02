@@ -36,6 +36,12 @@ rule it states, each derived from the source where it can be. Any other
 store's size is read from REBOUND's own header.
 
     python tools/check_refusals.py [--rebound third_party/rebound/src]
+    python tools/check_refusals.py --list-inputs    the files it reads, one a line
+
+The files it reads are READS and REBOUND's rebound.h, and nothing else: every
+read goes through source(), which refuses a file READS does not name. So the
+Makefile's input list for the leg, which is this script's own --list-inputs,
+cannot miss one (round 6, R7; VR7's second look, small defect 4).
 """
 import argparse
 import os
@@ -44,6 +50,18 @@ import sys
 
 here = os.path.dirname(os.path.abspath(__file__))
 root = os.path.dirname(here)
+
+# Every file of the tree this reads; source() reads no other.
+READS = ("include/cft_ias15.h", "src/ias15_cft.c", "src/reb_integrator_cft.c",
+         "src/cft_ias15_fields.c", "src/cft_archive.c")
+
+
+def source(path):
+    """The text of one of READS, from the tree being checked."""
+    if path not in READS:
+        raise SystemExit("check_refusals: FAIL reads %s, which READS does not list, so the "
+                         "Makefile's input list for this leg would miss it" % path)
+    return open(os.path.join(root, path), encoding="utf-8").read()
 
 INT_WIDTH = {"": 11, "h": 6, "hh": 4, "l": 20, "ll": 20, "z": 20, "j": 20}
 HEX_WIDTH = {"": 8, "h": 4, "hh": 2, "l": 16, "ll": 16, "z": 16, "j": 16}
@@ -164,7 +182,7 @@ FUNC = re.compile(r"^[A-Za-z_][\w \*]*?\b(\w+)\s*\([^;{}]*\)\s*\{", re.M)
 
 def calls(path, pattern, fmt_at):
     """(where, function, format expression, the arguments after it) for each call."""
-    text = strip_comments(open(os.path.join(root, path), encoding="utf-8").read())
+    text = strip_comments(source(path))
     starts = [(m.start(), m.group(1)) for m in FUNC.finditer(text)]
     out = []
     for m in re.finditer(pattern, text):
@@ -234,7 +252,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rebound", default=os.path.join(root, "third_party", "rebound", "src"))
     ap.add_argument("--src", default=None, help="read the sources from this tree instead (for a control)")
+    ap.add_argument("--list-inputs", action="store_true", help="print the files this reads, and stop")
     a = ap.parse_args()
+    if a.list_inputs:
+        for path in READS:
+            print(path)
+        print(os.path.join(a.rebound, "rebound.h").replace(os.sep, "/"))
+        return 0
     if a.src:
         root = os.path.abspath(a.src)
 
@@ -244,14 +268,14 @@ def main():
         raise SystemExit("check_refusals: no REB_STRING_SIZE_MAX in %s" % a.rebound)
     store = int(m.group(1)) - 2
     limit = store - 1                      # shorter than the cut, so never cut
-    ias = open(os.path.join(root, "include", "cft_ias15.h"), encoding="utf-8").read()
+    ias = source("include/cft_ias15.h")
     name = re.search(r'#define\s+CFT_IAS15_INTEGRATOR_NAME\s+"([^"]+)"', ias).group(1)
     macros = {"CFT_IAS15_INTEGRATOR_NAME": name}
     prefix = len(name + ": ")
 
     # The few plain %s arguments, each bounded by a rule, derived from the
     # source where it can be.
-    eng = open(os.path.join(root, "src", "ias15_cft.c"), encoding="utf-8").read()
+    eng = source("src/ias15_cft.c")
     rdef = re.search(r"route_def\[N_ROUTES\]\s*=\s*\{(.*?)\n\};", eng, re.S).group(1)
     rows = re.findall(r'\{\s*"([^"]+)",\s*"([^"]+)",\s*\w+,\s*"([^"]+)"', rdef)
     rnames, renvs, rbits = ([r[i] for r in rows] for i in range(3))

@@ -939,10 +939,10 @@ CHECK_EXPORTS := $(PYTHON) tools/check_exports.py --cc "$(CC)" --objects $(PIC_O
 # tools/check_refusals.py (round 6, R7): every message the drop-in can put
 # in REBOUND's store fits it whole at its widest. It reads the sources that
 # format them, the header with the integrator's name, and REBOUND's own
-# header for the store's size; it runs nothing.
-IN_REFUSALS := --input tools/check_refusals.py --input src/reb_integrator_cft.c --input src/ias15_cft.c \
-               --input src/cft_ias15_fields.c --input src/cft_archive.c --input include/cft_ias15.h \
-               --input $(REB)/rebound.h
+# header for the store's size; it runs nothing. Its inputs are the files
+# it names itself (--list-inputs), and it reads no other.
+IN_REFUSALS := --input tools/check_refusals.py \
+               $(patsubst %,--input %,$(shell $(PYTHON) tools/check_refusals.py --rebound $(REB) --list-inputs))
 CHECK_REFUSALS := $(PYTHON) tools/check_refusals.py --rebound $(REB)
 
 # The pins, checked at build time and not only at fetch time: a clone
