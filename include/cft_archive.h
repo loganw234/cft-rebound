@@ -55,7 +55,7 @@ extern "C" {
  * return value. */
 enum cft_archive_status {
     CFT_ARCHIVE_EXACT           =  0, /* cft_ fields present and consistent: the wide state was restored bit for bit */
-    CFT_ARCHIVE_PROMOTED        =  1, /* no cft_ fields: REBOUND's binary64 state was promoted */
+    CFT_ARCHIVE_PROMOTED        =  1, /* no cft_ wide state: REBOUND's binary64 state was promoted */
     CFT_ARCHIVE_EXACT_CLOCK_STEPS64 = 2, /* the wide state restored bit for bit, but the archive
                                        * carried no wide clock and steps - every archive written
                                        * before 2026-11-02 - so t, t_hi, t_lo, dt and dt_last
@@ -180,12 +180,14 @@ int cft_archive_bind(struct reb_simulation *r);
  * saved it would have (since 1.0; at accurate = 1 such a save holds the
  * count after it).
  * A snapshot saved before the first step - REBOUND's interval and step
- * snapshots take snapshot 0 so - holds no wide state at all. It is
- * restored as a simulation that has not stepped (CFT_ARCHIVE_EXACT), and
- * its first step promotes the binary64 particles, as the run's own first
- * step did; every snapshot appended to it loads as any other (since 1.0;
- * before, it and every snapshot after it were refused). A state with
- * some wide fields and not all is refused.
+ * snapshots take snapshot 0 so - holds no wide state at all, and neither
+ * does an archive whose wide fields were taken out: each loads
+ * CFT_ARCHIVE_PROMOTED, with the format and version it names, and its
+ * first step promotes the binary64 particles - for a save before the
+ * first step, as the run's own first step did. Every snapshot appended to
+ * such a snapshot 0 loads as any other (since 1.0; before, it and every
+ * snapshot after it were refused). A state with some wide fields and not
+ * all is refused.
  * If it carries none, REBOUND's binary64 state - the particles, and
  * REBOUND's own IAS15 arrays when the archive was written by "ias15" -
  * is promoted into the wide arrays (CFT_ARCHIVE_PROMOTED).

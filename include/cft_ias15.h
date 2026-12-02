@@ -459,7 +459,7 @@ struct cft_ias15_state {
 enum cft_ias15_provenance {
     CFT_PROV_NONE     = 0,  /* created here: the run is its own origin */
     CFT_PROV_EXACT    = 1,  /* an archive carried the wide bytes and they were restored */
-    CFT_PROV_PROMOTED = 2,  /* no cft_ fields: REBOUND's binary64 state was promoted */
+    CFT_PROV_PROMOTED = 2,  /* no cft_ wide state: REBOUND's binary64 state was promoted */
     CFT_PROV_EXACT_CLOCK_STEPS64 = 3
                             /* an archive carried the wide state but not its wide
                              * clock and steps - every archive written before

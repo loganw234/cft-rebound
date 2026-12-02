@@ -1083,16 +1083,19 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
      * the one check below, on what the loader left in the state;
      * cft_archive_load() also refuses it from the probe, before loading. */
 
-    /* NO WIDE STATE AT ALL (round 6, R7; item 6, the lead's ruling of
-     * 2026-12-02): a save before the first step. REBOUND's interval and
-     * step snapshots take snapshot 0 so, at their first heartbeat. The
-     * state then holds its settings and not one wide field - no blob, no
-     * high-water array, no clock, no identity, a count of 0 and no mark -
-     * and that is a simulation that has not stepped. It is restored as
-     * one: the one check holds its format and version, and the first step
-     * promotes the loaded binary64 particles, as the run's own first step
-     * did. A state with some wide fields and not all, or a count with no
-     * blobs, is refused below and by the one check. */
+    /* NO WIDE STATE AT ALL (round 6, R7; item 6, and the lead's rulings
+     * of 2026-12-02): a save before the first step - REBOUND's interval
+     * and step snapshots take snapshot 0 so, at their first heartbeat -
+     * or a stepped archive whose wide fields were taken out. The state
+     * holds its settings and not one wide field: no blob, no high-water
+     * array, no clock, no identity, a count of 0 and no mark. The two
+     * cannot be told apart, and the first step of either promotes the
+     * loaded binary64 particles - the run's own first step did the same
+     * for a save before it - so the load says what it did: promoted
+     * (CFT_ARCHIVE_PROMOTED, never EXACT, which is a wide state restored
+     * bit for bit). The one check holds the format and version the
+     * archive names. A state with some wide fields and not all, or a
+     * count with no blobs, is refused below and by the one check. */
     if (!info->n_elem && !info->n_blobs_seen && !info->n_alias_blobs_seen && !info->n_clock_seen
             && !info->identity_bytes && !cft_ias15_holds_buffers(s)
             && (!info->hiwater_n_elem || info->hiwater_n_elem == (uint64_t)CFT_IAS15_HIWATER_ABSENT)){
@@ -1107,8 +1110,8 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
                  :                           CFT_ARCHIVE_BAD;
         }
         abi_take_this_builds(r, s);
-        s->provenance = CFT_PROV_EXACT;
-        return CFT_ARCHIVE_EXACT;
+        s->provenance = CFT_PROV_PROMOTED;
+        return CFT_ARCHIVE_PROMOTED;
     }
 
     size_t w = cft_format_size((cft_format)info->format);

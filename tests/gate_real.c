@@ -1359,6 +1359,43 @@ static int add_field(const char *in, const char *out, const char *field, const v
     return done && f != NULL;
 }
 
+/* A copy of a one-snapshot archive with every field of this integrator's
+ * taken out but cft_format and cft_archive_version (round 6, R7; VR7's
+ * second look, item 3). Returns how many were taken out, or -1. */
+static int strip_cft_fields(const char *in, const char *out){
+    FILE *f = fopen(in, "rb");
+    if (!f) return -1;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *b = malloc((size_t)size), *o = malloc((size_t)size);
+    if (!b || !o || fread(b, (size_t)size, 1, f) != 1){ fclose(f); free(b); free(o); return -1; }
+    fclose(f);
+    const char *pre = "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_";
+    const size_t lp = strlen(pre);
+    size_t i = 64, k = 64;
+    int taken = 0, done = 0;
+    memcpy(o, b, 64);
+    while (i + sizeof(struct reb_binarydata_field) <= (size_t)size){
+        struct reb_binarydata_field fl;
+        memcpy(&fl, b + i, sizeof fl);
+        const char *fld = (const char *)b + i + sizeof fl;
+        const size_t whole = sizeof fl + (size_t)fl.size_name + (size_t)fl.size_data;
+        if (!strncmp(fld, pre, lp) && strcmp(fld + lp, "format") && strcmp(fld + lp, "archive_version"))
+            taken++;
+        else{
+            memcpy(o + k, b + i, whole);
+            k += whole;
+        }
+        i += whole;
+        if (!strcmp(fld, "end")){ memcpy(o + k, b + i, (size_t)size - i); k += (size_t)size - i; done = 1; break; }
+    }
+    int ret = -1;
+    if (done && (f = fopen(out, "wb")) != NULL){ fwrite(o, k, 1, f); fclose(f); ret = taken; }
+    free(b); free(o);
+    return ret;
+}
+
 /* A copy of a one-snapshot archive in which every field of one family -
  * the integrator's REB_POINTER fields whose length member lies in [lo, hi)
  * of the state, read from the descriptor list - is grown or cut to
@@ -1729,10 +1766,13 @@ static int snapshot0_case(int format, const char *fname){
         for (long j = 0; j < n; j++) for (int pth = 0; pth < 3; pth++){
             struct reb_simulation *b = NULL;
             enum cft_archive_status st = CFT_ARCHIVE_BAD;
+            /* snapshot 0 holds no wide state: promoted, never "restored
+             * exactly" (the lead's ruling 1 on VR7's second look) */
+            const enum cft_archive_status want = j == 0 ? CFT_ARCHIVE_PROMOTED : CFT_ARCHIVE_EXACT;
             int bad = 0;
             if (pth == 0){
                 b = cft_archive_load(P, j, format, NULL, &st);
-                bad = !b || st != CFT_ARCHIVE_EXACT;
+                bad = !b || st != want;
             }else{
                 b = reb_simulation_create_from_file((char*)P, j);
                 bad = !b;
@@ -1740,7 +1780,7 @@ static int snapshot0_case(int format, const char *fname){
                     struct cft_archive_info info;
                     st = CFT_ARCHIVE_BAD;
                     if (!cft_archive_probe(P, j, &info)) st = cft_archive_finish_load(b, &info, format, NULL);
-                    bad = st != CFT_ARCHIVE_EXACT;
+                    bad = st != want;
                 }
             }
             int same = 0;
@@ -1775,8 +1815,8 @@ static int snapshot0_case(int format, const char *fname){
         const int good = run_ok && n >= 4 && resumed == 3 * n && at_zero == 3;
         printf("  %-6s %s  item 6, %s, armed before the first step: %ld snapshots, %ld of %ld loads "
                "(three paths each) resumed identical to the run to step %d, snapshot 0's by %ld of 3 "
-               "(particles, wide state, clock)\n", fname, good ? "ok  " : "FAIL", kind[k], n, resumed,
-               3 * n, SN_STEPS, at_zero);
+               "(particles, wide state, clock); snapshot 0 promoted, the rest restored exactly\n",
+               fname, good ? "ok  " : "FAIL", kind[k], n, resumed, 3 * n, SN_STEPS, at_zero);
         if (first_j >= 0)
             printf("  %-6s        the first that did not: snapshot %ld by %s: %s\n", fname, first_j,
                    path_name[first_pth], first_said);
@@ -1811,6 +1851,48 @@ static int snapshot0_case(int format, const char *fname){
         ok = planted && three_paths_refuse(fname, "item 6, a count and no wide field", Qb, format,
                                            "the file is damaged") && ok;
         remove(Q); remove(Qb);
+    }
+
+    /* An archive saved after 7 steps with its wide state taken out - every
+     * cft_ field but cft_format and cft_archive_version - cannot be told
+     * from a save before the first step, and both library paths say what
+     * they do with it: promoted, with that provenance, never "restored
+     * exactly" (VR7's second look, item 3; the lead's ruling 1). */
+    {
+        static const char *Q = "gate_real_strip0.bin", *Qs = "gate_real_strip.bin";
+        struct reb_simulation *r = cc_build(format, 0, CC_REMOVE);
+        reb_simulation_steps(r, 7);
+        const double t_saved = r->t;
+        remove(Q);
+        reb_simulation_save_to_file(r, Q);
+        reb_simulation_free(r);
+        const int taken = strip_cft_fields(Q, Qs);
+        enum cft_archive_status st = CFT_ARCHIVE_BAD, fs = CFT_ARCHIVE_BAD;
+        int prov1 = -1, prov3 = -1;
+        struct reb_simulation *b = cft_archive_load(Qs, 0, format, NULL, &st);
+        if (b){
+            struct cft_ias15_state *bs = cft_ias15_get_state(b);
+            prov1 = bs ? bs->provenance : -1;
+            reb_simulation_free(b);
+        }
+        struct reb_simulation *c = reb_simulation_create_from_file((char*)Qs, 0);
+        if (c){
+            struct cft_archive_info info;
+            if (!cft_archive_probe(Qs, 0, &info)) fs = cft_archive_finish_load(c, &info, format, NULL);
+            struct cft_ias15_state *cs = cft_ias15_get_state(c);
+            prov3 = cs ? cs->provenance : -1;
+            reb_simulation_free(c);
+        }
+        const int good = taken > 0 && t_saved > 0.0 && st == CFT_ARCHIVE_PROMOTED && fs == CFT_ARCHIVE_PROMOTED
+                         && prov1 == CFT_PROV_PROMOTED && prov3 == CFT_PROV_PROMOTED;
+        printf("  %-6s %s  item 6: an archive saved at t = %g with its wide state taken out (%d cft_ "
+               "fields, cft_format and cft_archive_version kept): cft_archive_load %s, load + "
+               "finish_load %s, provenance \"%s\" and \"%s\"\n", fname, good ? "ok  " : "FAIL", t_saved,
+               taken, cft_archive_status_str(st), cft_archive_status_str(fs),
+               prov1 >= 0 ? cft_ias15_provenance_str(prov1) : "?",
+               prov3 >= 0 ? cft_ias15_provenance_str(prov3) : "?");
+        ok = good && ok;
+        remove(Q); remove(Qs);
     }
     return ok;
 }
