@@ -414,10 +414,11 @@ fixed.** Both are to be fixed before v1.0. Until then:
     This was measured from C. By its source, Python's
     `rebound.Simulation(file)` makes the same calls.
   - The first step then reads past the end of each loaded buffer:
-    - At binary128 the run goes on from a wrong state with no error.
-      With a fixed step, 9 of 17 output lines differ from an
-      uninterrupted run. With an adaptive step, 12 or 13 differ,
-      varying from run to run.
+    - At binary128, and at binary256 with a fixed step, the run goes on
+      from a wrong state with no error. With a fixed step, 9 of 17
+      output lines differ from an uninterrupted run, at either format.
+      At binary128 with an adaptive step, 12 or 13 differ, varying from
+      run to run.
     - At binary256 with an adaptive step, the run crashed or never
       finished.
   - The comment in `examples/dropin.c` that calls such a save "a
@@ -425,10 +426,10 @@ fixed.** Both are to be fixed before v1.0. Until then:
   - The Python module, `python/cft_rebound.py`, has no wrapper for the
     bind. So a save from Python above binary64 is one of these, unless
     `cft_archive_bind` is first called on the simulation through ctypes.
-  - `reb_simulation_copy()` and Python's `sim.copy()` save and load in
-    memory, and the same holds for them: above binary64, bind before
-    copying. Pickling goes through the same loader; that was read, not
-    run.
+  - `reb_simulation_copy()` saves and loads in memory, and the same
+    holds for it, measured from C. By its source, Python's `sim.copy()`
+    makes the same calls. Above binary64, bind before copying. Pickling
+    goes through the same loader; that was read, not run.
 - **Do not load any ias15_cft checkpoint from Python on Windows,** at
   any format, made with the bind or without it. Do not copy an
   ias15_cft simulation there either.
@@ -489,8 +490,12 @@ as `RuntimeError: Integrator not found`. So `load()` reads the import
 table and refuses by name first. docs/PYTHON.md has the detail, and
 why there is no `pyproject.toml`.
 
-Windows checkpoints are the exception: see "Two known defects in
-checkpoints" above.
+Checkpoints are the exception:
+- On Windows, loading any ias15_cft checkpoint from Python fails.
+- On every platform, a save from Python above binary64 is unbound
+  unless `cft_archive_bind` is called through ctypes.
+
+See "Two known defects in checkpoints" above.
 
 ### The subprocess API
 

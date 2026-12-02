@@ -531,10 +531,10 @@ part of its record. docs/VALIDATION.md entry 28 is the measurement.
   largest difference 8.882e-16, so the widest format reaches the
   arithmetic there too) but is not gated, because 252 steps of software
   binary256 is a minute. The adaptive step was first run from Python
-  on Windows on 2026-12-01, at binary128. There the attribute route and
-  `configure()` gave identical runs. It is not gated. The archive path
-  was run the same day, and it fails: see the CRT note in "The Windows
-  rule".
+  on Windows on 2026-12-01, at binary64 and binary128. At binary128 the
+  attribute route and `configure()` gave identical runs. It is not
+  gated. The archive path was run the same day, and it fails: see the
+  CRT note in "The Windows rule".
 - **Windows on a Python other than 3.12.** The build is asserted to be
   tied to one minor version, and `load()` refuses a mismatch by name -
   demonstrated by relinking against a copy of the `.pyd` whose internal
