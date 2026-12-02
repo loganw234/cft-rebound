@@ -182,7 +182,12 @@
 #    print the probe's device line, the processes their parents point
 #    elsewhere compute nothing, each process makes the same count of library
 #    calls on both, and the command's stdout is the software backend's byte
-#    for byte. It needs make HIP=1 python-lib and a rebound module.
+#    for byte. A command whose processes open no engine (check-python's
+#    tools/check_exports.py) is held to that alone; the leg as a whole must
+#    have processes on the device. Its planted differences go into each
+#    command that ran on the device and printed the software backend's
+#    stdout, even one failing by its own rc alone (py_plantable()). It needs
+#    make HIP=1 python-lib and a rebound module.
 #
 # --reach LEGS is not the gate: legs this gate does not hold (check_archive,
 # check_seams, check_headers, ...) run on the device through the witness,
