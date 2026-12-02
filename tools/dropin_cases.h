@@ -122,5 +122,7 @@ void cases_view(void);    /* tools/cases_view.c - the binary64 view above binary
                            * accurate = 1: its owner, and what a merge, an edit and an
                            * add keep (round 6, R7). Run by --wide and --wide256 only,
                            * unscaled by --light */
+void cases_view_binary64(void); /* the same file's add at binary64, which by design is not
+                           * REBOUND's own at accurate = 1 (the ruling on VR7's D) */
 
 #endif /* DROPIN_CASES_H */

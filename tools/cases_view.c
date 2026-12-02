@@ -491,6 +491,13 @@ static void case_add(int below){
     ref_bodies[r->N - 1] = nb;
     if (below) printf("    a removal and an add: %zu particles became %zu and then %zu\n", n0, n_mid, r->N);
     else       printf("    an add: %zu particles became %zu, past the mark of %zu\n", n0, r->N, n0);
+    /* The physics the case is named for, asserted as the merge's is
+     * (round 6, VR7): a removal took one and the add gave one back. */
+    if ((below && (n_mid != n0 - 1 || r->N != n0)) || (!below && r->N != n0 + 1)){
+        printf("  FAIL %s add: the counts are %zu, %zu and %zu, not the %s the case is named for\n",
+               fname, n0, n_mid, r->N, below ? "one removed and one added" : "one added");
+        failures++; return;
+    }
     for (size_t k = 0; k < r->N; k++) order[k] = (k == r->N - 1) ? -1 : (int)(below && k >= 1 ? k + 1 : k);
 
     armed = 1;
@@ -528,7 +535,25 @@ static void case_add(int below){
            "           added, %d of 90 other components zero%s\n",
            ck < 0 ? "kept" : "CHANGED", prom, zero,
            below ? (stale ? ", and some still the old top body's polynomial" : ", none the old top body's polynomial") : "");
-    if (!tails || !lo_tail){ printf("  FAIL %s add: no tail to lose\n", fname); failures++; ok = 0; }
+    /* What the add keeps must be something, or keeping it proves nothing.
+     * Above binary64 it is the wide tail and the clock's low part. At
+     * binary64 there is no tail - the state is binary64 itself - and it is
+     * each existing body's polynomial, which REBOUND's own add past the
+     * mark zeroes for every body (integrator_ias15.c, realloc_dp7), and
+     * which its removal and add below the mark leave in the slots as they
+     * were, so a body reads another's (the dpcast trap, CLAUDE.md). */
+    int kept = 0;
+    for (size_t k = 0; k + 1 < r->N; k++) for (int d = 0; d < 3; d++)
+        for (int fm = 0; fm < NF; fm++) for (int m = 0; m < 7; m++)
+            kept += !iszero(before->poly[fm][m][3*order[k]+d]);
+    if (W == 8)
+        printf("    at binary64 there is no tail; what the add keeps is %d nonzero polynomial components\n"
+               "           of the existing bodies, which REBOUND's own %s\n", kept,
+               below ? "removal and add leave in the slots as they were" : "add past the mark zeroes");
+    if (W > 8 ? (!tails || !lo_tail) : !kept){
+        printf("  FAIL %s add: %s\n", fname, W > 8 ? "no tail to lose" : "no polynomial to keep");
+        failures++; ok = 0;
+    }
     if (!all_kept){ printf("  FAIL %s add: an existing body lost wide bits at the add\n", fname); failures++; ok = 0; }
     if (ck >= 0){ printf("  FAIL %s add: the add rebuilt the clock (%s first)\n", fname, clk_name[ck]); failures++; ok = 0; }
     if (prom != 6 || zero != 90){
@@ -597,4 +622,25 @@ void cases_view(void){
     case_add(0);   printf("\n");
     case_add(1);   printf("\n");
     case_merge();  printf("\n");
+}
+
+/* THE ADD AT BINARY64 TOO (round 6: the lead's ruling on VR7's D,
+ * 2026-12-02). At accurate = 1 an add keeps every existing body's state and
+ * the clock and starts the new body from what was added and zeros, at every
+ * format: accurate decides what a body-count change does, and at binary64 a
+ * removal already shifts the state rather than aliasing it. So from an add
+ * on, a binary64 run at accurate = 1 is not REBOUND's own (nor b4df656's),
+ * by design, and the case holds it here as it does above binary64. The
+ * edit and the merge are the same bits as REBOUND's at binary64, and the
+ * equivalence cases hold them. */
+void cases_view_binary64(void){
+    if (!vdev && cft_open(NULL, 0, &vdev) != CFT_OK){
+        printf("  FAIL cases_view: cft_open(software): %s\n", cft_last_error());
+        failures++;
+        return;
+    }
+    W = cft_format_size((cft_format)wide_format);
+    printf("the add at accurate = 1, at binary64 as above it: by design not REBOUND's own add\n\n");
+    case_add(0);   printf("\n");
+    case_add(1);   printf("\n");
 }

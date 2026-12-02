@@ -585,6 +585,7 @@ int main(int argc, char **argv){
      * them is broken, its own file says so before this one does. */
     cases_seam();
     cases_promote();
+    cases_view_binary64();
     case_refusals();
     case_refusal_driver();
     case_sentences_fit();
