@@ -314,9 +314,18 @@ def python_api_case(lib, library):
 # Until 1.0 each reached Python cut at REBOUND's store: 286 characters and
 # more for the missing artifact, 270 for the misspelt variable, 315 for
 # the forced route (VR3, MEASURED at b4df656).
+ARTIFACT_160 = "C:/" + "x" * 136 + "/no_such_image.xclbin"
 OPEN_REFUSALS = (
+    # What every libcft build prints of this one: the engine's prefix,
+    # libcft's "cft_open: " and the path, whole. The reason after the path
+    # is the build's own: "names a device, and this libcft build has no XRT
+    # backend ..." without a device backend (cft-fp256's host/src/device.c
+    # at the pin), "is not a GPU, and this libcft build's device backend is
+    # the GPU backend (HIP=1) ..." with HIP=1 (host/src/backend_hip.cpp).
+    # The case held the first until G1 ran it on a HIP=1 build, which failed
+    # it on both GPUs and on the software backend (2026-12-02, MEASURED).
     ("a missing artifact, its path 160 characters long",
-     {"CFT_REBOUND_ARTIFACT": "C:/" + "x" * 136 + "/no_such_image.xclbin"}, "names a device"),
+     {"CFT_REBOUND_ARTIFACT": ARTIFACT_160}, "ias15_cft: cft_open: " + ARTIFACT_160),
     ("a route variable spelt wrong", {"CFT_REBOUND_ROUTE_SCALR": "on"}, "is not one of the door's variables"),
     ("a route forced on that the device does not publish",
      {"CFT_REBOUND_HIDE_FEATURES": "scalar", "CFT_REBOUND_ROUTE_SCALAR": "on"}, "does not publish"),
@@ -338,6 +347,17 @@ except RuntimeError as e:
 """
 
 
+def open_refusal_verdict(line, phrase, store):
+    """One OPEN_PROBE line judged, as (good, what to print): good when it
+    is a refusal that carries the phrase and is shorter than REBOUND's
+    store keeps."""
+    import re
+    m = re.match(r"REFUSED (\d+) (.*)", line)
+    good = m is not None and phrase in m.group(2) and int(m.group(1)) < store
+    return good, ("refused whole, %s of %d characters: %s" % (m.group(1), store, m.group(2))
+                  if m else line)
+
+
 def open_refusals_case(library):
     """Each of OPEN_REFUSALS refused, by its phrase, whole: shorter than
     REBOUND's store keeps (REB_STRING_SIZE_MAX less 2, read from the
@@ -357,12 +377,9 @@ def open_refusals_case(library):
         p = subprocess.run([sys.executable, "-c", OPEN_PROBE, HERE, library], env=e,
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         line = next((l for l in p.stdout.splitlines() if l.startswith(("REFUSED", "NOT REFUSED"))), "")
-        m = re.match(r"REFUSED (\d+) (.*)", line)
-        good = m is not None and phrase in m.group(2) and int(m.group(1)) < store
+        good, said = open_refusal_verdict(line, phrase, store)
         ok &= good
-        print("  %s %s: %s" % ("ok  " if good else "FAIL", what,
-                                "refused whole, %s of %d characters: %s" % (m.group(1), store, m.group(2))
-                                if m else (line or p.stderr.strip()[-300:])))
+        print("  %s %s: %s" % ("ok  " if good else "FAIL", what, said or p.stderr.strip()[-300:]))
     return ok
 
 
