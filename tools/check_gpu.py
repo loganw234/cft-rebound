@@ -59,7 +59,8 @@
 #      and a DRIVER, gate_subprocess, which opens no device by design and
 #      starts the ias15_cft processes that do, held to printing no device
 #      line of its own (its children inherit its stderr: its device lines
-#      may be no more than theirs, each read from its own record);
+#      may be no more than theirs, each read from its own record, or the
+#      leg FAILs, since what a driver computes has no software run);
 #    - its record: the software backend's from the same arguments, every line,
 #      every counter and every output file (--dt-out, --attempts-out,
 #      --record-iters) byte for byte. Set aside: the header's backend= value
@@ -945,8 +946,8 @@ def analyse(d, probe_line, unpublished):
     invs.sort(key=lambda r: r.get("started", 0))
     res = {"n": len(invs), "by_prog": {}, "device": 0, "software": [], "no_line": [], "bad_line": [],
            "lines": set(), "identical": 0, "routed": 0, "differ": [], "stderr": [], "phys": [], "dropin": [],
-           "per_prog": {}, "unreplayed": 0, "refused": [], "drivers": [], "opened_none": [], "archives": 0,
-           "gates": [], "device_refused": []}
+           "per_prog": {}, "unreplayed": 0, "refused": [], "drivers": [], "driver_own": [], "opened_none": [],
+           "archives": 0, "gates": [], "device_refused": []}
     for r in invs:
         prog = os.path.basename(r["real"])
         res["by_prog"][prog] = res["by_prog"].get(prog, 0) + 1
@@ -967,13 +968,16 @@ def analyse(d, probe_line, unpublished):
             kids = [q for q in invs if q is not r and t0 <= q.get("started", 0) <= t1]
             theirs = sum(len([l for l in (read(os.path.join(d, q["tag"] + ".dev.err")) or "").splitlines()
                               if l.startswith(DEVICE_LINE)]) for q in kids)
-            if len(lines) <= theirs:
-                res["drivers"].append("%s (rc %d; %d device line(s) in its stderr, its %d children's %d)"
-                                      % (what, r["rc"], len(lines), len(kids), theirs))
-                res["per_prog"].setdefault(prog, [0, 0, 0])
-                res["per_prog"][prog][0] += 1
-                res["per_prog"][prog][2] += r["rc"] != 0
-                continue
+            said = "%s (rc %d; %d device line(s) in its stderr, its %d children's %d)" % (
+                what, r["rc"], len(lines), len(kids), theirs)
+            res["per_prog"].setdefault(prog, [0, 0, 0])
+            res["per_prog"][prog][0] += 1
+            res["per_prog"][prog][2] += r["rc"] != 0
+            # More lines than its children printed: it opened a device itself
+            # (or a child ran past its witness), and what a driver computes
+            # has no software run to be held to. It FAILs (witness_verdict).
+            res["drivers" if len(lines) <= theirs else "driver_own"].append(said)
+            continue
         if not lines and opened_none(prog, r, d, dev_out, dev_err):
             # some arguments open no device (NO_DEVICE_ARGV)
             res["opened_none"].append(what)
@@ -1117,6 +1121,11 @@ def witness_verdict(label, res, need_device=True):
     if res["bad_line"]:
         ok = False
         detail.append("%d device line(s) not the probe's: %s" % (len(res["bad_line"]), short(res["bad_line"][0], 300)))
+    if res.get("driver_own"):
+        ok = False
+        detail.append("%d driver(s) printed device lines beyond their children's, so opened a device themselves (or a "
+                      "child ran past its witness), and a driver has no software run to be held to: %s"
+                      % (len(res["driver_own"]), short(res["driver_own"][0], 240)))
     if res["differ"]:
         ok = False
         detail.append("%d of %d device record(s) NOT the software backend's: %s"
