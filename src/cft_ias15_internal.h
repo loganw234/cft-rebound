@@ -86,7 +86,10 @@ enum cft_ias15_check {
     CFT_CHECK_VERSION  = 2,  /* cft_archive_version is not one this build reads */
     CFT_CHECK_LENGTH   = 3,  /* a buffer is missing, or its length is not its count's;
                               * or a count that cannot be trusted (item 19, above) */
-    CFT_CHECK_DIGEST   = 4   /* the constants are not this build's at this format */
+    CFT_CHECK_DIGEST   = 4,  /* the constants are not this build's at this format */
+    CFT_CHECK_VALUE    = 5   /* a field says what no build writes: cft_reread
+                              * not 0 or 1 (item 24). A load returns
+                              * CFT_ARCHIVE_BAD for it */
 };
 int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_digest,
                            size_t n_elem_now, char *why, size_t n);

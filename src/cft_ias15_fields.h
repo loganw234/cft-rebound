@@ -168,8 +168,10 @@
     CFT_FD_S("provenance",       REB_INT,    provenance) \
     CFT_FD_S("hiwater_n_elem",   REB_SIZE_T, hiwater_n_elem)
 #define CFT_FD_LAST \
-    CFT_FD_S("n_elem",           REB_SIZE_T, n_elem)      /* LAST: see NOTE 3 */
-/* cft_n_elem is last, and cft_hiwater_n_elem among the scalars. Until
+    CFT_FD_S("n_elem",           REB_SIZE_T, n_elem)      /* the last an older build knows: NOTE 3 */
+/* cft_n_elem is the last field any build before item 24 knows - only
+ * cft_reread, which no such build knows, follows it (CFT_FD_REREAD) - and
+ * cft_hiwater_n_elem is among the scalars. Until
  * 1.0 that ordering was load-bearing: every blob's read wrote size_data/8
  * into n_elem, every alias blob's into hiwater_n_elem, and the scalar that
  * followed wrote the truth back. Since 1.0 no read writes either - each
@@ -239,6 +241,17 @@
 #define CFT_FD_IDENTITY \
     CFT_FD_B("identity", identity, identity_bytes)
 
+/* A RE-READ PENDING AT THE SAVE (round 6, R7, item 24): a scalar in every
+ * save, as cft_archive_version is - 1 while a re-read is pending between
+ * steps at accurate = 0, 0 otherwise (the state struct says why it is not
+ * a buffer). It is the one field AFTER cft_n_elem: a build that does not
+ * know it - every build before item 24, 1.0's own development builds among
+ * them - reads every field it knows, cft_n_elem included, and stops its
+ * reading of the snapshot here (NOTE 3 and NOTE 6 in src/cft_archive.c); a
+ * build before 1.0 stops at cft_archive_version, earlier still. */
+#define CFT_FD_REREAD \
+    CFT_FD_S("reread",           REB_UINT32, reread)
+
 /* The first member appended on 2026-11-02. Every field whose member is
  * at or past it is one an archive written before that day does not
  * carry: what cft_archive_selftest() holds to the end of each list, and
@@ -246,7 +259,8 @@
 #define CFT_OFF_APPENDED_2026_11_02 CFT_OFF(t)
 
 #define CFT_FD_LIST { CFT_FD_BLOBS CFT_FD_ALIAS CFT_FD_SCALARS \
-                      CFT_FD_CLOCK CFT_FD_IDENTITY CFT_FD_VERSION CFT_FD_LAST { 0 } }
+                      CFT_FD_CLOCK CFT_FD_IDENTITY CFT_FD_VERSION CFT_FD_LAST \
+                      CFT_FD_REREAD { 0 } }
 
 /* The counts, each derived from its own list: the number of initialisers
  * the macro expands to. An integer constant expression - the compound
@@ -263,8 +277,9 @@
  * seven levels, plus csx and csv. A separate count because it is a
  * separate length; see the comment above CFT_FD_A. */
 #define CFT_N_ALIAS_BLOBS CFT_FD_COUNT(CFT_FD_ALIAS)
-/* The plain scalars, cft_archive_version and cft_n_elem included. */
-#define CFT_N_SCALARS     CFT_FD_COUNT(CFT_FD_SCALARS CFT_FD_VERSION CFT_FD_LAST)
+/* The plain scalars, cft_archive_version, cft_n_elem and cft_reread
+ * included. */
+#define CFT_N_SCALARS     CFT_FD_COUNT(CFT_FD_SCALARS CFT_FD_VERSION CFT_FD_LAST CFT_FD_REREAD)
 /* The clock family, and the identity's one field. */
 #define CFT_N_CLOCK_BLOBS CFT_FD_COUNT(CFT_FD_CLOCK)
 #define CFT_N_IDENTITY    CFT_FD_COUNT(CFT_FD_IDENTITY)

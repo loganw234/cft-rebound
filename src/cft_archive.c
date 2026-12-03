@@ -233,7 +233,8 @@ const struct reb_binarydata_field_descriptor *cft_archive_descriptor_list(int fo
  * for its own pointer, inside its family's length array; the alias and
  * clock descriptors landing in their walkers' order; every field
  * appended on 2026-11-02 or since after every older one (NOTE 6); and
- * cft_n_elem last (NOTE 3). Returns 0 if the list is sound, otherwise
+ * cft_n_elem the last field but cft_reread, the one after it that no
+ * build before item 24 knows (NOTE 3). Returns 0 if the list is sound, otherwise
  * the number of complaints, each printed. */
 int cft_archive_selftest(void){
     int bad = 0;
@@ -375,9 +376,12 @@ int cft_archive_selftest(void){
             fprintf(stderr, "cft_archive_selftest: %d scalars, want %d\n",
                     scalars, CFT_N_SCALARS); bad++;
         }
-        if (n < 1 || strcmp(l[n-1].name, "cft_n_elem")){
-            fprintf(stderr, "cft_archive_selftest: last field is \"%s\", must be cft_n_elem\n",
-                    n ? l[n-1].name : "(empty)"); bad++;
+        /* cft_n_elem the last field a build before item 24 knows, and only
+         * the re-read after it (NOTE 3; src/cft_ias15_fields.h, CFT_FD_REREAD). */
+        if (n < 2 || strcmp(l[n-2].name, "cft_n_elem") || strcmp(l[n-1].name, "cft_reread")){
+            fprintf(stderr, "cft_archive_selftest: the last two fields are \"%s\" and \"%s\", "
+                            "must be cft_n_elem and cft_reread\n",
+                    n > 1 ? l[n-2].name : "(none)", n ? l[n-1].name : "(empty)"); bad++;
         }
     }
 

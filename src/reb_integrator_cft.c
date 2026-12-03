@@ -151,6 +151,28 @@ static void count_at_load_drop(const struct cft_ias15_state *st){
         if (at_load[i].st == st){ at_load[i] = at_load[--n_at_load]; return; }
 }
 
+/* THE RE-READ PENDING AT A SAVE (round 6, R7, item 24; the lead's ruling
+ * of 2026-12-03, option 1 of R7's urgent). At accurate = 0 a body-count
+ * change marks the view invalid, and the next step re-reads every
+ * particle, the clock and both steps from binary64. A save in between
+ * writes the state as of the last step beside the changed particles, and
+ * when a removal and an add leave the count where it was, no load could
+ * tell that a re-read was pending: the resume kept wide values the run
+ * re-read (MEASURED: 5 of 7 steps at fp128 with no load; off the run at
+ * every format after a load). So the state says it, in cft_reread: 1
+ * while one is pending between steps, 0 otherwise - in every save, from
+ * create() on (the lead's ruling, 0 everywhere): a field that left an
+ * archive's later saves would be written by REBOUND's append as a header
+ * and a name with no data, which damages the archive (item 17). No
+ * callback runs before a save, so it is kept current where the view
+ * changes: set by the hooks, cleared by publish() at the end of a step. */
+static void reread_mark(struct cft_ias15_state *st, int pending){
+    /* A loaded value other than 0 or 1 is the file's damage, left as it
+     * came for the one check to refuse at the first step. */
+    if (st->reread > 1) return;
+    st->reread = pending ? 1u : 0u;
+}
+
 /* REBOUND's ias15->N_allocated, in particles rather than in 3N.
  * reb_integrator_ias15_alloc() zeroes the polynomial only when 3N
  * exceeds it, so a removal and a regrow under the mark leave the
@@ -384,6 +406,7 @@ static void publish_state(struct cft_ias15_state *st){
 static void publish(struct cft_ias15_state *st){
     publish_state(st);
     cft_ias15_set_lengths(st);
+    st->reread = view_valid ? 0u : 1u;   /* item 24 */
 }
 
 /* REBOUND's ias15->iterations_max_exceeded, and its warning.
@@ -745,13 +768,16 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     ias15_engine_get_xv_f64(view_x, view_v);
     view_valid = 1;
     size_t had;
-    if (own_count || count_at_load(st, &had)){
+    if (own_count || count_at_load(st, &had) || st->reread == 1){
         /* ...unless the state was saved between a count change and the
          * next step, or the caller changed the count after the load (only
-         * at accurate = 0 by here; item 18) - even back to what it was:
-         * then the view is what the hooks left, invalid, at the count
-         * before the change, and the first step's branch takes the change
-         * from there (item 16, above), as the run that made it did. */
+         * at accurate = 0 by here; item 18) - even back to what it was -
+         * or the archive says a re-read was pending when it was saved
+         * (cft_reread, item 24: a removal and an add that left the count
+         * where it was): then the view is what the hooks left, invalid, at
+         * the count before the change, and the first step's branch takes
+         * the change from there (item 16, above), as the run that made it
+         * did. */
         view_N = st->n_elem / 3;
         view_valid = 0;
     }
@@ -1340,6 +1366,9 @@ static void *cft_ias15_create(void){
      * item 19 this was CFT_ARCHIVE_VERSION, and the two could not be told
      * apart on that path. */
     st->archive_version = 0;
+    /* No re-read pending, and the field in every save from here on, this
+     * one before the first step included (item 24). */
+    st->reread = 0;
     return st;
 }
 
@@ -1417,7 +1446,11 @@ static void cft_ias15_did_add_particle(struct reb_simulation *r){
          * accurate = 1 the loaded state is adopted first, at that count, and
          * the add taken below as in a running simulation (item 18's option
          * 1); otherwise the count is noted for the first step. */
-        if (!adopt_early(r, st, r->N - 1)){ count_at_load_note(st, r->N - 1); return; }
+        if (!adopt_early(r, st, r->N - 1)){
+            count_at_load_note(st, r->N - 1);
+            if (!st->accurate) reread_mark(st, 1);   /* item 24 */
+            return;
+        }
     }
     if (st->accurate && engine_ready && r->N >= 1 && r->N <= ias15_engine_capacity()){
         /* REBOUND appended it: particle.c's reb_simulation_add() writes
@@ -1443,6 +1476,7 @@ static void cft_ias15_did_add_particle(struct reb_simulation *r){
         }
     }
     view_valid = 0;
+    reread_mark(st, 1);              /* a save before the next step says it (item 24) */
 }
 
 static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t index){
@@ -1462,7 +1496,11 @@ static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t inde
          * = 1 the loaded state is adopted first, at that count, and the
          * removal taken below as in a running simulation (item 18's option
          * 1); otherwise the count is noted for the first step. */
-        if (!adopt_early(r, st, r->N)){ count_at_load_note(st, r->N); return; }
+        if (!adopt_early(r, st, r->N)){
+            count_at_load_note(st, r->N);
+            if (!st->accurate) reread_mark(st, 1);   /* item 24 */
+            return;
+        }
     }
     if (st->accurate && engine_ready){
         /* Shift the wide state with the particles, so each survivor
@@ -1491,6 +1529,7 @@ static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t inde
         }
     }
     view_valid = 0;
+    reread_mark(st, 1);              /* a save before the next step says it (item 24) */
 }
 
 const struct reb_integrator cft_ias15_integrator = {

@@ -2416,16 +2416,20 @@ static int pre10_gap_case(int format, const char *fname){
  * a change made while another simulation held the engine, which the hook
  * cannot adopt, is refused at the first step naming that. */
 #define AL_STEPS 6
-static struct reb_simulation *al_load(const char *P, int path, int format, enum cft_archive_status *st){
+static struct reb_simulation *al_load_at(const char *P, int64_t snapshot, int path, int format,
+                                         enum cft_archive_status *st){
     *st = CFT_ARCHIVE_BAD;
-    if (path == 0) return cft_archive_load(P, 0, format, NULL, st);
-    struct reb_simulation *b = reb_simulation_create_from_file((char*)P, 0);
+    if (path == 0) return cft_archive_load(P, snapshot, format, NULL, st);
+    struct reb_simulation *b = reb_simulation_create_from_file((char*)P, snapshot);
     if (b && path == 2){
         struct cft_archive_info info;
-        if (!cft_archive_probe(P, 0, &info)) *st = cft_archive_finish_load(b, &info, format, NULL);
+        if (!cft_archive_probe(P, snapshot, &info)) *st = cft_archive_finish_load(b, &info, format, NULL);
         if ((int)*st < 0){ reb_simulation_free(b); return NULL; }
     }else if (b) *st = CFT_ARCHIVE_EXACT;    /* REBOUND's own load says nothing */
     return b;
+}
+static struct reb_simulation *al_load(const char *P, int path, int format, enum cft_archive_status *st){
+    return al_load_at(P, 0, path, format, st);
 }
 /* add: 0 a removal, 1 an add, 2 a removal and then an add */
 static void al_event(struct reb_simulation *r, int add){
@@ -2506,17 +2510,14 @@ static int after_load_case(int format, const char *fname){
                 remove(R);
                 const size_t k0 = strlen(line);
                 /* At accurate = 0 a removal and an add that bring the count
-                 * back leave a save whose count is its particles', so its
-                 * resume cannot tell that the next step was to re-read every
-                 * particle and the clock from binary64, as the run does: that
-                 * save is said here and not held - a limit of item 16's
-                 * saves found here, sent to the lead (R7, 2026-12-03). */
-                const int held = accurate || add != 2;
+                 * back leave a save whose count is its particles': only its
+                 * cft_reread says that the next step is to re-read every
+                 * particle and the clock from binary64, as the run does
+                 * (item 24). Held, as every other line here. */
                 snprintf(line + k0, sizeof line - k0, "; saved before the first step and resumed from "
-                         "that save, identical to the run%s: %s %s, %s %s, %s %s",
-                         held ? "" : " (said, not held: the limit sent to the lead)", path_name[0], said[0],
+                         "that save, identical to the run: %s %s, %s %s, %s %s", path_name[0], said[0],
                          path_name[1], said[1], path_name[2], said[2]);
-                good = good && (resumed == 3 || !held);
+                good = good && resumed == 3;
             }
             if (b) reb_simulation_free(b);
             printf("  %-6s %s  after a load, accurate = %d: %s (%zu particles became %zu) before the first "
@@ -2870,6 +2871,314 @@ static int switch_case(int format, const char *fname){
                sw_line(buf, "ends inside", line, sizeof line) ? line : (buf[0] ? buf : "(no output)"));
         ok = good && ok;
         remove(out);
+        remove(Q);
+    }
+    remove(P);
+    return ok;
+}
+
+/* ------------------------------------------------------------------ */
+/* Item 24 (round 6, R7; the lead's ruling of 2026-12-03). At accurate = 0
+ * a removal and an add that leave the count where it was mark the next
+ * step to re-read every particle, the clock and both steps from binary64,
+ * and a save in between carries that in cft_reread; every load path then
+ * leaves the first step to re-read, as the run does. Held here, at the
+ * format of the run (the shape after a load is sequence 15's note 1):
+ *
+ *   the run's own save between such a change and the next step says 1,
+ *   and resumes by every path as the run, at the save and CC_HOLD steps on;
+ *   the run with that save is the run without it, bit for bit;
+ *   the run's own archive, that save and one appended a step on, when the
+ *   step has taken the re-read: each snapshot resumes by every path as the
+ *   run. The field is in both, 1 and then 0, as it is in every save (the
+ *   lead's ruling): a field that left would be written by REBOUND's append
+ *   as a name with no data, and the archive refused as damaged (item 17);
+ *   a copy of that save whose cft_reread is 2, refused by name by every
+ *   path, and after REBOUND's own load with a removal and an add before the
+ *   first step; one whose cft_reread is 8 bytes, refused by name by this
+ *   library's two paths and resumed by REBOUND's own as the save it was
+ *   copied from (the pad after the member takes the rest, as VR7's C);
+ *   the same change, then a step, then a save: it says 0, and the save
+ *   resumes by every path as the run;
+ *   a run that never had a re-read pending, and a save before the first
+ *   step: each says 0;
+ *   an archive from before item 24 - its first snapshot carries neither
+ *   cft_archive_version nor cft_reread, as b4df656's do - appended to by
+ *   this build: the appended snapshot carries both, and every snapshot
+ *   loads by every path. */
+#define RR_FIELD "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_reread"
+
+/* cft_reread in a one-snapshot archive: the first byte of its value (a
+ * little-endian uint32), -1 when the archive has no such field, -2 when it
+ * cannot be read. */
+static int rr_byte(const char *P){
+    FILE *f = fopen(P, "rb");
+    if (!f) return -2;
+    fseek(f, 0, SEEK_END);
+    const long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    unsigned char *b = size > 0 ? malloc((size_t)size) : NULL;
+    int got = b && fread(b, (size_t)size, 1, f) == 1;
+    fclose(f);
+    int out = -2;
+    for (size_t i = 64; got && i + sizeof(struct reb_binarydata_field) <= (size_t)size; ){
+        struct reb_binarydata_field fl;
+        memcpy(&fl, b + i, sizeof fl);
+        const char *name = (const char *)b + i + sizeof fl;
+        const size_t whole = sizeof fl + (size_t)fl.size_name + (size_t)fl.size_data;
+        if (!strcmp(name, RR_FIELD)){ out = fl.size_data ? b[i + sizeof fl + fl.size_name] : -2; break; }
+        if (!strcmp(name, "end")){ out = -1; break; }
+        i += whole;
+    }
+    free(b);
+    return out;
+}
+
+static void rr_change(struct reb_simulation *r){
+    reb_simulation_remove_particle(r, 1);       /* 4 bodies, then 3 */
+    add_extra(r);                               /* and 4 again */
+}
+
+/* Snapshot snap of P by every path, held to the run's records u; the count
+ * of paths identical at the load and hold steps on, each said into said. */
+static int rr_resumes_at(const char *P, int64_t snap, int format, const struct cc_rec *u, int hold,
+                         char said[3][24]){
+    int n = 0;
+    for (int pth = 0; pth < 3; pth++){
+        enum cft_archive_status st;
+        struct reb_simulation *b = al_load_at(P, snap, pth, format, &st);
+        int same = 0;
+        if (b && st == CFT_ARCHIVE_EXACT){
+            struct cc_rec g;
+            cc_take(b, &g, 0);
+            same = cc_same(&u[0], &g) || (g.len == u[0].len && !memcmp(g.snap, u[0].snap, g.len)
+                                          && g.digest == u[0].digest);
+            free(g.snap);
+            for (int k = 1; k <= hold && same; k++){
+                reb_simulation_steps(b, 1);
+                cc_take(b, &g, 1);
+                same = cc_same(&u[k], &g);
+                free(g.snap);
+            }
+            if (b->status == REB_STATUS_GENERIC_ERROR) same = 0;
+        }
+        if (b) reb_simulation_free(b);
+        snprintf(said[pth], sizeof said[pth], "%s", same ? "yes" : (b ? "NO" : "REFUSED"));
+        n += same;
+    }
+    return n;
+}
+static int rr_resumes(const char *P, int format, const struct cc_rec *u, char said[3][24]){
+    return rr_resumes_at(P, 0, format, u, CC_HOLD, said);
+}
+
+static int reread_case(int format, const char *fname){
+    static const char *P = "gate_real_rr.bin", *Q = "gate_real_rr2.bin";
+    static const char *const path_name[3] = { "cft_archive_load", "REBOUND's own load", "load + finish_load" };
+    int ok = 1;
+    char said[3][24];
+    struct cc_rec u[CC_HOLD + 1], v[CC_HOLD + 1];
+    /* the run with a save between the change and the next step - at P, and
+     * as the first snapshot of the run's own archive Q, whose second is
+     * appended a step on ... */
+    struct reb_simulation *r = build(format, 0.01);
+    reb_simulation_steps(r, 5);
+    rr_change(r);
+    const size_t n1 = r->N;
+    remove(P);
+    remove(Q);
+    reb_simulation_save_to_file(r, P);
+    reb_simulation_save_to_file(r, Q);
+    cc_take(r, &u[0], 0);
+    for (int k = 1; k <= CC_HOLD; k++){
+        reb_simulation_steps(r, 1);
+        if (k == 1) reb_simulation_save_to_file(r, Q);
+        cc_take(r, &u[k], 1);
+    }
+    reb_simulation_free(r);
+    /* ... and the same run without it */
+    r = build(format, 0.01);
+    reb_simulation_steps(r, 5);
+    rr_change(r);
+    cc_take(r, &v[0], 0);
+    for (int k = 1; k <= CC_HOLD; k++){ reb_simulation_steps(r, 1); cc_take(r, &v[k], 1); }
+    reb_simulation_free(r);
+    int uv = 0;
+    for (int k = 0; k <= CC_HOLD; k++) uv += cc_same(&u[k], &v[k]) || (k == 0 && u[0].len == v[0].len
+                                               && !memcmp(u[0].snap, v[0].snap, u[0].len) && u[0].digest == v[0].digest);
+    printf("  %-6s %s  item 24, accurate = 0, a removal and an add (4 particles became %zu): the run with saves "
+           "between the change and the next step, and one a step on, is the run without them, at the change "
+           "and %d steps on: %d of %d\n", fname, uv == CC_HOLD + 1 ? "ok  " : "FAIL", n1, CC_HOLD, uv, CC_HOLD + 1);
+    ok = uv == CC_HOLD + 1 && ok;
+    {
+        const int byte = rr_byte(P);
+        const int n = rr_resumes(P, format, u, said);
+        const int good = byte == 1 && n == 3;
+        printf("  %-6s %s  item 24, that save says cft_reread %d, and resumed it is the run, at the load and %d "
+               "steps on: %s %s, %s %s, %s %s\n", fname, good ? "ok  " : "FAIL", byte, CC_HOLD,
+               path_name[0], said[0], path_name[1], said[1], path_name[2], said[2]);
+        ok = good && ok;
+    }
+    {
+        /* the run's own archive: snapshot 0 is that save, snapshot 1 the
+         * one a step on, held to the run from there */
+        char said1[3][24];
+        const int a = rr_resumes_at(Q, 0, format, u, CC_HOLD, said);
+        const int b = rr_resumes_at(Q, 1, format, u + 1, CC_HOLD - 1, said1);
+        const int good = a == 3 && b == 3;
+        printf("  %-6s %s  item 24, the run's own archive, that save and one appended a step on (the field in "
+               "both, 1 then 0): each resumed is the run, by %s, %s and %s: snapshot 0 %s %s %s, snapshot 1 "
+               "%s %s %s\n", fname, good ? "ok  " : "FAIL", path_name[0], path_name[1], path_name[2],
+               said[0], said[1], said[2], said1[0], said1[1], said1[2]);
+        ok = good && ok;
+    }
+    {
+        /* a copy of that save whose cft_reread is 2: the file's damage,
+         * refused by name by every path - and after REBOUND's own load with
+         * a removal and an add before the first step, whose hooks see the
+         * loaded value before the one check does */
+        static const char *R = "gate_real_rr_bad.bin";
+        static const unsigned char two[4] = { 2, 0, 0, 0 };
+        const char *what = "item 24, a copy of that save whose cft_reread is 2";
+        remove(R);
+        if (!plant_field(P, R, RR_FIELD, two, 4)){
+            printf("  %-6s FAIL  %s: not planted\n", fname, what);
+            ok = 0;
+        }else{
+            ok = three_paths_refuse(fname, what, R, format, "cft_reread is 2") && ok;
+            struct reb_simulation *b = reb_simulation_create_from_file((char*)R, 0);
+            char keep[600] = "(REBOUND's own load returned no simulation)";
+            int refused = 0;
+            if (b){
+                int n_err = 0;
+                b->save_messages = 1;
+                rr_change(b);
+                reb_simulation_steps(b, 1);
+                const char *e = first_error(b, &n_err);
+                refused = b->status == REB_STATUS_GENERIC_ERROR && e != NULL;
+                snprintf(keep, sizeof keep, "%s", e ? e : "(no message at all)");
+                reb_simulation_free(b);
+            }
+            char label[160];
+            snprintf(label, sizeof label, "%s, REBOUND's own load, a removal and an add, and a step, refused", what);
+            ok = sentence_ok(fname, label, refused ? keep : NULL, "cft_reread is 2") && ok;
+        }
+        /* and one whose cft_reread is 8 bytes, 01000000 01000000 */
+        static const unsigned char v8[8] = { 1, 0, 0, 0, 1, 0, 0, 0 };
+        remove(R);
+        if (!plant_field(P, R, RR_FIELD, v8, 8)){
+            printf("  %-6s FAIL  item 24, a copy of that save whose cft_reread is 8 bytes: not planted\n", fname);
+            ok = 0;
+        }else{
+            enum cft_archive_status s1 = CFT_ARCHIVE_EXACT, s3 = CFT_ARCHIVE_EXACT;
+            struct reb_simulation *b = cft_archive_load(R, 0, format, NULL, &s1);
+            const int r1 = !b && (int)s1 < 0;
+            if (b) reb_simulation_free(b);
+            b = al_load_at(R, 0, 2, format, &s3);
+            const int r3 = !b && (int)s3 < 0;
+            if (b) reb_simulation_free(b);
+            /* REBOUND's own load: the 8 bytes over cft_reread and the pad
+             * after it, which no field names; held to the save it was
+             * copied from, at the load and CC_HOLD steps on */
+            char said2[3][24];
+            const int n2 = rr_resumes_at(R, 0, format, u, CC_HOLD, said2);
+            (void)n2;
+            const int good = r1 && r3 && !strcmp(said2[1], "yes");
+            printf("  %-6s %s  item 24, a copy of that save whose cft_reread is 8 bytes, 01000000 01000000: "
+                   "refused by %s (%s) and %s (%s); %s resumes it as the save it was copied from, at the "
+                   "load and %d steps on: %s\n", fname, good ? "ok  " : "FAIL", path_name[0],
+                   cft_archive_status_str(s1), path_name[2], cft_archive_status_str(s3), path_name[1],
+                   CC_HOLD, said2[1]);
+            ok = good && ok;
+        }
+        remove(R);
+    }
+    remove(Q);
+    for (int k = 0; k <= CC_HOLD; k++){ free(u[k].snap); free(v[k].snap); }
+    /* the same change, then a step, then a save */
+    {
+        r = build(format, 0.01);
+        reb_simulation_steps(r, 5);
+        rr_change(r);
+        reb_simulation_steps(r, 1);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        cc_take(r, &u[0], 0);
+        for (int k = 1; k <= CC_HOLD; k++){ reb_simulation_steps(r, 1); cc_take(r, &u[k], 1); }
+        reb_simulation_free(r);
+        const int byte = rr_byte(P);
+        const int n = rr_resumes(P, format, u, said);
+        const int good = byte == 0 && n == 3;
+        printf("  %-6s %s  item 24, the same change, then a step, then a save: cft_reread %d, and resumed it "
+               "is the run: %s %s, %s %s, %s %s\n", fname,
+               good ? "ok  " : "FAIL", byte, path_name[0], said[0], path_name[1], said[1], path_name[2], said[2]);
+        ok = good && ok;
+        for (int k = 0; k <= CC_HOLD; k++) free(u[k].snap);
+    }
+    /* a run that never had a re-read pending, and a save before the first
+     * step */
+    {
+        r = build(format, 0.01);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        const int before = rr_byte(P);
+        reb_simulation_steps(r, 5);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        const int byte = rr_byte(P);
+        const int good = before == 0 && byte == 0;
+        printf("  %-6s %s  item 24, in every save: a save before the first step says cft_reread %d, and a run "
+               "with no re-read ever pending, 5 steps on, %d\n", fname, good ? "ok  " : "FAIL", before, byte);
+        ok = good && ok;
+    }
+    /* an archive from before item 24, appended to by this build: snapshot 0
+     * without cft_archive_version and cft_reread, as b4df656 wrote it (each
+     * taken out of a copy); this build loads it, steps twice and appends */
+    {
+        static const char *O = "gate_real_rr_old.bin";
+        const char *pre = "integrator." CFT_IAS15_INTEGRATOR_NAME ".";
+        char vf[128];
+        snprintf(vf, sizeof vf, "%scft_archive_version", pre);
+        r = build(format, 0.01);
+        reb_simulation_steps(r, 5);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        remove(Q);
+        remove(O);
+        int made = plant_field(P, Q, vf, NULL, -1) && plant_field(Q, O, RR_FIELD, NULL, -1)
+                   && rr_byte(O) == -1;
+        enum cft_archive_status st = CFT_ARCHIVE_BAD;
+        struct reb_simulation *b = made ? cft_archive_load(O, 0, format, NULL, &st) : NULL;
+        if (b){
+            reb_simulation_steps(b, 2);
+            reb_simulation_save_to_file(b, O);
+            reb_simulation_free(b);
+        }else made = 0;
+        int loads = 0;
+        char said3[2][3][24];
+        for (int snap = 0; snap < 2; snap++)
+            for (int pth = 0; pth < 3; pth++){
+                enum cft_archive_status s2;
+                struct reb_simulation *c = made ? al_load_at(O, snap, pth, format, &s2) : NULL;
+                int good = 0;
+                if (c && s2 == CFT_ARCHIVE_EXACT){
+                    reb_simulation_steps(c, 2);
+                    good = c->status != REB_STATUS_GENERIC_ERROR;
+                }
+                if (c) reb_simulation_free(c);
+                snprintf(said3[snap][pth], sizeof said3[snap][pth], "%s", good ? "yes" : (c ? "NO" : "REFUSED"));
+                loads += good;
+            }
+        const int good = made && loads == 6;
+        printf("  %-6s %s  item 24, an archive from before it (snapshot 0 with neither cft_archive_version "
+               "nor cft_reread) loaded, stepped and appended to by this build: each snapshot loads and steps, "
+               "by %s, %s and %s: snapshot 0 %s %s %s, snapshot 1 %s %s %s\n", fname, good ? "ok  " : "FAIL",
+               path_name[0], path_name[1], path_name[2], said3[0][0], said3[0][1], said3[0][2],
+               said3[1][0], said3[1][1], said3[1][2]);
+        ok = good && ok;
+        remove(O);
         remove(Q);
     }
     remove(P);
@@ -3521,6 +3830,12 @@ int main(int argc, char **argv){
     printf("          16. item 17: archives appended across reb_simulation_set_integrator(), loaded in a "
            "child: refused by name, no reader dead; one with no switch loads, one cut short loads up to "
            "the cut\n");
+    printf("          17. item 24: at accurate 0, a removal and an add that keep the count, a save before "
+           "the next step: cft_reread 1, and resumed as the run by every path; the save leaves the run as "
+           "it was; the run's own archive, with one appended a step on, resumed as the run at each "
+           "snapshot; a cft_reread of 2 refused by name, one of 8 bytes by this library's paths; a step "
+           "first, and it says 0; 0 in every other save, one before the first step included; an archive "
+           "from before it, appended to by this build, loaded at each snapshot\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -3549,6 +3864,7 @@ int main(int argc, char **argv){
         ok = pre10_gap_case(fmts[only], names[only]) && ok;
         ok = after_load_case(fmts[only], names[only]) && ok;
         ok = switch_case(fmts[only], names[only]) && ok;
+        ok = reread_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");

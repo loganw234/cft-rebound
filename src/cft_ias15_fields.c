@@ -206,6 +206,12 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                  s->hiwater_n_elem, (int)CFT_REBOUND_MAX_BODIES, CFT_IAS15_MAX_ELEM);
         return CFT_CHECK_LENGTH;
     }
+    /* The re-read is 0 or 1 (round 6, R7, item 24). */
+    if (s->reread > 1){
+        snprintf(why, n, "the archive's cft_reread is %u, which is not 0 or 1: the file is "
+                         "damaged.", (unsigned)s->reread);
+        return CFT_CHECK_VALUE;
+    }
     /* No wide state at all: a simulation that has not stepped - one just
      * made, or a save before its first step, as REBOUND's interval and step
      * snapshots take snapshot 0. Its first step promotes the binary64
