@@ -115,6 +115,12 @@
 #include "ias15_limits.h"    /* CFT_DIGEST_SEED, so the seed is not retyped */
 #include "ias15_engine.h"    /* the engine's view: its wide clock and steps */
 #include "simulationarchive.h"   /* nblobs: which snapshot REBOUND's own caught */
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <winioctl.h>   /* FSCTL_SET_SPARSE: item 25(b)'s files past 2 GiB, made in a moment */
+#endif
 
 /* How many strings REBOUND's r->messages holds. Taken from the symbol
  * rather than written down here: it is a plain const in rebound.c and
@@ -2685,6 +2691,57 @@ static const char *sw_line(const char *buf, const char *what, char *line, size_t
 /* One damaged shape at snapshot k, by both of this library's paths, in a
  * child: refused by name, the damaged snapshot and its first data-less
  * field named, and the child alive. */
+/* Item 25(c): the byte the refusal names is where the damaged snapshot's
+ * first record begins in P - a record header whose name is a name, which
+ * a byte either side of it is not - and the copy of P cut there holds
+ * snapshots 0 to bad - 1, whole, each of which loads by
+ * cft_archive_load(); the probe finds bad snapshots in it and refuses
+ * none. *n_loaded is how many loaded, *at_rec whether a record begins at
+ * that byte. */
+static int sw_cut_loads(const char *P, unsigned long long cut, int bad, int *n_loaded, int *at_rec,
+                        long long *n_whole){
+    static const char *C = "gate_real_sw_cut.bin";
+    *n_loaded = 0;
+    *at_rec = 0;
+    *n_whole = -1;
+    FILE *f = fopen(P, "rb");
+    if (!f) return 0;
+    int at_record = 0;
+    {
+        struct reb_binarydata_field h;
+        char name[REB_STRING_SIZE_MAX + 1];
+        if (!fseek(f, (long)cut, SEEK_SET) && fread(&h, sizeof h, 1, f) == 1
+                && h.size_name >= 2 && h.size_name <= REB_STRING_SIZE_MAX
+                && fread(name, (size_t)h.size_name, 1, f) == 1 && name[h.size_name - 1] == '\0'
+                && strlen(name) == (size_t)h.size_name - 1){
+            at_record = 1;
+            for (size_t i = 0; name[i]; i++) if (name[i] < 0x21 || name[i] > 0x7e) at_record = 0;
+        }
+    }
+    *at_rec = at_record;
+    if (!at_record){ fclose(f); return 0; }
+    fseek(f, 0, SEEK_SET);
+    unsigned char *b = cut ? malloc((size_t)cut) : NULL;
+    const int got = b && fread(b, (size_t)cut, 1, f) == 1;
+    fclose(f);
+    FILE *o = got ? fopen(C, "wb") : NULL;
+    if (o){ fwrite(b, (size_t)cut, 1, o); fclose(o); }
+    free(b);
+    if (!o) return 0;
+    struct cft_archive_info info;
+    const int prc = cft_archive_probe(C, -1, &info);
+    if (!prc) *n_whole = (long long)info.n_snapshots;
+    const int counted = !prc && info.n_snapshots == bad;
+    for (int s = 0; s < bad; s++){
+        enum cft_archive_status st = CFT_ARCHIVE_BAD;
+        struct reb_simulation *r = cft_archive_load(C, s, -1, NULL, &st);
+        if (r && (int)st >= 0) (*n_loaded)++;
+        if (r) reb_simulation_free(r);
+    }
+    remove(C);
+    return counted && *n_loaded == bad;
+}
+
 static int sw_refused(const char *fname, const char *what, const char *P, long k, int bad, const char *field){
     static const char *out = "gate_real_sw_child.txt";
     char buf[16384], line[1024], must[160];
@@ -2695,15 +2752,43 @@ static int sw_refused(const char *fname, const char *what, const char *P, long k
     const int probe = strstr(buf, "switch-child: probe -1;") != NULL;
     const int load = strstr(buf, "cft_archive_load refused: unreadable or inconsistent archive") != NULL;
     const int named = strstr(buf, must) && strstr(buf, "and carries none");
-    const int good = rc == 0 && probe && load && named;
+    /* item 25(c): both causes named, and where the whole snapshots end */
+    char keep[96];
+    if (bad > 1) snprintf(keep, sizeof keep, "Snapshots 0 to %d are whole and end at byte ", bad - 1);
+    else         snprintf(keep, sizeof keep, "Snapshot 0 is whole and ends at byte ");
+    const int causes = strstr(buf, "after reb_simulation_set_integrator() in mid-run, or from a build that "
+                                   "does not know the field") != NULL;
+    const char *kp = strstr(buf, keep);
+    unsigned long long cut = 0;
+    const int has_cut = kp && sscanf(kp + strlen(keep), "%llu", &cut) == 1;
+    const int good = rc == 0 && probe && load && named && causes && has_cut;
     printf("  %-6s %s  item 17, %s, snapshot %ld, in a child: %s; %s\n", fname, good ? "ok  " : "FAIL",
            what, k, rc ? "the child DIED" : "the child exits 0",
            sw_line(buf, "is damaged", line, sizeof line) ? line : (buf[0] ? buf : "(no output)"));
     if (!good && rc)
         printf("  %-6s FAIL  that child's status was %d (0x%x): a reader died on the file\n", fname, rc, (unsigned)rc);
     else if (!good)
-        printf("  %-6s FAIL  that child did not refuse it naming snapshot %d and %s: probe %s, load %s\n",
-               fname, bad, field, probe ? "refused" : "NOT refused", load ? "refused" : "NOT refused");
+        printf("  %-6s FAIL  that child did not refuse it naming snapshot %d and %s, both causes and where its "
+               "whole snapshots end: probe %s, load %s, causes %s, the byte %s\n", fname, bad, field,
+               probe ? "refused" : "NOT refused", load ? "refused" : "NOT refused", causes ? "named" : "NOT named",
+               has_cut ? "named" : "NOT named");
+    /* item 25(c): a copy cut at that byte keeps the whole snapshots, each
+     * loaded by this library (for the shapes whose snapshot 0 is its own) */
+    if (good && strstr(field, ".cft_")){
+        int n_loaded = 0, at_rec = 0;
+        long long n_whole = -1;
+        const int kept = sw_cut_loads(P, cut, bad, &n_loaded, &at_rec, &n_whole);
+        if (at_rec)
+            printf("  %-6s %s  item 25(c), %s: at byte %llu, as the refusal says, the damaged snapshot's first "
+                   "record begins; a copy cut there holds %lld whole snapshot(s) by the probe (%d wanted), and "
+                   "cft_archive_load takes %d of them\n", fname, kept ? "ok  " : "FAIL", what, cut, n_whole, bad,
+                   n_loaded);
+        else
+            printf("  %-6s FAIL  item 25(c), %s: at byte %llu, as the refusal says, NO record begins, so no "
+                   "copy was cut\n", fname, what, cut);
+        remove(out);
+        return kept;
+    }
     remove(out);
     return good;
 }
@@ -3387,6 +3472,120 @@ static int hook_refusal_case(int format, const char *fname){
     return ok;
 }
 
+/* ------------------------------------------------------------------ */
+/* Item 25(b) (round 6, R7; the lead's ruling of 2026-12-03). On Windows a
+ * long is 4 bytes, and past 2 GiB the C library's long fseek and ftell
+ * fail (MEASURED, mingw64 and msvcrt): ftell = -1 after a good
+ * fseek(SEEK_END) from 2 GiB to 4 GiB, and from 4 GiB fseek(SEEK_END)
+ * itself fails and ftell then gives 0. REBOUND's own index stops early
+ * there, and its own append replaced a 2.18 GB archive with a new one.
+ * This library's two paths refuse such a file by name, with its size and
+ * the limit. Held on sparse files - an archive, then a hole - of 2 GiB +
+ * 100 bytes and 4 GiB + 100 bytes, one shape each: cft_archive_load(), and
+ * REBOUND's load then the probe, in a child whose stderr carries both
+ * refusals; each file deleted after. Where a long is 8 bytes the line says
+ * that it does not apply. */
+#define BIG_LIMIT "on this platform this library and REBOUND's reader address a file only up to 2 GiB - 1 (2147483647 bytes)"
+
+/* --big-child PATH K: cft_archive_load(), then REBOUND's load, the probe
+ * and finish_load, of snapshot 0 of PATH; what each did, on stdout, their
+ * refusals on stderr beside it. */
+static int big_child_main(const char *P){
+    enum cft_archive_status st = CFT_ARCHIVE_EXACT;
+    struct reb_simulation *b = cft_archive_load(P, 0, -1, NULL, &st);
+    printf("big-child: cft_archive_load %s\n", cft_archive_status_str(st));
+    fflush(stdout);
+    if (b) reb_simulation_free(b);
+    b = reb_simulation_create_from_file((char*)P, 0);
+    struct cft_archive_info info;
+    const int prc = b ? cft_archive_probe(P, 0, &info) : -9;
+    st = CFT_ARCHIVE_BAD;
+    if (b && !prc) st = cft_archive_finish_load(b, &info, -1, NULL);
+    printf("big-child: REBOUND's load %s; the probe %d; cft_archive_finish_load %s\n",
+           b ? "made a simulation" : "made none", prc, prc ? "not called" : cft_archive_status_str(st));
+    if (b) reb_simulation_free(b);
+    return 0;
+}
+
+#ifdef _WIN32
+/* A sparse file of `size` bytes whose first bytes are src's: a moment's
+ * work and no disk, on NTFS. */
+static int big_make(const char *src, const char *path, long long size){
+    FILE *s = fopen(src, "rb");
+    if (!s) return 0;
+    fseek(s, 0, SEEK_END);
+    const long n = ftell(s);
+    fseek(s, 0, SEEK_SET);
+    char *buf = n > 0 ? malloc((size_t)n) : NULL;
+    const int got = buf && fread(buf, (size_t)n, 1, s) == 1;
+    fclose(s);
+    if (!got){ free(buf); return 0; }
+    HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE){ free(buf); return 0; }
+    DWORD out = 0, wrote = 0;
+    LARGE_INTEGER end, zero;
+    end.QuadPart = size;
+    zero.QuadPart = 0;
+    const int ok = DeviceIoControl(h, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &out, NULL)
+                   && SetFilePointerEx(h, end, NULL, FILE_BEGIN) && SetEndOfFile(h)
+                   && SetFilePointerEx(h, zero, NULL, FILE_BEGIN)
+                   && WriteFile(h, buf, (DWORD)n, &wrote, NULL) && wrote == (DWORD)n;
+    CloseHandle(h);
+    free(buf);
+    if (!ok) remove(path);
+    return ok;
+}
+#endif
+
+static int big_case(int format, const char *fname){
+#ifdef _WIN32
+    if (sizeof(long) < 8){
+        static const char *P0 = "gate_real_big0.bin", *P = "gate_real_big.bin", *out = "gate_real_big_child.txt";
+        static const long long sizes[2] = { 2147483648LL + 100, 4294967296LL + 100 };
+        static const char *const shape[2] = { "a good fseek(SEEK_END), then ftell -1",
+                                              "fseek(SEEK_END) failing, then ftell 0" };
+        int ok = 1;
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        remove(P0);
+        reb_simulation_save_to_file(r, P0);
+        reb_simulation_free(r);
+        for (int i = 0; i < 2; i++){
+            char buf[8192], size_said[64];
+            if (!big_make(P0, P, sizes[i])){
+                printf("  %-6s FAIL  item 25(b), a sparse file of %lld bytes could not be made\n", fname, sizes[i]);
+                ok = 0;
+                continue;
+            }
+            remove(out);
+            const int rc = sw_child("--big-child", P, 0, out);
+            sw_read(out, buf, sizeof buf);
+            remove(P);
+            snprintf(size_said, sizeof size_said, "it is %lld bytes, and ", sizes[i]);
+            int said = 0;
+            for (const char *q = buf; (q = strstr(q, BIG_LIMIT)) != NULL; q++) said++;
+            const int good = rc == 0 && said == 2 && strstr(buf, size_said)
+                             && strstr(buf, "replaces the archive with a new one")
+                             && strstr(buf, "big-child: cft_archive_load refused")
+                             && strstr(buf, "the probe -1; cft_archive_finish_load not called");
+            char line[1024];
+            printf("  %-6s %s  item 25(b), a file of %lld bytes (%s), by cft_archive_load and by REBOUND's "
+                   "load and the probe, in a child: %d of 2 refusals name the size and the limit; %s\n", fname,
+                   good ? "ok  " : "FAIL", sizes[i], shape[i], said,
+                   sw_line(buf, "it is ", line, sizeof line) ? line : (buf[0] ? buf : "(no output)"));
+            ok = good && ok;
+        }
+        remove(P0);
+        remove(out);
+        return ok;
+    }
+#endif
+    printf("  %-6s n/a   item 25(b), files past 2 GiB: does not apply here - a long is %u bytes, and the "
+           "walk and REBOUND's reader address such a file\n", fname, (unsigned)sizeof(long));
+    (void)format;
+    return 1;
+}
+
 /* VR7's A, B and C (round 6, R7), each by a planted copy of a real archive. */
 static int planted_fields_case(int format, const char *fname){
     static const char *P0 = "gate_real_plant0.bin", *P = "gate_real_plant1.bin";
@@ -3966,11 +4165,14 @@ int main(int argc, char **argv){
      * it, and is refused by name rather than silently mis-sized. */
     cft_ias15_reserve(NBODY + 1);   /* + 1: item 16's add goes past the mark */
 
-    /* A child of sequence 16 (item 17): one load, said on stdout. */
+    /* A child of sequence 16 (item 17): one load, said on stdout; and one
+     * of sequence 19 (item 25(b)): a file past 2 GiB by two paths. */
     gate_self = argv[0];
-    for (int i = 1; i + 2 < argc; i++)
+    for (int i = 1; i + 2 < argc; i++){
         if (!strcmp(argv[i], "--switch-child") || !strcmp(argv[i], "--switch-rebound"))
             return switch_child_main(argv[i], argv[i + 1], atol(argv[i + 2]));
+        if (!strcmp(argv[i], "--big-child")) return big_child_main(argv[i + 1]);
+    }
 
     /* A phase writes only its dump to stdout, so a shell can diff two
      * processes' output directly. Everything else goes to stderr. */
@@ -4026,6 +4228,10 @@ int main(int argc, char **argv){
            "the load: nothing said or set at the hook, the state as the load left it, and the first step "
            "refusing as with no change - by every path, and in a child that reserved nothing; a mark past "
            "the engine, likewise\n");
+    printf("          19. item 25(b): on Windows, files past 2 GiB (sparse: 2 GiB + 100 bytes and 4 GiB + 100 "
+           "bytes) refused by cft_archive_load and by REBOUND's load and the probe, naming the size and the "
+           "limit; where a long is 8 bytes, said not to apply. 16 also holds item 25(c): both causes, and "
+           "where the whole snapshots end, a copy cut there loaded\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -4056,6 +4262,7 @@ int main(int argc, char **argv){
         ok = switch_case(fmts[only], names[only]) && ok;
         ok = reread_case(fmts[only], names[only]) && ok;
         ok = hook_refusal_case(fmts[only], names[only]) && ok;
+        ok = big_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");

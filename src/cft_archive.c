@@ -860,7 +860,7 @@ enum { WALK_WHOLE = 0, WALK_STOPS = 1, WALK_FATAL = 2, WALK_NOFILE = 3 };
 struct walk_result {
     int     kind;
     int64_t at;               /* the first snapshot that is not whole, or -1 */
-    char    why[512];         /* what is wrong, naming the snapshot and the record */
+    char    why[640];         /* what is wrong, naming the snapshot and the record */
 };
 
 /* What sits at pos: 1 a record whose name is 1 to REB_STRING_SIZE_MAX
@@ -955,6 +955,29 @@ static void walk_archive(const char *filename, struct walk_result *w){
     char sc_integ[REB_STRING_SIZE_MAX + 1] = "";
     char integ0[REB_STRING_SIZE_MAX + 1] = "", integ[REB_STRING_SIZE_MAX + 1] = "";
     long lsize = -1;
+#ifdef _WIN32
+    /* PAST 2 GiB ON WINDOWS (round 6, R7, item 25(b); the lead's ruling of
+     * 2026-12-03). A long is 4 bytes there, and this walk and REBOUND's
+     * simulationarchive.c position the file with long fseek and ftell.
+     * MEASURED on this toolchain (mingw64, msvcrt): from 2 GiB to 4 GiB a
+     * good fseek(SEEK_END) is followed by ftell = -1; from 4 GiB,
+     * fseek(SEEK_END) fails and ftell then gives 0, the unmoved position.
+     * REBOUND's own index then stops early, so its "last" snapshot is an
+     * earlier one, and its own append past 2 GiB replaced a 2.18 GB
+     * archive with a one-snapshot file. The size is taken with _ftelli64,
+     * so both shapes are refused here, by name, before any long call. */
+    if (sizeof(long) < 8){
+        long long big = -1;
+        if (_fseeki64(f, 0, SEEK_END) == 0) big = _ftelli64(f);
+        if (big > 2147483647LL){
+            walk_say(w, WALK_FATAL, 0, "it is %" PRId64 " bytes, and on this platform this library and "
+                     "REBOUND's reader address a file only up to 2 GiB - 1 (2147483647 bytes). "
+                     "REBOUND's own append past that size replaces the archive with a new one: "
+                     "save to a new archive before one reaches 2 GiB", (int64_t)big);
+            goto done;
+        }
+    }
+#endif
     if (fseek(f, 0, SEEK_END) || (lsize = ftell(f)) < 0){
         walk_say(w, WALK_FATAL, 0, "its length could not be read");
         goto done;
@@ -991,11 +1014,24 @@ static void walk_archive(const char *filename, struct walk_result *w){
             if (!fits || r2 == 0 || r2 == 3){
                 const int at_name = h.size_data ? walk_record_at(f, size, data, &h2, n2) : 0;
                 if (at_name == 1 || at_name == 2){
+                    /* Two causes the file cannot tell apart, both named; and
+                     * where the whole snapshots end, so that a copy cut
+                     * there keeps them (round 6, R7, item 25(c)). */
+                    char keep[160];
+                    if (k > 1)
+                        snprintf(keep, sizeof keep, "Snapshots 0 to %" PRId64 " are whole and end at byte %"
+                                 PRIu64 ": a copy of the file cut there keeps them", k - 1, start);
+                    else if (k == 1)
+                        snprintf(keep, sizeof keep, "Snapshot 0 is whole and ends at byte %" PRIu64 ": a "
+                                 "copy of the file cut there keeps it", start);
+                    else
+                        snprintf(keep, sizeof keep, "No snapshot before it is whole");
                     walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " is damaged: %.96s declares %"
                              PRIu64 " bytes and carries none. REBOUND's own append writes a field so "
-                             "after reb_simulation_set_integrator() in mid-run, and REBOUND's reader "
-                             "can die on the file. After a change of integrator, save to a new "
-                             "archive", k, name, h.size_data);
+                             "when the simulation it saves lacks one the archive's first snapshot has: "
+                             "after reb_simulation_set_integrator() in mid-run, or from a build that "
+                             "does not know the field. REBOUND's reader can die on the file. %s",
+                             k, name, h.size_data, keep);
                 }else if (!fits || r2 == 3){
                     walk_say(w, WALK_STOPS, k, "the file ends inside its snapshot %" PRId64 ", %s %.96s, "
                              "so it holds %" PRId64 " whole: a save cut short. Load one of those",
@@ -1070,8 +1106,12 @@ static int walk_refuses(const struct walk_result *w, int64_t snapshot){
     return 0;
 }
 
-int cft_archive_probe(const char *filename, int64_t snapshot,
-                      struct cft_archive_info *out){
+/* The probe, with the walk or after it (round 6, R7, item 25(a)):
+ * cft_archive_load() walks the file before anything of REBOUND's reads it,
+ * and its probe does not walk it again - on VR7's archive of 2,001
+ * snapshots the second walk was most of a load's time. */
+static int archive_probe(const char *filename, int64_t snapshot,
+                         struct cft_archive_info *out, int walked){
     memset(out, 0, sizeof *out);
     out->format = -1;
     out->provenance = -1;              /* no cft_provenance field at all */
@@ -1080,7 +1120,7 @@ int cft_archive_probe(const char *filename, int64_t snapshot,
     out->clock_lengths_agree = 1;
 
     /* The walk first: REBOUND's index can die on a damaged file (item 17). */
-    {
+    if (!walked){
         struct walk_result w;
         walk_archive(filename, &w);
         if (w.kind == WALK_NOFILE) return -1;
@@ -1199,6 +1239,11 @@ int cft_archive_probe(const char *filename, int64_t snapshot,
     fclose(f);
     reb_simulationarchive_free(sa);
     return err;
+}
+
+int cft_archive_probe(const char *filename, int64_t snapshot,
+                      struct cft_archive_info *out){
+    return archive_probe(filename, snapshot, out, 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1588,7 +1633,7 @@ struct reb_simulation *cft_archive_load(const char *filename, int64_t snapshot,
         }
     }
 
-    if (cft_archive_probe(filename, snapshot, &info)){
+    if (archive_probe(filename, snapshot, &info, 1)){   /* walked above: once (item 25(a)) */
         FILE *f = fopen(filename, "rb");
         if (f){ fclose(f); st = CFT_ARCHIVE_BAD; }
         else     st = CFT_ARCHIVE_NO_FILE;
