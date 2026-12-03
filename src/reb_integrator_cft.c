@@ -219,10 +219,11 @@ static void view_alloc(size_t n){
  * What stays here is this path's half: the state, the one fixup that is
  * a write rather than a question, and the "ias15_cft: " prefix, which
  * belongs to the integrator and not to the fact. */
-static int supported(struct reb_simulation *r, struct cft_ias15_state *st){
-    if (!st){ refuse(r, "ias15_cft: no integrator state (was "
-                        "reb_simulation_set_integrator called?)"); return 0; }
-
+/* The first row of the table that refuses this simulation, or NULL. Quiet:
+ * supported() says it, and an add or remove hook that only asks whether it
+ * may adopt a loaded state early (item 18's option 1) does not. */
+static const struct cft_support_row *support_refusal(struct reb_simulation *r, struct cft_ias15_state *st,
+                                                     struct cft_support_ctx *c){
     /* Not a question, so not a row: 0 means "the default for this
      * format", which create() cannot resolve because the caller chooses
      * the format afterwards. Written back, so the state - and any
@@ -234,19 +235,23 @@ static int supported(struct reb_simulation *r, struct cft_ias15_state *st){
         (st->format == CFT_FP64 || st->format == CFT_FP128 || st->format == CFT_FP256))
         st->max_iter = cft_ias15_default_max_iter(st->format);
 
-    struct cft_support_ctx c;
-    memset(&c, 0, sizeof c);
-    c.r             = r;
-    c.have_state    = 1;
-    c.format        = st->format;
-    c.accurate      = st->accurate;
-    c.max_iter      = st->max_iter;
-    c.arith_fma     = st->arith_fma;
-    c.E             = st->E;
-    c.adaptive_mode = st->adaptive_mode;
+    memset(c, 0, sizeof *c);
+    c->r             = r;
+    c->have_state    = 1;
+    c->format        = st->format;
+    c->accurate      = st->accurate;
+    c->max_iter      = st->max_iter;
+    c->arith_fma     = st->arith_fma;
+    c->E             = st->E;
+    c->adaptive_mode = st->adaptive_mode;
+    return cft_support_first_refusal(c, CFT_PATH_DROPIN);
+}
 
-    const struct cft_support_row *row =
-        cft_support_first_refusal(&c, CFT_PATH_DROPIN);
+static int supported(struct reb_simulation *r, struct cft_ias15_state *st){
+    if (!st){ refuse(r, "ias15_cft: no integrator state (was "
+                        "reb_simulation_set_integrator called?)"); return 0; }
+    struct cft_support_ctx c;
+    const struct cft_support_row *row = support_refusal(r, st, &c);
     if (row){
         char why[768];
         row->say(&c, why, sizeof why);
@@ -494,31 +499,39 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     }
 
     size_t width = cft_format_size((cft_format)st->format);
-    /* AT ACCURATE = 1, THE COUNT HELD TO THE LOAD'S (round 6, R7; item 18,
-     * the lead's option 2 while decision 16 is open). The hooks publish a
-     * body-count change at accurate = 1, so a state whose count is not its
-     * particles' at the load is a save from before 1.0, which did not:
-     * refused. And a change the caller made after the load, before this
-     * step, reached the hooks while the engine was not this state's, so it
-     * is not carried: refused too, naming the change - the save was right -
-     * even when a removal and an add have brought the count back. The count
-     * at the load is the one the hooks recorded, when there was a change
-     * (count_at_load, above), and the engine's otherwise. */
+    /* AT ACCURATE = 1, THE COUNT HELD TO THE LOAD'S (round 6, R7; items 18
+     * and 16). The hooks publish a body-count change at accurate = 1, and
+     * one made after a load is adopted early and carried there (item 18's
+     * option 1, adopt_early() above), so a state whose count is not its
+     * particles' at the load is a save that a change did not reach: by a
+     * build before 1.0, which published none, when it carries no version;
+     * by one that wrote version 1 without carrying a change after a load
+     * (R7's builds before option 1), or a file edited, when it says 1 - and
+     * then its sentence does not blame a build before 1.0 (VR7's fourth
+     * look, note 1). Refused either way. A change after the load that the
+     * hooks could not adopt early - another simulation held the engine then
+     * - is not carried, and is refused naming that. The count at the load is
+     * the one the hooks recorded, when there was a change (count_at_load,
+     * above), and the engine's otherwise. */
     if (st->accurate){
         size_t n_load = w.n_elem / 3, had;
         const int changed = count_at_load(st, &had);
         if (changed) n_load = had;
         const int file_disagrees = st->n_elem != 3 * n_load;
         if (file_disagrees){
-            refuse(r, "ias15_cft: the archive's state is %zu bodies and its particles %zu: at accurate "
-                      "= 1, a save between a count change and a step by a build before 1.0. Load one "
-                      "saved after a step.", st->n_elem / 3, n_load);
+            refuse(r, "ias15_cft: the archive's state is %zu bodies and its particles %zu: %s",
+                   st->n_elem / 3, n_load,
+                   st->archive_version ? "at accurate = 1, a save made after a count change that the "
+                                         "state did not take. Load one saved after a step, or the "
+                                         "snapshot before it."
+                                       : "at accurate = 1, a save between a count change and a step "
+                                         "by a build before 1.0. Load one saved after a step.");
             return 0;
         }
         if (changed){
-            refuse(r, "ias15_cft: the loaded state holds %zu bodies and the simulation now %zu: at "
-                      "accurate = 1 a count change between a load and its first step is not carried. "
-                      "Step once before changing it, or load at accurate = 0.", st->n_elem / 3, r->N);
+            refuse(r, "ias15_cft: the loaded state holds %zu bodies and the simulation now %zu: the "
+                      "count was changed after the load while another simulation held the engine, "
+                      "and was not carried. Free that one first.", st->n_elem / 3, r->N);
             return 0;
         }
     }
@@ -767,7 +780,10 @@ static int sync_config(struct reb_simulation *r, struct cft_ias15_state *st){
     return 1;
 }
 
-static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
+/* The engine bound to st at n bodies: the step's count, r->N, or - for an
+ * add or remove hook adopting a loaded state at accurate = 1 (item 18's
+ * option 1) - the count the particles had at the load. */
+static int bind_engine_at(struct reb_simulation *r, struct cft_ias15_state *st, size_t n_bodies){
     if (engine_owner == st) return sync_config(r, st);
     if (engine_owner){
         refuse(r, "ias15_cft: another simulation is already using this integrator. The "
@@ -777,7 +793,7 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
         return 0;
     }
     if (!engine_ready){
-        size_t cap = reserve_N > r->N ? reserve_N : r->N;
+        size_t cap = reserve_N > n_bodies ? reserve_N : n_bodies;
         /* And for a loaded state's own count and mark, when its own fields
          * agree (the one check, without the digest no engine can give
          * yet): a state saved between a body-count change and the next step
@@ -832,15 +848,15 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
          * adopts it. sync_config decides what may still change. */
         if (!sync_config(r, st)) return 0;
     }
-    if (r->N > ias15_engine_capacity()){
+    if (n_bodies > ias15_engine_capacity()){
         refuse(r, "ias15_cft: %zu particles, but the engine was allocated for %zu. "
                   "Several of the step's scratch vectors are sized at their first use, "
                   "so call cft_ias15_reserve(N) before the first step.",
-               r->N, ias15_engine_capacity());
+               n_bodies, ias15_engine_capacity());
         return 0;
     }
-    if (ias15_engine_set_bodies(r->N) != 0){
-        refuse(r, "ias15_cft: the engine refused %zu bodies.", r->N); return 0; }
+    if (ias15_engine_set_bodies(n_bodies) != 0){
+        refuse(r, "ias15_cft: the engine refused %zu bodies.", n_bodies); return 0; }
     /* The first bind is REBOUND's first alloc: N_allocated is 0, so
      * 3N always exceeds it and the polynomial starts from zero. */
     ias15_engine_reset_state();
@@ -849,14 +865,41 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
     /* A provisional mark. adopt_loaded_state raises it to the archive's
      * when the file carries one, which is the half of the checkpoint
      * corner that is not about the coefficients themselves. */
-    engine_hiwater_N = r->N;
+    engine_hiwater_N = n_bodies;
     view_alloc(ias15_engine_capacity());
-    view_N = r->N;
+    view_N = n_bodies;
     view_valid = 0;
     engine_owner = st;
     if (!adopt_loaded_state(r, st)){ engine_owner = NULL; return 0; }
     publish(st);
     return 1;
+}
+
+static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
+    return bind_engine_at(r, st, r->N);
+}
+
+/* ITEM 18'S OPTION 1 (round 6, R7; decision 16 - Logan, 2026-12-03 04:08:
+ * carry it). At accurate = 1 a body-count change made after a load and
+ * before the first step is carried. The add or remove hook that meets a
+ * loaded wide state the engine has not adopted yet adopts it first, at the
+ * count its particles had at the load, and then shifts or adds as it does in
+ * a running simulation, so a save made after the change holds the changed
+ * state (VR7's fourth look, note 1). Only when that can work, asked quietly
+ * first: no other simulation holds the engine, the table refuses nothing,
+ * the state's own count is its particles' at the load, and its own fields
+ * pass the one check. Otherwise the hook notes the count at the load, as at
+ * accurate = 0, and the first step says why the change is not carried.
+ * Returns 1 having adopted it. */
+static int adopt_early(struct reb_simulation *r, struct cft_ias15_state *st, size_t n_load){
+    struct cft_support_ctx c;
+    char why[512];
+    if (!st->accurate || !cft_ias15_holds_buffers(st)) return 0;
+    if (engine_owner && engine_owner != st) return 0;
+    if (support_refusal(r, st, &c)) return 0;
+    if (!n_load || st->n_elem != 3 * n_load) return 0;
+    if (cft_ias15_check_loaded(st, 0, 3 * n_load, why, sizeof why) != CFT_CHECK_OK) return 0;
+    return bind_engine_at(r, st, n_load);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1369,9 +1412,12 @@ static void cft_ias15_did_add_particle(struct reb_simulation *r){
     struct cft_ias15_state *st = cft_ias15_get_state(r);
     if (!st) return;
     if (engine_owner != st){
-        /* REBOUND has appended it, so the count before it is one less */
-        if (cft_ias15_holds_buffers(st) && r->N >= 1) count_at_load_note(st, r->N - 1);
-        return;
+        if (!cft_ias15_holds_buffers(st) || r->N < 1) return;
+        /* REBOUND has appended it, so the count before it is one less. At
+         * accurate = 1 the loaded state is adopted first, at that count, and
+         * the add taken below as in a running simulation (item 18's option
+         * 1); otherwise the count is noted for the first step. */
+        if (!adopt_early(r, st, r->N - 1)){ count_at_load_note(st, r->N - 1); return; }
     }
     if (st->accurate && engine_ready && r->N >= 1 && r->N <= ias15_engine_capacity()){
         /* REBOUND appended it: particle.c's reb_simulation_add() writes
@@ -1411,9 +1457,12 @@ static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t inde
     struct cft_ias15_state *st = cft_ias15_get_state(r);
     if (!st) return;
     if (engine_owner != st){                        /* not the engine's: see above */
-        /* before the removal, so the count is still the load's */
-        if (cft_ias15_holds_buffers(st)) count_at_load_note(st, r->N);
-        return;
+        if (!cft_ias15_holds_buffers(st)) return;
+        /* Before the removal, so the count is still the load's. At accurate
+         * = 1 the loaded state is adopted first, at that count, and the
+         * removal taken below as in a running simulation (item 18's option
+         * 1); otherwise the count is noted for the first step. */
+        if (!adopt_early(r, st, r->N)){ count_at_load_note(st, r->N); return; }
     }
     if (st->accurate && engine_ready){
         /* Shift the wide state with the particles, so each survivor

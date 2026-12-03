@@ -2401,19 +2401,20 @@ static int pre10_gap_case(int format, const char *fname){
 
 /* ------------------------------------------------------------------ */
 /* A body-count change made after a load and before the first step (round
- * 6, R7; item 18, the lead's option 2 while decision 16 is open). The
- * snapshot is right; the change is what accurate = 1 does not carry, and
- * its first step says so - "a count change between a load and its first
- * step" - on every path, after a removal, an add, and a removal and an add
- * that bring the count back. A file whose own count already disagrees at
- * load (a pre-1.0 save between a change and a step, planted here) keeps
- * its own sentence: refused at load by the two library paths, and at the
- * first step by REBOUND's own load, "by a build before 1.0" - also when a
- * body added after that load makes the counts agree. At accurate = 0 the
- * change is carried, and the resume is the run with the same change, bit
- * for bit, by every path. Each sentence's case has its own control: the
- * hooks recording no count at load, and a file's own disagreement not
- * held. */
+ * 6, R7; item 18, option 1 - decision 16, Logan 2026-12-03: carry it). A
+ * removal, an add, and a removal and an add that bring the count back,
+ * after a load by every path, at accurate 0 and 1: carried, the resume
+ * held bit for bit to the run that made the same change, at the change and
+ * AL_STEPS steps on. And VR7's fourth look, note 1: the same change, a save
+ * at once, before the first step, and that save resumed by every path,
+ * held to the same run. A file whose own count already disagrees at load
+ * (a pre-1.0 save between a change and a step, planted here) keeps its own
+ * sentence: refused at load by the two library paths, and at the first
+ * step by REBOUND's own load, "by a build before 1.0" - also when a body
+ * added after that load makes the counts agree; the same file saying
+ * cft_archive_version 1 is refused without blaming a build before 1.0. And
+ * a change made while another simulation held the engine, which the hook
+ * cannot adopt, is refused at the first step naming that. */
 #define AL_STEPS 6
 static struct reb_simulation *al_load(const char *P, int path, int format, enum cft_archive_status *st){
     *st = CFT_ARCHIVE_BAD;
@@ -2437,6 +2438,24 @@ static void al_event(struct reb_simulation *r, int add){
     }
 }
 static const char *const al_name[3] = { "a removal", "an add", "a removal and an add" };
+/* b, just changed, held to the run's records at the change and AL_STEPS
+ * steps on; says how into line. */
+static int al_same_as_run(struct reb_simulation *b, const struct cc_rec *u, char *line, size_t n){
+    struct cc_rec g;
+    cc_take(b, &g, 0);
+    int same = g.len == u[0].len && !memcmp(g.snap, u[0].snap, g.len) && g.digest == u[0].digest;
+    free(g.snap);
+    for (int k = 1; k <= AL_STEPS && same; k++){
+        reb_simulation_steps(b, 1);
+        cc_take(b, &g, 1);
+        same = cc_same(&u[k], &g);
+        free(g.snap);
+    }
+    if (b->status == REB_STATUS_GENERIC_ERROR) same = 0;
+    snprintf(line, n, "the change carried, identical to the run with it at the load and %d steps on: %s",
+             AL_STEPS, same ? "yes" : "NO");
+    return same;
+}
 static int after_load_case(int format, const char *fname){
     static const char *P = "gate_real_al.bin", *Q = "gate_real_al_bad.bin";
     static const char *const path_name[3] = { "cft_archive_load", "REBOUND's own load", "load + finish_load" };
@@ -2444,7 +2463,7 @@ static int after_load_case(int format, const char *fname){
     for (int accurate = 0; accurate <= 1; accurate++)
     for (int add = 0; add <= 2; add++){
         /* the run: 5 steps, saved, the change, AL_STEPS steps on */
-        struct cc_rec u[AL_STEPS + 1], g;
+        struct cc_rec u[AL_STEPS + 1];
         struct reb_simulation *r = cc_build(format, accurate, CC_REMOVE);
         reb_simulation_steps(r, 5);
         remove(P);
@@ -2465,30 +2484,39 @@ static int after_load_case(int format, const char *fname){
             }else{
                 b->save_messages = 1;
                 al_event(b, add);
-                if (accurate){
-                    const double t0 = b->t;
-                    reb_simulation_steps(b, 1);
-                    const char *err = NULL;
-                    for (size_t i = 0; b->messages && i < 4; i++)
-                        if (b->messages[i] && b->messages[i][0] && b->messages[i][0] != 'W'){ err = b->messages[i] + 1; break; }
-                    good = b->status == REB_STATUS_GENERIC_ERROR && b->t == t0 && err
-                           && strstr(err, "a count change between a load and its first step");
-                    snprintf(line, sizeof line, "refused at the first step: %s", err ? err : "(no message)");
-                }else{
-                    int same = 0;
-                    cc_take(b, &g, 0);
-                    same = g.len == u[0].len && !memcmp(g.snap, u[0].snap, g.len);
-                    free(g.snap);
-                    for (int k = 1; k <= AL_STEPS && same; k++){
-                        reb_simulation_steps(b, 1);
-                        cc_take(b, &g, 1);
-                        same = cc_same(&u[k], &g);
-                        free(g.snap);
-                    }
-                    good = same;
-                    snprintf(line, sizeof line, "the change carried, identical to the run with it at the load "
-                             "and %d steps on: %s", AL_STEPS, same ? "yes" : "NO");
+                /* VR7's fourth look, note 1: saved now, before the first
+                 * step, and resumed from that save by every path below */
+                static const char *R = "gate_real_al_note1.bin";
+                remove(R);
+                reb_simulation_save_to_file(b, R);
+                good = al_same_as_run(b, u, line, sizeof line);
+                reb_simulation_free(b);
+                b = NULL;
+                int resumed = 0;
+                char said[3][24];
+                for (int q = 0; q < 3; q++){
+                    enum cft_archive_status sq;
+                    struct reb_simulation *c = al_load(R, q, format, &sq);
+                    char l2[600];
+                    const int same = c && sq == CFT_ARCHIVE_EXACT && al_same_as_run(c, u, l2, sizeof l2);
+                    snprintf(said[q], sizeof said[q], "%s", same ? "yes" : (c ? "NO" : "REFUSED"));
+                    if (c) reb_simulation_free(c);
+                    resumed += same;
                 }
+                remove(R);
+                const size_t k0 = strlen(line);
+                /* At accurate = 0 a removal and an add that bring the count
+                 * back leave a save whose count is its particles', so its
+                 * resume cannot tell that the next step was to re-read every
+                 * particle and the clock from binary64, as the run does: that
+                 * save is said here and not held - a limit of item 16's
+                 * saves found here, sent to the lead (R7, 2026-12-03). */
+                const int held = accurate || add != 2;
+                snprintf(line + k0, sizeof line - k0, "; saved before the first step and resumed from "
+                         "that save, identical to the run%s: %s %s, %s %s, %s %s",
+                         held ? "" : " (said, not held: the limit sent to the lead)", path_name[0], said[0],
+                         path_name[1], said[1], path_name[2], said[2]);
+                good = good && (resumed == 3 || !held);
             }
             if (b) reb_simulation_free(b);
             printf("  %-6s %s  after a load, accurate = %d: %s (%zu particles became %zu) before the first "
@@ -2543,7 +2571,49 @@ static int after_load_case(int format, const char *fname){
                      "particles became %zu, the file's own count), refused at the first step", n, nn);
             ok = sentence_ok(fname, label, err, "by a build before 1.0") && refused && nn == n + 1 && ok;
         }
+        /* The same file with cft_archive_version 1 kept: a save after a
+         * change the state did not take, which a build since 1.0 can write
+         * (VR7's fourth look, note 1). Refused, and not blamed on a build
+         * before 1.0. */
+        if (grown == CFT_N_BLOBS)
+            ok = three_paths_refuse(fname, "after a load, a count that disagrees at load, cft_archive_version 1",
+                                    Q0, format, "that the state did not take") && ok;
         remove(Q0);
+    }
+    /* A change after a load while another simulation held the engine: the
+     * hook cannot adopt the state then, and the first step, once the engine
+     * is free, says the change was not carried. */
+    {
+        struct reb_simulation *r = cc_build(format, 1, CC_REMOVE);
+        reb_simulation_steps(r, 5);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        for (int pth = 0; pth < 3; pth++){
+            struct reb_simulation *a = build(format, 0.01);
+            reb_simulation_steps(a, 1);                  /* a holds the engine */
+            enum cft_archive_status st;
+            struct reb_simulation *b = al_load(P, pth, format, &st);
+            const char *err = NULL;
+            char keep[600] = "", label[240];
+            int n_err = 0, refused = 0;
+            if (b){
+                b->save_messages = 1;
+                al_event(b, 0);                          /* a removal while a holds it */
+                reb_simulation_free(a);                  /* then the engine is free */
+                a = NULL;
+                const double t0 = b->t;
+                reb_simulation_steps(b, 1);
+                refused = b->status == REB_STATUS_GENERIC_ERROR && b->t == t0;
+                err = first_error(b, &n_err);
+                if (err){ snprintf(keep, sizeof keep, "%s", err); err = keep; }
+                reb_simulation_free(b);
+            }
+            if (a) reb_simulation_free(a);
+            snprintf(label, sizeof label, "after a load by %s, a removal while another simulation held the "
+                     "engine, then the first step once it was free", path_name[pth]);
+            ok = sentence_ok(fname, label, err, "while another simulation held the engine") && refused && ok;
+        }
     }
     remove(P); remove(Q);
     return ok;
@@ -3446,8 +3516,8 @@ int main(int argc, char **argv){
     printf("          14. item 19: a save between a body-count change and a step from before 1.0 - "
            "resumed at binary64, refused by name above it, the chain's shape too; 1.0's own resumed "
            "at every format\n");
-    printf("          15. a body-count change after a load, before the first step: refused by name at "
-           "accurate 1, carried at accurate 0; a count that disagrees at load keeps its own sentence\n");
+    printf("          15. a body-count change after a load, before the first step, at accurate 0 and 1: "
+           "carried, and a save after it resumed, as the run; a count that disagrees at load refused by name\n");
     printf("          16. item 17: archives appended across reb_simulation_set_integrator(), loaded in a "
            "child: refused by name, no reader dead; one with no switch loads, one cut short loads up to "
            "the cut\n");
