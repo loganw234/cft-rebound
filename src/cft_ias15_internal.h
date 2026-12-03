@@ -52,6 +52,14 @@ REB_API void reb_free(void *p);
  * open (cft_archive_finish_load()), in which case the digest is not
  * checked here and the first step checks it.
  *
+ * n_elem_now is the count the archive's particles take, 3 N - at the first
+ * step, the count they had at the load when the caller has changed it
+ * since: a state whose own count differs from it at accurate = 0 is a save
+ * between a body-count change and the next step, refused above binary64
+ * when a build before 1.0 wrote it (cft_archive_version 0 or absent; round
+ * 6, R7, item 19). 0 leaves that out, for sizing an engine before the
+ * count is held.
+ *
  * Returns 0 when the state may be adopted. Otherwise writes one sentence
  * into why (without the "ias15_cft: " prefix, and short enough with it to
  * fit REBOUND's message store whole) and returns one of: */
@@ -76,11 +84,12 @@ enum cft_ias15_check {
     CFT_CHECK_OK       = 0,
     CFT_CHECK_FORMAT   = 1,  /* cft_format is not one of libcft's three */
     CFT_CHECK_VERSION  = 2,  /* cft_archive_version is not one this build reads */
-    CFT_CHECK_LENGTH   = 3,  /* a buffer is missing, or its length is not its count's */
+    CFT_CHECK_LENGTH   = 3,  /* a buffer is missing, or its length is not its count's;
+                              * or a count that cannot be trusted (item 19, above) */
     CFT_CHECK_DIGEST   = 4   /* the constants are not this build's at this format */
 };
 int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_digest,
-                           char *why, size_t n);
+                           size_t n_elem_now, char *why, size_t n);
 
 /* This build's libcft ABI as the state carries it, "<major>.<minor>",
  * into now; returns whether the state's cft_abi differs from it. A load
@@ -99,9 +108,12 @@ void cft_ias15_abi_sentence(const struct cft_ias15_state *s, const char *now,
  * when every length says how many bytes its buffer holds - and 0 where
  * the pointer is NULL, or the writer would read through it. This sets all
  * of them from n_elem, hiwater_n_elem, clock_bytes and the format, and
- * sets archive_version to CFT_ARCHIVE_VERSION. Everything that hands a
- * state to REBOUND's writer calls it: the shim after every step, and the
- * promotion and allocation helpers below. */
+ * sets archive_version to CFT_ARCHIVE_VERSION: the state is this build's
+ * from here on. Everything that hands a state this library made to
+ * REBOUND's writer calls it: the shim after every step, and the promotion
+ * and allocation helpers below. A state create() made, or one loaded and
+ * not stepped since, keeps the version it has - 0 until then, and 0 for
+ * one loaded from before 1.0 (round 6, R7, item 19). */
 void cft_ias15_set_lengths(struct cft_ias15_state *s);
 
 /* Release one buffer of a state that is not the engine's: through free()

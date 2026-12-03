@@ -171,7 +171,7 @@ static const char *fname(int format){
 }
 
 int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_digest,
-                           char *why, size_t n){
+                           size_t n_elem_now, char *why, size_t n){
     const size_t w = cft_format_size((cft_format)s->format);
     if (n) why[0] = '\0';
     if (!w){
@@ -180,9 +180,11 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                  s->format);
         return CFT_CHECK_FORMAT;
     }
-    /* Absent, the version is create()'s CFT_ARCHIVE_VERSION: an archive
-     * from before 1.0, which loads as it always did. */
-    if (s->archive_version != CFT_ARCHIVE_VERSION){
+    /* Absent, the version is create()'s 0: an archive from before 1.0,
+     * which loads as it always did, but for the save refused below. 0 is
+     * also what a save before the first step says, and a save of a state
+     * loaded from before 1.0 and not stepped since (round 6, R7, item 19). */
+    if (s->archive_version && s->archive_version != CFT_ARCHIVE_VERSION){
         snprintf(why, n, "the archive is in archive format %u and this build reads format %u "
                          "and the archives from before 1.0, which carry none. Load it with "
                          "the build that wrote it.",
@@ -289,6 +291,34 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
     }
     if (s->identity && !s->identity_bytes){
         snprintf(why, n, "the archive's cft_identity is present and empty: the file is damaged.");
+        return CFT_CHECK_LENGTH;
+    }
+    /* A SAVE BETWEEN A BODY-COUNT CHANGE AND THE NEXT STEP, ABOVE BINARY64,
+     * BY A BUILD BEFORE 1.0 (round 6, R7, item 19; the lead's ruling of
+     * 2026-12-03). At accurate = 0 such a save holds the state at its count
+     * before the change, and 1.0 resumes it at that count (item 16). But a
+     * build before 1.0 read every wide field of a load with 8-byte elements
+     * (NOTE 3 in src/cft_archive.c), so a save it appended after a load could
+     * carry a count that was not its state's - twice it at binary128, four
+     * times at binary256, and again at every further load and save - over
+     * blobs whole at that count, and nothing in the file tells that save
+     * from a real one: VR7's c5_old3.bin, snapshot 10, resumed wrong by every
+     * path at 470c8d6 (MEASURED). So such a save is refused, as b4df656
+     * refused every save between a count change and a step. 1.0's own carry
+     * cft_archive_version 1 and resume - all but one whose state was loaded
+     * from before 1.0 and not stepped since, which says 0 and is refused
+     * with them, since that state is the old file's - and so does one from
+     * before 1.0 at binary64, whose elements were 8 bytes. n_elem_now is
+     * the count the archive's particles take - at the first step, the count
+     * they had at the load, when the caller has changed it since (the
+     * shim's count_at_load) - and 0 leaves this out (an engine being sized,
+     * before the count is held). At accurate = 1 a count that differs is
+     * refused by the caller, with its own sentence. */
+    if (n_elem_now && s->n_elem != n_elem_now && !s->accurate && w > 8 && !s->archive_version){
+        snprintf(why, n, "the archive's state is %zu bodies and its particles %zu: above binary64, "
+                         "a save between a count change and a step by a build before 1.0 can be "
+                         "wrong. Load the snapshot before it, or one saved after a step.",
+                 s->n_elem / 3, n_elem_now / 3);
         return CFT_CHECK_LENGTH;
     }
     /* The constants, where an engine is there to say what this build's

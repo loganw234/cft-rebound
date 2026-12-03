@@ -442,10 +442,15 @@ struct cft_ias15_state {
     size_t   alias_bytes[44];
     size_t   clock_field_bytes[5];
 
-    /* The archive's format version, cft_archive_version: 1, written in
-     * every archive since 1.0. An archive without it was written before
-     * 1.0 and loads as before; one that says anything but 1 is refused by
-     * name. */
+    /* The archive's format version, cft_archive_version: 1 for a wide
+     * state this build has published - every snapshot saved after a step
+     * or a promotion, since 1.0 - and 0 before that: a save before the
+     * first step says 0, and so does a save of a state loaded from before
+     * 1.0 and not stepped since. An archive without the field was written
+     * before 1.0 and loads as before, but for a save between a body-count
+     * change and the next step above binary64, which is refused by name
+     * (round 6, R7, item 19). One that says anything but 0 or 1 is refused
+     * by name. */
     uint32_t archive_version;
 
     /* Which heap a loaded state's buffers came from is NOT a member: an

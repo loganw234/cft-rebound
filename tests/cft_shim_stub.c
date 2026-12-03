@@ -55,7 +55,8 @@ static void *shim_create(void){
     snprintf(s->cft_abi, sizeof s->cft_abi, "%d.%d",
              CFT_ABI_VERSION_MAJOR, CFT_ABI_VERSION_MINOR);
     s->constants_digest = 0;
-    s->archive_version = CFT_ARCHIVE_VERSION;   /* as the real create() writes */
+    s->archive_version = 0;   /* as the real create() leaves it: the
+                               * allocation helpers set CFT_ARCHIVE_VERSION */
     return s;
 }
 

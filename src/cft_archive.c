@@ -1102,7 +1102,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
         char why[512];
         s->n_elem = 0;
         s->hiwater_n_elem = 0;                          /* no mark */
-        const int ck = cft_ias15_check_loaded(s, 0, why, sizeof why);
+        const int ck = cft_ias15_check_loaded(s, 0, 0, why, sizeof why);
         if (ck != CFT_CHECK_OK){
             fprintf(stderr, "cft-rebound: refusing the loaded state: %s\n", why);
             return ck == CFT_CHECK_VERSION ? CFT_ARCHIVE_UNKNOWN_VERSION
@@ -1128,8 +1128,10 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
         /* At accurate = 0 a state saved between a body-count change and the
          * next step holds the count before the change, and the shim adopts
          * it at that count (round 6, R7, item 16): its own fields must
-         * agree, and they are held to that below and by the one check. At
-         * accurate = 1 the count is REBOUND's, as it always was. */
+         * agree, and they are held to that below and by the one check,
+         * which also refuses such a save above binary64 from before 1.0,
+         * whose count cannot be trusted (item 19). At accurate = 1 the count
+         * is REBOUND's, as it always was. */
         if (info->n_elem != 3ull * (uint64_t)r->N * E && (s->accurate || E != 1 || info->n_elem % 3))
             return CFT_ARCHIVE_COUNT_MISMATCH;
         s->E = (size_t)E;
@@ -1252,10 +1254,13 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
      * one check the shim runs again when it adopts the state, and the
      * only one REBOUND's own load reaches. The probe above read the
      * file; this reads what the loader left in the state. No engine is
-     * open here, so the constants' digest waits for the first step. */
+     * open here, so the constants' digest waits for the first step. With
+     * the count the particles take, so that a save between a count change
+     * and a step from before 1.0, above binary64, is refused here as at the
+     * first step (item 19). */
     {
         char why[512];
-        int ck = cft_ias15_check_loaded(s, 0, why, sizeof why);
+        int ck = cft_ias15_check_loaded(s, 0, (size_t)(3ull * (uint64_t)r->N * (uint64_t)s->E), why, sizeof why);
         if (ck != CFT_CHECK_OK){
             fprintf(stderr, "cft-rebound: refusing the loaded state: %s\n", why);
             return ck == CFT_CHECK_VERSION ? CFT_ARCHIVE_UNKNOWN_VERSION
@@ -1319,8 +1324,11 @@ struct reb_simulation *cft_archive_load(const char *filename, int64_t snapshot,
         return NULL;
     }
     /* And a format version this build does not read, before anything is
-     * loaded too (round 6, R7, item 7). */
-    if (info.has_cft && info.has_archive_version && info.archive_version != CFT_ARCHIVE_VERSION){
+     * loaded too (round 6, R7, item 7). 0 is none, as the field's absence
+     * is: what a save before the first step says, and a save of a state
+     * loaded from before 1.0 and not stepped since (item 19). */
+    if (info.has_cft && info.has_archive_version && info.archive_version
+            && info.archive_version != CFT_ARCHIVE_VERSION){
         char detail[512];
         snprintf(detail, sizeof detail,
                  "its cft_archive_version is %u, and this build reads archive format %u and "

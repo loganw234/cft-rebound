@@ -64,15 +64,21 @@ enum cft_archive_status {
     CFT_ARCHIVE_FORMAT_MISMATCH = -1, /* the archive's cft_format is not the run's format: refused */
     CFT_ARCHIVE_COUNT_MISMATCH  = -2, /* the element count and the blob lengths disagree: refused.
                                        * Among them every archive a build before 1.0 saved above
-                                       * binary64 without cft_archive_bind(): its blobs are short */
+                                       * binary64 without cft_archive_bind(): its blobs are short;
+                                       * and a save it made above binary64 between a body-count
+                                       * change and the next step, whose count cannot be trusted */
     CFT_ARCHIVE_NO_FILE         = -3,
     CFT_ARCHIVE_BAD             = -4, /* unreadable or corrupt */
     CFT_ARCHIVE_UNKNOWN_VERSION = -5  /* cft_archive_version is not one this build reads: refused */
 };
 
-/* The archive format this build writes, in every archive's
- * cft_archive_version, and the one it reads. An archive without the field
- * was written before 1.0 and loads as it always did. */
+/* The archive format this build writes, in the cft_archive_version of every
+ * snapshot that holds a wide state it published, and the one it reads. A
+ * save before the first step writes 0, as does a save of a state loaded
+ * from before 1.0 and not stepped since. An archive without the field was
+ * written before 1.0 and loads as it always did, but for a save between a
+ * body-count change and the next step above binary64, which is refused at
+ * accurate = 0 as at 1 (round 6, R7, item 19). */
 #define CFT_ARCHIVE_VERSION 1
 
 const char *cft_archive_status_str(enum cft_archive_status s);
@@ -144,9 +150,11 @@ struct cft_archive_info {
     uint64_t identity_bytes;
     int      identity_cut;
 
-    /* cft_archive_version (round 6, R7): CFT_ARCHIVE_VERSION for every
-     * archive written since 1.0, and 0 with has_archive_version 0 for one
-     * written before it. */
+    /* cft_archive_version (round 6, R7): CFT_ARCHIVE_VERSION for a snapshot
+     * whose wide state a build since 1.0 published; 0 with
+     * has_archive_version 1 for a save before the first step, or of a state
+     * loaded from before 1.0 and not stepped since (item 19); and 0 with
+     * has_archive_version 0 for one written before 1.0. */
     uint32_t archive_version;
     int      has_archive_version;
 };
@@ -176,7 +184,9 @@ int cft_archive_bind(struct reb_simulation *r);
  * made between a body-count change and the next step holds the count
  * before the change, and the first step takes the change, as the run that
  * saved it would have (since 1.0; at accurate = 1 such a save holds the
- * count after it).
+ * count after it). Such a save that a build before 1.0 made above
+ * binary64 is refused, CFT_ARCHIVE_COUNT_MISMATCH: its count cannot be
+ * trusted. Its binary64 ones load.
  * A snapshot saved before the first step - REBOUND's interval and step
  * snapshots take snapshot 0 so - holds no wide state at all, and neither
  * does an archive whose wide fields were taken out: each loads

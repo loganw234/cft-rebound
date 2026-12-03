@@ -178,8 +178,11 @@
  * (NOTE 3 in src/cft_archive.c). cft_archive_finish_load() still checks
  * both against the file. */
 
-/* THE ARCHIVE'S FORMAT VERSION (round 6, R7): 1, from this build on. An
- * archive without it was written before 1.0. Appended just before
+/* THE ARCHIVE'S FORMAT VERSION (round 6, R7): 1, from this build on, in a
+ * snapshot whose wide state it published, and 0 in one that holds none it
+ * published - a save before the first step, or of a state loaded from
+ * before 1.0 and not stepped since (item 19). An archive without it was
+ * written before 1.0. Appended just before
  * cft_n_elem for the reason the byte fields below are: an older build's
  * reader stops at the first name it does not know, and in this place a
  * single snapshot loses only cft_n_elem there, which such a build repairs
