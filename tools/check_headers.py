@@ -48,6 +48,16 @@ in the stage, never passed in: MSYS2 rewrites an argument that looks like a
 POSIX path on its way to a Windows program, and the lines are what a user
 copies anyway.
 
+The -L rule (round 6, R7, item 31): each LDLIBS line names the install's
+own library directory, the one the stage holds the libraries at, exactly
+once. Any other -L - the HIP runtime's, which a HIP=1 install prints
+beside its own - is allowed only outside the source tree, the build tree
+and the stage, and is said beside the libraries it is for. CFLAGS keeps
+exactly one -I: no build prints a second. On planted copies of the lines,
+the HIP=1 shape must pass, and three controls must each be refused by
+name: (e) the install's own -L wrong, (f) a second -L inside the build
+tree, (g) the install's own -L missing.
+
 Usage (the tiers):  python tools/check_headers.py --build build --stage build/hstage
                         --reb third_party/rebound/src --cc cc --cxx g++
 """
@@ -75,6 +85,121 @@ def verdict(ok, what):
 def run(cmd, env=None, cwd=None):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd)
     return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+# The libraries a printed line names that the install or the system
+# provides: what another -L directory is never said to be "for".
+OURS_L = {"-lcft_rebound", "-lcft_ias15", "-lcft", "-lrebound"}
+SYSTEM_L = {"-lm", "-lc", "-lgcc", "-lstdc++", "-lpthread", "-ldl", "-lrt", "-luuid", "-lws2_32"}
+
+
+def norm(p):
+    """A path to compare: forward slashes, no trailing slash, and on Windows
+    MSYS2's /c/... read as c:/..., in one case."""
+    p = p.replace("\\", "/").rstrip("/")
+    if os.name == "nt":
+        m = re.match(r"^/([a-zA-Z])(/.*)?$", p)
+        if m:
+            p = m.group(1) + ":" + (m.group(2) or "")
+        p = p.lower()
+    return p
+
+
+def inside(d, root):
+    n, r = norm(d), norm(root)
+    return n == r or n.startswith(r + "/")
+
+
+def l_dirs(ldlibs):
+    """A printed LDLIBS line's -L directories in order, each with the -l
+    flags after it, up to the next -L, that are neither the install's nor
+    the system's."""
+    out = []
+    for f in ldlibs:
+        if f.startswith("-L"):
+            out.append((f[2:], []))
+        elif f.startswith("-l") and out and f not in OURS_L and f not in SYSTEM_L:
+            out[-1][1].append(f)
+    return out
+
+
+def judge_l(lines, found, trees):
+    """THE -L RULE (round 6, R7, item 31). Each printed line names the
+    install's own library directory, the one the stage holds libcft_ias15.a
+    at (`found`), exactly once; and any other -L only outside the source
+    tree, the build tree and the stage (`trees`, each named, the innermost
+    first), each said beside the libraries it is for. A HIP=1 install
+    prints the HIP runtime's directory beside its own -
+    "-L/usr/local/lib ... -L/opt/rocm/lib -Wl,-rpath,/opt/rocm/lib
+    -lamdhip64 -lstdc++" (G1, MEASURED on nvidia-box, 2026-12-03) - which
+    the leg had refused for naming two. Returns (ok, the own directories as
+    printed, the others said, the faults)."""
+    own, others, faults = set(), [], []
+    for which in ("dropin", "subprocess"):
+        ds = l_dirs(lines[which]["LDLIBS"])
+        mine = [d for d, _ in ds if len(found) == 1 and norm(found[0]).endswith("/" + norm(d).lstrip("/"))]
+        if len(mine) != 1:
+            faults.append("the %s line names the install's own library directory (where the stage holds "
+                          "libcft_ias15.a, %s) %d times; its -L: %s"
+                          % (which, found[0] if len(found) == 1 else "%d places" % len(found), len(mine),
+                             " ".join("-L" + d for d, _ in ds) or "none"))
+        own.update(mine)
+        for d, libs in ds:
+            if d in mine:
+                continue
+            # a printed path the stage holds under DESTDIR, as the install's
+            # own is, is the stage's too; a drive letter is never under it
+            n = norm(d)
+            staged = (not re.match(r"^[a-zA-Z]:", n)
+                      and os.path.isdir(os.path.join(trees[0][1], *n.lstrip("/").split("/"))))
+            where = "the stage" if staged else next((name for name, root in trees if inside(d, root)), None)
+            if where:
+                faults.append("-L%s, on the %s line, is inside %s" % (d, which, where))
+            else:
+                others.append("-L%s for %s" % (d, " ".join(libs) if libs else "no library of its own"))
+    return not faults, sorted(own), sorted(set(others)), faults
+
+
+def l_rule(lines, found, trees, build):
+    """The -L rule on planted lines (round 6, R7, item 31): the HIP=1 shape
+    passes, the HIP runtime's directory said with its library; and three
+    controls, each a planted line that must be refused by name - the
+    install's own -L wrong, a second -L inside the build tree, the
+    install's own -L missing. Planted into copies of the printed lines, in
+    memory: the rule reads nothing else."""
+    print("check_headers: the -L rule on planted lines (round 6, R7, item 31)", flush=True)
+    own = [d for d, _ in l_dirs(lines["dropin"]["LDLIBS"])
+           if len(found) == 1 and norm(found[0]).endswith("/" + norm(d).lstrip("/"))]
+    if len(own) != 1:
+        verdict(False, "the -L rule, planted: the printed drop-in line names the install's own -L %d times, "
+                "so nothing could be planted" % len(own))
+        return
+    flag = "-L" + own[0]
+
+    def planted(edit):
+        return {k: {"CFLAGS": list(v["CFLAGS"]), "LDLIBS": edit(list(v["LDLIBS"]))} for k, v in lines.items()}
+
+    hip = planted(lambda l: l + ["-L/opt/rocm/lib", "-Wl,-rpath,/opt/rocm/lib", "-lamdhip64", "-lstdc++"])
+    ok, own_h, others, faults = judge_l(hip, found, trees)
+    verdict(ok and own_h == own and others == ["-L/opt/rocm/lib for -lamdhip64"],
+            "the HIP=1 shape (G1's line: the install's own -L, then -L/opt/rocm/lib -Wl,-rpath,/opt/rocm/lib "
+            "-lamdhip64 -lstdc++) passes: the install's own -L%s, and %s%s"
+            % (own_h[0] if own_h else " (none)", ", ".join(others) or "nothing else",
+               "".join("\n           " + f for f in faults)))
+    cases = (
+        ("(e)", "the install's own -L wrong (-L/usr/local/lib64)",
+         planted(lambda l: [("-L/usr/local/lib64" if f == flag else f) for f in l]), "0 times"),
+        ("(f)", "a second -L inside the build tree",
+         planted(lambda l: l + ["-L" + os.path.join(build, "planted").replace("\\", "/"), "-lplanted"]),
+         "is inside the build tree"),
+        ("(g)", "the install's own -L missing",
+         planted(lambda l: [f for f in l if f != flag]), "0 times"),
+    )
+    for tag, what, cp, phrase in cases:
+        ok, _, _, faults = judge_l(cp, found, trees)
+        named = [f for f in faults if phrase in f]
+        verdict(not ok and bool(named), "control %s, %s: refused by name: %s"
+                % (tag, what, named[0] if named else "NOT refused" if ok else "; ".join(faults)))
 
 
 def printed_lines(log):
@@ -304,17 +429,26 @@ def main():
     hi, hl = staged_dirs(stage, "cft_ias15.h", skip), staged_dirs(stage, "libcft_ias15.a", skip)
     hb = staged_dirs(stage, "ias15_cft" + EXE, skip)
 
+    # -I stays exactly one: the install prints CFLAGS as -I$(INCLUDEDIR),
+    # the placeholder and $(REB_USEFLAGS) (Makefile, the install recipe),
+    # and $(LIBS), where HIP=1 adds its directory, reaches only LDLIBS - so
+    # a HIP=1 install prints no second -I (READ, round 6, R7, item 31).
     def at(found, said):
         return (len(found) == 1 and len(set(said)) == 1 and
                 found[0].replace("\\", "/").rstrip("/").endswith(said[0].rstrip("/")))
-    if not verdict(at(hi, incs) and at(hl, libs) and len(hb) == 1,
+    trees = (("the stage", stage), ("the build tree", os.path.abspath(a.build)), ("the source tree", ROOT))
+    l_ok, l_own, l_others, l_faults = judge_l(lines, hl, trees)
+    l_rule(lines, hl, trees, os.path.abspath(a.build))
+    if not verdict(at(hi, incs) and l_ok and len(l_own) == 1 and len(hb) == 1,
                    "the printed -I%s and -L%s are where the install put the headers and the libraries, under "
-                   "DESTDIR, and the program is in %s"
-                   % ("/".join(sorted(set(incs))), "/".join(sorted(set(libs))),
-                      os.path.relpath(hb[0], stage) if len(hb) == 1 else "%d places" % len(hb))):
+                   "DESTDIR, and the program is in %s%s%s"
+                   % ("/".join(sorted(set(incs))), "/".join(l_own) or "(none)",
+                      os.path.relpath(hb[0], stage) if len(hb) == 1 else "%d places" % len(hb),
+                      ("; outside the trees beside it: " + ", ".join(l_others)) if l_others else "",
+                      "".join("\n           " + f for f in l_faults))):
         print("RESULT: FAIL")
         return 1
-    incd, libd = incs[0], libs[0]
+    incd, libd = incs[0], l_own[0]
     sinc, slib, sbin = hi[0], hl[0], hb[0]
 
     ours = sorted(f for f in os.listdir(os.path.join(ROOT, "include")) if f.endswith(".h"))
