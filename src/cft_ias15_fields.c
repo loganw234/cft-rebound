@@ -212,6 +212,17 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                          "damaged.", (unsigned)s->reread);
         return CFT_CHECK_VALUE;
     }
+    /* At accurate = 1 a change the state took leaves nothing to re-read -
+     * the hooks carry it - so a 1 is a change it did not take: a hook that
+     * could not adopt the loaded state marks it (round 6, R7, item 28;
+     * VR7's F5). Such a save holds the state from before the change beside
+     * the particles from after it. */
+    if (s->accurate && s->reread == 1){
+        snprintf(why, n, "the archive's cft_reread is 1 at accurate = 1: a save made after a count "
+                         "change that the state did not take. Load one saved after a step, or the "
+                         "snapshot before it.");
+        return CFT_CHECK_LENGTH;
+    }
     /* No wide state at all: a simulation that has not stepped - one just
      * made, or a save before its first step, as REBOUND's interval and step
      * snapshots take snapshot 0. Its first step promotes the binary64

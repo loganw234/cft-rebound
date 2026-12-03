@@ -3586,6 +3586,160 @@ static int big_case(int format, const char *fname){
     return 1;
 }
 
+/* ------------------------------------------------------------------ */
+/* Item 28 (round 6, R7; VR7's F5, the lead's ruling of 2026-12-03). At
+ * accurate = 1 an add or a removal after a load that the hook cannot carry -
+ * here because the environment names a route variable the door does not
+ * have, so the engine will not open - is left to the first step, which said
+ * "another simulation held the engine" whatever the cause; and a save made in
+ * between, after a removal and an add that keep the count, held the loaded
+ * state beside the shifted particles with nothing to say so, and resumed off
+ * the run. Now the step names what stopped the hook, and the hooks mark
+ * cft_reread at both settings, so every load path refuses such a save by
+ * name. Each path in a child, fresh as a user's process, where the engine
+ * opens for the first time; the same change with the environment right is
+ * carried, and its save says 0 and loads by every path. */
+#define ENV_BAD "CFT_REBOUND_ROUTE_SCALR"
+
+static void gate_setenv(const char *name, const char *value){
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1); else unsetenv(name);
+#endif
+}
+static const char *last_error(struct reb_simulation *r){
+    const char *e = NULL;
+    for (size_t i = 0; r->messages && i < reb_messages_max_N; i++)
+        if (r->messages[i] && r->messages[i][0] == 'e') e = r->messages[i] + 1;
+    return e;
+}
+
+/* --env-child PATH K: PATH loaded by path K (0, 1, 2) with ENV_BAD set; a
+ * removal and an add; a save to PATH.env; a step; ENV_BAD unset; a step.
+ * What each left, on stdout. */
+static int env_child_main(const char *P, long k){
+    char Q[600];
+    snprintf(Q, sizeof Q, "%s.env", P);
+    gate_setenv(ENV_BAD, "1");
+    enum cft_archive_status st;
+    struct reb_simulation *b = al_load_at(P, 0, (int)k, -1, &st);
+    if (!b){ printf("env-child: no simulation (%s)\n", cft_archive_status_str(st)); return 0; }
+    b->save_messages = 1;
+    al_event(b, 2);
+    int n_err = 0;
+    (void)first_error(b, &n_err);
+    printf("env-child: after the removal and the add status %d and %d error(s), %zu particles\n",
+           (int)b->status, n_err, (size_t)b->N);
+    remove(Q);
+    reb_simulation_save_to_file(b, Q);
+    reb_simulation_steps(b, 1);
+    const char *e = last_error(b);
+    printf("env-child: the first step: %s\n", e ? e : "(no message)");
+    gate_setenv(ENV_BAD, NULL);
+    reb_simulation_steps(b, 1);
+    e = last_error(b);
+    printf("env-child: the environment put right, the next step: %s\n", e ? e : "(no message)");
+    reb_simulation_free(b);
+    return 0;
+}
+
+static int env_case(int format, const char *fname){
+    static const char *P = "gate_real_env.bin", *R = "gate_real_env_carried.bin", *out = "gate_real_env_child.txt";
+    static const char *const path_name[3] = { "cft_archive_load", "REBOUND's own load", "load + finish_load" };
+    char Q[64];
+    snprintf(Q, sizeof Q, "%s.env", P);
+    int ok = 1;
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        cft_ias15_get_state(r)->accurate = 1;
+        reb_simulation_steps(r, 3);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+    }
+    for (long k = 0; k < 3; k++){
+        char buf[8192], l1[1024], l2[1024], l3[1024];
+        remove(out);
+        remove(Q);
+        const int rc = sw_child("--env-child", P, k, out);
+        sw_read(out, buf, sizeof buf);
+        sw_line(buf, "env-child: after the removal", l1, sizeof l1);
+        sw_line(buf, "env-child: the first step", l2, sizeof l2);
+        sw_line(buf, "env-child: the environment put right", l3, sizeof l3);
+        const int quiet = strstr(l1, "status 1 ") == NULL && strstr(l1, " and 0 error(s)") != NULL;
+        const int env_said = strstr(l2, ENV_BAD) != NULL;
+        const int named = strstr(l3, "while the engine could not be opened") != NULL
+                          && strstr(l3, "another simulation") == NULL;
+        const int good_a = rc == 0 && quiet && env_said && named;
+        const char *said3 = strstr(l3, "ias15_cft:");
+        printf("  %-6s %s  item 28(a), accurate = 1, %s with %s set, a removal and an add: in a child, the "
+               "hook said nothing; the first step named the variable; put right, the next step names the "
+               "engine and no other simulation: %.260s\n", fname, good_a ? "ok  " : "FAIL", path_name[k],
+               ENV_BAD, said3 ? said3 : (l3[0] ? l3 : (buf[0] ? buf : "(no output)")));
+        ok = good_a && ok;
+        /* (b): the save made in between, where the environment is right */
+        const int byte = rr_byte(Q);
+        int refused_named = 0;
+        {
+            char b2[8192];
+            remove(out);
+            const int rc2 = sw_child("--big-child", Q, 0, out);
+            sw_read(out, b2, sizeof b2);
+            int said = 0;
+            for (const char *q = b2; (q = strstr(q, "a save made after a count change that the state did not take")) != NULL; q++) said++;
+            refused_named = rc2 == 0 && said == 2 && strstr(b2, "big-child: cft_archive_load refused")
+                            && strstr(b2, "cft_archive_finish_load refused");
+        }
+        int status = 0, n_err = 0;
+        const char *err = NULL, *warn = NULL;
+        double t0 = 0, t1 = 0;
+        char keep[600];
+        const int stepped = reb_load_step(Q, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep);
+        const int own_named = stepped && status == REB_STATUS_GENERIC_ERROR && t0 == t1 && err
+                              && strstr(err, "a save made after a count change that the state did not take");
+        const int good_b = byte == 1 && refused_named && own_named;
+        printf("  %-6s %s  item 28(b), that save (made between the hook and the refused step): cft_reread "
+               "%d; refused by name where the environment is right, by cft_archive_load and load + "
+               "finish_load %s, by REBOUND's own load and a step %s\n", fname, good_b ? "ok  " : "FAIL",
+               byte, refused_named ? "yes" : "NO", own_named ? "yes" : "NO");
+        ok = good_b && ok;
+        remove(Q);
+    }
+    /* the same change with the environment right is carried: its save says
+     * 0, and loads and steps by every path */
+    {
+        enum cft_archive_status st;
+        struct reb_simulation *b = al_load_at(P, 0, 0, format, &st);
+        int byte = -2, loads = 0;
+        if (b){
+            al_event(b, 2);
+            remove(R);
+            reb_simulation_save_to_file(b, R);
+            reb_simulation_free(b);
+            byte = rr_byte(R);
+            for (int pth = 0; pth < 3; pth++){
+                enum cft_archive_status s2;
+                struct reb_simulation *c = al_load_at(R, 0, pth, format, &s2);
+                if (c && s2 == CFT_ARCHIVE_EXACT){
+                    reb_simulation_steps(c, 2);
+                    loads += c->status != REB_STATUS_GENERIC_ERROR;
+                }
+                if (c) reb_simulation_free(c);
+            }
+        }
+        const int good = byte == 0 && loads == 3;
+        printf("  %-6s %s  item 28, the same removal and add with the environment right, carried: its save "
+               "says cft_reread %d, and %d of 3 paths load and step it\n", fname, good ? "ok  " : "FAIL",
+               byte, loads);
+        ok = good && ok;
+        remove(R);
+    }
+    remove(P);
+    remove(out);
+    return ok;
+}
+
 /* VR7's A, B and C (round 6, R7), each by a planted copy of a real archive. */
 static int planted_fields_case(int format, const char *fname){
     static const char *P0 = "gate_real_plant0.bin", *P = "gate_real_plant1.bin";
@@ -4172,6 +4326,7 @@ int main(int argc, char **argv){
         if (!strcmp(argv[i], "--switch-child") || !strcmp(argv[i], "--switch-rebound"))
             return switch_child_main(argv[i], argv[i + 1], atol(argv[i + 2]));
         if (!strcmp(argv[i], "--big-child")) return big_child_main(argv[i + 1]);
+        if (!strcmp(argv[i], "--env-child")) return env_child_main(argv[i + 1], atol(argv[i + 2]));
     }
 
     /* A phase writes only its dump to stdout, so a shell can diff two
@@ -4232,6 +4387,9 @@ int main(int argc, char **argv){
            "bytes) refused by cft_archive_load and by REBOUND's load and the probe, naming the size and the "
            "limit; where a long is 8 bytes, said not to apply. 16 also holds item 25(c): both causes, and "
            "where the whole snapshots end, a copy cut there loaded\n");
+    printf("          20. item 28: at accurate 1, a removal and an add after a load that the hook cannot carry "
+           "(a misspelt route variable, in a child): the step names the engine, not another simulation; a "
+           "save made between says cft_reread 1 and is refused by name by every path; carried, it says 0\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -4263,6 +4421,7 @@ int main(int argc, char **argv){
         ok = reread_case(fmts[only], names[only]) && ok;
         ok = hook_refusal_case(fmts[only], names[only]) && ok;
         ok = big_case(fmts[only], names[only]) && ok;
+        ok = env_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");
