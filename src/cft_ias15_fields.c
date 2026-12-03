@@ -206,6 +206,37 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                  s->hiwater_n_elem, (int)CFT_REBOUND_MAX_BODIES, CFT_IAS15_MAX_ELEM);
         return CFT_CHECK_LENGTH;
     }
+    /* The 4 bytes after cft_reread (round 6, R7, item 29; VR7's F6). READ:
+     * REBOUND's own reader copies a scalar field's whole stored length into
+     * the state (binarydata.c, the simple types: fread(pointer,
+     * field.size_data, 1, inf)), so a cft_reread of 5 to 8 bytes writes its
+     * last bytes into reread_pad, which no field names and create() zeroes.
+     * This library's two paths refuse such a field from the file, by name,
+     * before REBOUND reads it; REBOUND's own load meets it only here. One
+     * of 9 bytes or more writes past the struct - REBOUND's, upstream, as
+     * for every scalar (the lead's ruling 3). */
+    if (s->reread_pad){
+        snprintf(why, n, "the archive's cft_reread is longer than its 4 bytes: the 4 after them read "
+                         "%u, not 0. The file is damaged.", (unsigned)s->reread_pad);
+        return CFT_CHECK_VALUE;
+    }
+    /* The re-read is 0 or 1 (round 6, R7, item 24). */
+    if (s->reread > 1){
+        snprintf(why, n, "the archive's cft_reread is %u, which is not 0 or 1: the file is "
+                         "damaged.", (unsigned)s->reread);
+        return CFT_CHECK_VALUE;
+    }
+    /* At accurate = 1 a change the state took leaves nothing to re-read -
+     * the hooks carry it - so a 1 is a change it did not take: a hook that
+     * could not adopt the loaded state marks it (round 6, R7, item 28;
+     * VR7's F5). Such a save holds the state from before the change beside
+     * the particles from after it. */
+    if (s->accurate && s->reread == 1){
+        snprintf(why, n, "the archive's cft_reread is 1 at accurate = 1: a save made after a count "
+                         "change that the state did not take. Load one saved after a step, or the "
+                         "snapshot before it.");
+        return CFT_CHECK_LENGTH;
+    }
     /* No wide state at all: a simulation that has not stepped - one just
      * made, or a save before its first step, as REBOUND's interval and step
      * snapshots take snapshot 0. Its first step promotes the binary64

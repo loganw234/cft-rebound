@@ -39,9 +39,14 @@ store's size is read from REBOUND's own header.
     python tools/check_refusals.py --list-inputs    the files it reads, one a line
 
 The files it reads are READS and REBOUND's rebound.h, and nothing else: every
-read goes through source(), which refuses a file READS does not name. So the
+read goes through source(), which refuses a file READS does not name, or
+rebound_header(); and guard_reads() refuses, by line, any other read in this
+script's text, module level included - open() or any alias of it, io.open,
+builtins.open, os.open, codecs.open, a path's read_text() and read_bytes(), a
+getattr() of one by name (round 6, R7; VR7's third and fourth looks). So the
 Makefile's input list for the leg, which is this script's own --list-inputs,
-cannot miss one (round 6, R7; VR7's second look, small defect 4).
+cannot miss one (VR7's second look, small defect 4). It does not hold a read
+through exec(), eval() or __import__().
 """
 import argparse
 import os
@@ -64,29 +69,81 @@ def source(path):
     return open(os.path.join(root, path), encoding="utf-8").read()
 
 
+def rebound_header(rebound):
+    """The text of REBOUND's rebound.h, the one file this reads that is not
+    one of READS; --list-inputs prints its path beside them."""
+    return open(os.path.join(rebound, "rebound.h"), encoding="utf-8").read()
+
+
+# The functions that may read a file: source() for READS, rebound_header()
+# for rebound.h, and guard_reads() for this script's own text. Nothing else
+# may, wherever it stands - at module level too.
+READERS = ("source", "rebound_header", "guard_reads")
+# Calls that read a file: a plain open(), and these attributes of anything -
+# io.open, builtins.open, os.open, codecs.open, os.fdopen, and a path's
+# open(), read_text() and read_bytes().
+READING_ATTRS = ("open", "fdopen", "read_text", "read_bytes")
+
+
 def guard_reads():
-    """No read of a file but through source(), or of REBOUND's rebound.h in
-    main(): a plain open() anywhere else would read a file the Makefile's
-    input list for this leg does not name (VR7's third look). Read from this
-    script's own text, which is itself one of the leg's inputs."""
+    """No read of a file but through READERS: a read anywhere else would read
+    a file the Makefile's input list for this leg does not name (VR7's third
+    and fourth looks). Held on this script's own text, which is itself one of
+    the leg's inputs, by an ast walk of the whole module, module level
+    included: a call of open, or of an attribute in READING_ATTRS, outside
+    READERS; any name bound to open or to one of those attributes, by an
+    assignment or an import; and a getattr() that asks for one by name. What
+    it does not hold, said so: a read through exec(), eval() or
+    __import__(), and a module of this tree's own that reads."""
     import ast
     with open(os.path.abspath(__file__), encoding="utf-8") as f:
         own = f.read()
     tree = ast.parse(own)
     bad = []
-    for fn in ast.walk(tree):
-        if not isinstance(fn, ast.FunctionDef):
-            continue
-        for node in ast.walk(fn):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open"):
-                continue
-            text = ast.get_source_segment(own, node) or ""
-            if fn.name in ("source", "guard_reads") or (fn.name == "main" and "rebound.h" in text):
-                continue
-            bad.append("line %d, in %s()" % (node.lineno, fn.name))
+
+    def where(stack, node):
+        return "line %d, %s" % (node.lineno, "in %s()" % stack[-1] if stack else "at module level")
+
+    def reads(node):
+        f = node.func
+        if isinstance(f, ast.Name) and f.id == "open":
+            return "a plain open()"
+        if isinstance(f, ast.Attribute) and f.attr in READING_ATTRS:
+            return "a call of .%s()" % f.attr
+        if (isinstance(f, ast.Name) and f.id == "getattr" and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant) and node.args[1].value in ("open",) + READING_ATTRS):
+            return "a getattr() of %r" % node.args[1].value
+        return None
+
+    def binds(node):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            v = node.value
+            if isinstance(v, ast.Name) and v.id == "open":
+                return "a name bound to open"
+            if isinstance(v, ast.Attribute) and v.attr in READING_ATTRS:
+                return "a name bound to .%s" % v.attr
+        if isinstance(node, ast.ImportFrom):
+            for a in node.names:
+                if a.name in ("open",) + READING_ATTRS:
+                    return "an import of %s from %s" % (a.name, node.module)
+        return None
+
+    def visit(node, stack):
+        inside = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        if inside:
+            stack = stack + [node.name]
+        allowed = bool(stack) and stack[0] in READERS
+        if not allowed:
+            what = reads(node) if isinstance(node, ast.Call) else binds(node)
+            if what:
+                bad.append("%s %s" % (what, where(stack, node)))
+        for child in ast.iter_child_nodes(node):
+            visit(child, stack)
+
+    visit(tree, [])
     if bad:
-        raise SystemExit("check_refusals: FAIL a plain open() at %s reads a file READS does not name, "
-                         "so the Makefile's input list for this leg would miss it" % "; ".join(bad))
+        raise SystemExit("check_refusals: FAIL %s reads a file READS does not name, so the Makefile's input "
+                         "list for this leg would miss it" % "; ".join(bad))
 
 INT_WIDTH = {"": 11, "h": 6, "hh": 4, "l": 20, "ll": 20, "z": 20, "j": 20}
 HEX_WIDTH = {"": 8, "h": 4, "hh": 2, "l": 16, "ll": 16, "z": 16, "j": 16}
@@ -288,8 +345,7 @@ def main():
     if a.src:
         root = os.path.abspath(a.src)
 
-    m = re.search(r"#define\s+REB_STRING_SIZE_MAX\s+(\d+)",
-                  open(os.path.join(a.rebound, "rebound.h"), encoding="utf-8").read())
+    m = re.search(r"#define\s+REB_STRING_SIZE_MAX\s+(\d+)", rebound_header(a.rebound))
     if not m:
         raise SystemExit("check_refusals: no REB_STRING_SIZE_MAX in %s" % a.rebound)
     store = int(m.group(1)) - 2

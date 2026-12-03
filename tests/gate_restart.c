@@ -168,7 +168,7 @@ int main(int argc, char **argv){
                 "clock fields + %d identity + %d scalars at each of fp64/fp128/fp256, "
                 "every name cft_-prefixed and unique, every walker index a distinct "
                 "member, the fields appended 2026-11-02 after every older one, "
-                "cft_n_elem last\n",
+                "cft_n_elem and then cft_reread last\n",
                 CFT_N_BLOBS, CFT_N_ALIAS_BLOBS, CFT_N_CLOCK_BLOBS, CFT_N_IDENTITY,
                 CFT_N_SCALARS);
     if (shape) fail = 1;

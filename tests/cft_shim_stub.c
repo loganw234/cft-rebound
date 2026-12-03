@@ -57,6 +57,7 @@ static void *shim_create(void){
     s->constants_digest = 0;
     s->archive_version = 0;   /* as the real create() leaves it: the
                                * allocation helpers set CFT_ARCHIVE_VERSION */
+    s->reread = 0;            /* as the real create() leaves it (item 24) */
     return s;
 }
 

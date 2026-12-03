@@ -453,6 +453,29 @@ struct cft_ias15_state {
      * by name. */
     uint32_t archive_version;
 
+    /* What an 8-byte cft_archive_version writes past the version (VR7's
+     * C): padding until item 24, a member that no field names since, so
+     * that it stays harmless. */
+    uint32_t archive_version_pad;
+
+    /* A RE-READ PENDING AT THE SAVE (round 6, R7, item 24), the archive's
+     * cft_reread: 1 while the next step is to re-read every particle, the
+     * clock and both steps from binary64 - at accurate = 0, after a
+     * body-count change and before the step that takes it - and 0
+     * otherwise. A scalar, 0 from create(), so that every save carries it,
+     * as every save carries cft_archive_version: a field that left an
+     * archive's later saves would be written by REBOUND's append as a name
+     * with no data, which damages the archive (item 17). Not a buffer:
+     * REBOUND's loader reallocates a pointer field the state already
+     * holds, and from Python that is the wheel's UCRT realloc on this
+     * library's msvcrt block (WHICH HEAP, src/cft_ias15_fields.c). Every
+     * load path reads a 1 and leaves the first step to re-read, as the run
+     * that saved it did; any value but 0 or 1 is refused by name. The
+     * engine's own, like the members above. */
+    uint32_t reread;
+    /* What an 8-byte cft_reread writes past it: no field names it. */
+    uint32_t reread_pad;
+
     /* Which heap a loaded state's buffers came from is NOT a member: an
      * 8-byte cft_archive_version wrote the member that said so, because
      * REBOUND's reader copies a scalar field's whole length into the struct
