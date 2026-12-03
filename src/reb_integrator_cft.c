@@ -1796,6 +1796,18 @@ static void cft_ias15_free(void *p){
     struct cft_ias15_state *st = p;
     if (!st) return;
     count_at_load_drop(st);
+    /* The archive guard's countdown and any refusal it kept are this
+     * simulation's (item 30). The guard knows a simulation by its state's
+     * address, and the next state can be allocated where this one was:
+     * MEASURED at fp256, a resumed run and a new simulation on the same
+     * archive inherited a countdown and skipped their first check, and
+     * neither was refused. */
+    if (guard_st == st){
+        guard_st = NULL;
+        guard_file[0] = '\0';
+        guard_steps_left = 0;
+    }
+    if (guard_refused_st == st) guard_refused_st = NULL;
     const int was_owner = (engine_owner == st);
     if (engine_owner == st){
         /* The engine's buffers are the process's and stay allocated;

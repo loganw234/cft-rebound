@@ -4270,6 +4270,26 @@ static int guard_case(int format, const char *fname){
     }
     remove(P);
     remove(out);
+    /* The countdown is its simulation's: once freed, no bound is in force.
+     * The guard knows a simulation by its state's address, and the next
+     * state can be allocated there (MEASURED before the fix, at fp256: a
+     * resumed run and a new simulation on the same archive inherited a
+     * countdown, skipped their first check, and were not refused). */
+    {
+        static const char *PF = "gate_real_guard_free.bin";
+        remove(PF);
+        struct reb_simulation *a = build(format, 0.01);
+        reb_simulation_save_to_file_interval(a, PF, 0.01);
+        reb_simulation_steps(a, 2);
+        const long long before = cft_ias15_archive_guard_bound();
+        reb_simulation_free(a);
+        const long long after = cft_ias15_archive_guard_bound();
+        remove(PF);
+        const int good = before >= 0 && after == -1;
+        printf("  %-6s %s  item 30, the countdown is its simulation's: the bound in force %lld while it runs "
+               "with an automatic archive, %lld once it is freed\n", fname, good ? "ok  " : "FAIL", before, after);
+        ok = good && ok;
+    }
 #ifdef _WIN32
     /* At the real limit, on sparse files. Lines 1 to 3: REBOUND's heartbeat
      * held off by putting the next save in the future, so that only the
@@ -5075,7 +5095,8 @@ int main(int argc, char **argv){
            "step at accurate 0 and 1, in step mode, adds by a heartbeat at accurate 0 and 1 (eight at once near "
            "the limit, refused by the add's own check); an archive already "
            "past, resumed (untouched) and given a new schedule (REBOUND's first save, which the guard cannot "
-           "stop); at the real limit on sparse files where a long is 4 bytes, n/a elsewhere\n");
+           "stop); the countdown freed with its simulation; at the real limit on sparse files where a long is "
+           "4 bytes, n/a elsewhere\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
