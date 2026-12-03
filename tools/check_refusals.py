@@ -63,6 +63,31 @@ def source(path):
                          "Makefile's input list for this leg would miss it" % path)
     return open(os.path.join(root, path), encoding="utf-8").read()
 
+
+def guard_reads():
+    """No read of a file but through source(), or of REBOUND's rebound.h in
+    main(): a plain open() anywhere else would read a file the Makefile's
+    input list for this leg does not name (VR7's third look). Read from this
+    script's own text, which is itself one of the leg's inputs."""
+    import ast
+    with open(os.path.abspath(__file__), encoding="utf-8") as f:
+        own = f.read()
+    tree = ast.parse(own)
+    bad = []
+    for fn in ast.walk(tree):
+        if not isinstance(fn, ast.FunctionDef):
+            continue
+        for node in ast.walk(fn):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "open"):
+                continue
+            text = ast.get_source_segment(own, node) or ""
+            if fn.name in ("source", "guard_reads") or (fn.name == "main" and "rebound.h" in text):
+                continue
+            bad.append("line %d, in %s()" % (node.lineno, fn.name))
+    if bad:
+        raise SystemExit("check_refusals: FAIL a plain open() at %s reads a file READS does not name, "
+                         "so the Makefile's input list for this leg would miss it" % "; ".join(bad))
+
 INT_WIDTH = {"": 11, "h": 6, "hh": 4, "l": 20, "ll": 20, "z": 20, "j": 20}
 HEX_WIDTH = {"": 8, "h": 4, "hh": 2, "l": 16, "ll": 16, "z": 16, "j": 16}
 CONV = re.compile(r"%(?P<flags>[-+ #0]*)(?P<width>\d+|\*)?(?:\.(?P<prec>\d+|\*))?"
@@ -254,6 +279,7 @@ def main():
     ap.add_argument("--src", default=None, help="read the sources from this tree instead (for a control)")
     ap.add_argument("--list-inputs", action="store_true", help="print the files this reads, and stop")
     a = ap.parse_args()
+    guard_reads()
     if a.list_inputs:
         for path in READS:
             print(path)
