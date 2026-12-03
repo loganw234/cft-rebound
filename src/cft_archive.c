@@ -191,6 +191,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stddef.h>
+#include <stdarg.h>
 #include <inttypes.h>
 
 #include "rebound.h"
@@ -808,6 +809,263 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* the walk: every snapshot's records, before REBOUND's index         */
+/* ------------------------------------------------------------------ */
+/* THE WALK (round 6, R7, item 17; decision 15). REBOUND builds an
+ * archive's index before anything can look at the archive - cft_archive_
+ * probe() through reb_simulationarchive_create_from_file(), and every load
+ * through reb_simulation_create_from_file() - and the index trusts every
+ * record it meets: it reads a record's name, of any length, into a stack
+ * array of REB_STRING_SIZE_MAX bytes, t's data, of any length, into an array
+ * of doubles, and its first pass the first snapshot's archive settings
+ * unchecked (simulationarchive.c, the loops that build offset[] and t[]).
+ * REBOUND's reader then copies a scalar field's whole size_data into the
+ * struct, integrator.name's into a stack array, and functionpointers' into
+ * an int (binarydata.c, reb_binarydata_input_fields).
+ *
+ * And REBOUND's own append damages an archive whenever
+ * reb_simulation_set_integrator() runs mid-run, for any integrator, the
+ * same one again included: its diff (binarydata.c, reb_binarydata_diff, the
+ * not-found branch) writes, for each field the first snapshot had and the
+ * state no longer has, the old header and name and NO data. A reader that
+ * follows the header lands inside the next record and takes garbage for a
+ * header. Every reader died on such a file, REBOUND's own (0xC0000409 or a
+ * segfault) and with it both of this library's paths, on any snapshot,
+ * snapshot 0 included, though that one is intact (decision 15, VR7
+ * MEASURED, at b4df656 as at 470c8d6).
+ *
+ * So both of this library's load paths walk the file first - every
+ * snapshot's every record, each length held to the bytes the file has
+ * left - and refuse a damaged archive by name, the first damaged snapshot
+ * and its first data-less field, instead of handing it to REBOUND. The walk
+ * also holds what REBOUND's index and reader copy without a bound: t, a
+ * scalar of REBOUND's list, of this integrator's or of any integrator
+ * REBOUND knows, at most its type's size (the type looked up as REBOUND's
+ * reader looks it up, with the integrator the snapshot is in), integrator.
+ * name at most REBOUND's string size and ended in its buffer,
+ * functionpointers at most an int, and a list of names whole.
+ *
+ * A file that only ENDS early - a save cut short - or a snapshot that does
+ * not add up to its own trailer is not that: REBOUND's index stops there
+ * without harm and keeps the snapshots before it (READ, the same loop), and
+ * so does this; only the snapshots from that one on are refused, by name.
+ * REBOUND's own load, and so Python's, still builds its index unchecked:
+ * that half is upstream's. */
+enum { WALK_WHOLE = 0, WALK_STOPS = 1, WALK_FATAL = 2, WALK_NOFILE = 3 };
+struct walk_result {
+    int     kind;
+    int64_t at;               /* the first snapshot that is not whole, or -1 */
+    char    why[512];         /* what is wrong, naming the snapshot and the record */
+};
+
+/* What sits at pos: 1 a record whose name is 1 to REB_STRING_SIZE_MAX
+ * bytes, printable, and ends in its only NUL; 2 the file's 64-byte header;
+ * 3 the file ends inside what would be a record there; 0 none of these. */
+static int walk_record_at(FILE *f, uint64_t size, uint64_t pos, struct reb_binarydata_field *h,
+                          char name[REB_STRING_SIZE_MAX + 1]){
+    name[0] = '\0';
+    memset(h, 0, sizeof *h);
+    if (pos > size) return 0;
+    if (size - pos < sizeof *h) return 3;
+    if (fseek(f, (long)pos, SEEK_SET) || fread(h, sizeof *h, 1, f) != 1) return 0;
+    if (h->size_name == reb_binarydata_header) return size - pos >= 64 ? 2 : 3;
+    if (h->size_name == 0 || h->size_name > REB_STRING_SIZE_MAX) return 0;
+    if (size - pos - sizeof *h < h->size_name) return 3;
+    if (fread(name, (size_t)h->size_name, 1, f) != 1) return 0;
+    name[h->size_name] = '\0';
+    if (strlen(name) != (size_t)h->size_name - 1) return 0;
+    for (const unsigned char *c = (const unsigned char *)name; *c; c++)
+        if (*c < 0x20 || *c > 0x7e) return 0;
+    return 1;
+}
+
+static void walk_say(struct walk_result *w, int kind, int64_t at, const char *fmt, ...){
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(w->why, sizeof w->why, fmt, ap);
+    va_end(ap);
+    w->kind = kind;
+    w->at = at;
+}
+
+/* The storage REBOUND's reader copies this record's data into without a
+ * bound, or 0 when it allocates for the data or skips it; *list set for a
+ * list of names, which must be whole. Looked up as the reader looks it up:
+ * REBOUND's own lookup, on a scratch simulation in the integrator the
+ * snapshot is in. */
+static size_t walk_storage(struct reb_simulation **sc, char *sc_integ, const char *integ,
+                           const char *name, int *list){
+    *list = 0;
+    if (!strcmp(name, "t")) return sizeof(double);                      /* the index's t[] */
+    if (!strcmp(name, "functionpointers")) return sizeof(int);
+    if (!strcmp(name, "integrator.name")) return REB_STRING_SIZE_MAX;   /* a stack array */
+    if (!*sc){
+        *sc = reb_simulation_create();
+        if (!*sc) return 0;
+        (*sc)->save_messages = 1;        /* an unknown name is said to it, not to stderr */
+        sc_integ[0] = '\0';
+    }
+    if (integ[0] && strcmp(sc_integ, integ) != 0){
+        reb_simulation_set_integrator(*sc, integ);
+        snprintf(sc_integ, REB_STRING_SIZE_MAX + 1, "%s", integ);
+    }
+    const struct reb_binarydata_field_descriptor fd = reb_binarydata_field_descriptor_for_name(*sc, name);
+    switch (fd.dtype){
+        case REB_DOUBLE:   return sizeof(double);
+        case REB_INT:      return sizeof(int);
+        case REB_UINT:     return sizeof(unsigned int);
+        case REB_UINT32:   return sizeof(uint32_t);
+        case REB_INT64:    return sizeof(int64_t);
+        case REB_UINT64:   return sizeof(uint64_t);
+        case REB_SIZE_T:   return sizeof(size_t);
+        case REB_PARTICLE: return sizeof(struct reb_particle);
+        case REB_VEC3D:    return sizeof(struct reb_vec3d);
+        case REB_CHARP_LIST: *list = 1; return 0;
+        default:           return 0;
+    }
+}
+
+/* A list of names as REBOUND writes it: each name, its NUL, and a pointer's
+ * bytes, to exactly the end - REBOUND's reader strlen()s each one. */
+static int walk_list_whole(FILE *f, uint64_t data, uint64_t n){
+    unsigned char *b = n ? malloc((size_t)n) : NULL;
+    if (n && !b) return 0;
+    int ok = !n || (!fseek(f, (long)data, SEEK_SET) && fread(b, (size_t)n, 1, f) == 1);
+    for (uint64_t at = 0; ok && at < n; ){
+        const unsigned char *z = memchr(b + at, 0, (size_t)(n - at));
+        if (!z){ ok = 0; break; }
+        at = (uint64_t)(z - b) + 1 + sizeof(char *);
+        if (at > n) ok = 0;
+    }
+    free(b);
+    return ok;
+}
+
+static void walk_archive(const char *filename, struct walk_result *w){
+    memset(w, 0, sizeof *w);
+    w->at = -1;
+    FILE *f = fopen(filename, "rb");
+    if (!f){ w->kind = WALK_NOFILE; return; }
+    struct reb_simulation *sc = NULL;
+    char sc_integ[REB_STRING_SIZE_MAX + 1] = "";
+    char integ0[REB_STRING_SIZE_MAX + 1] = "", integ[REB_STRING_SIZE_MAX + 1] = "";
+    long lsize = -1;
+    if (fseek(f, 0, SEEK_END) || (lsize = ftell(f)) < 0){
+        walk_say(w, WALK_FATAL, 0, "its length could not be read");
+        goto done;
+    }
+    const uint64_t size = (uint64_t)lsize;
+    uint64_t pos = 0;
+    for (int64_t k = 0; ; k++){
+        const uint64_t start = pos;
+        if (k > 0 && pos >= size) break;            /* the file ends after a whole snapshot */
+        snprintf(integ, sizeof integ, "%s", k ? integ0 : "");
+        int stopped = 0;            /* REBOUND's reader stops reading this snapshot's fields here */
+        for (;;){
+            struct reb_binarydata_field h, h2;
+            char name[REB_STRING_SIZE_MAX + 1], n2[REB_STRING_SIZE_MAX + 1];
+            const int r = walk_record_at(f, size, pos, &h, name);
+            if (r == 2){ pos += 64; continue; }
+            if (r == 3){
+                walk_say(w, WALK_STOPS, k, "the file ends inside its snapshot %" PRId64 ", so it holds %"
+                         PRId64 " whole: a save cut short. Load one of those", k, k);
+                goto done;
+            }
+            if (r == 0){
+                walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " has, at byte %" PRIu64 ", a record "
+                         "header that is not one. REBOUND's own reader can die on this file", k, pos);
+                goto done;
+            }
+            const uint64_t data = pos + sizeof h + h.size_name;
+            if (!strcmp(name, "end")){ pos = data; break; }       /* as REBOUND's index takes it */
+            /* Its data inside the file, and a record after it. When neither
+             * holds and a record starts right after the name, the data was
+             * never written: REBOUND's append after an integrator change. */
+            const int fits = h.size_data <= size - data;
+            const int r2 = fits ? walk_record_at(f, size, data + h.size_data, &h2, n2) : 3;
+            if (!fits || r2 == 0 || r2 == 3){
+                const int at_name = h.size_data ? walk_record_at(f, size, data, &h2, n2) : 0;
+                if (at_name == 1 || at_name == 2){
+                    walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " is damaged: %.96s declares %"
+                             PRIu64 " bytes and carries none. REBOUND's own append writes a field so "
+                             "after reb_simulation_set_integrator() in mid-run, and REBOUND's reader "
+                             "can die on the file. After a change of integrator, save to a new "
+                             "archive", k, name, h.size_data);
+                }else if (!fits || r2 == 3){
+                    walk_say(w, WALK_STOPS, k, "the file ends inside its snapshot %" PRId64 ", %s %.96s, "
+                             "so it holds %" PRId64 " whole: a save cut short. Load one of those",
+                             k, fits ? "after" : "in", name, k);
+                }else{
+                    walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " is damaged: %.96s is not "
+                             "followed by a record. REBOUND's own reader can die on this file",
+                             k, name);
+                }
+                goto done;
+            }
+            /* What REBOUND copies into fixed storage, at most its size. A
+             * field of an integrator other than the one the snapshot is in
+             * ends REBOUND's reading of the snapshot, as its reader does. */
+            if (!strncmp(name, "integrator.", 11) && strcmp(name, "integrator.name")){
+                const char *dot = strchr(name + 11, '.');
+                if (dot && (!integ[0] || strncmp(name + 11, integ, (size_t)(dot - name - 11)) != 0))
+                    stopped = 1;
+            }
+            if (!stopped){
+                int list = 0;
+                const size_t room = walk_storage(&sc, sc_integ, integ, name, &list);
+                if (room && h.size_data > room){
+                    walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " is damaged: %.96s is %" PRIu64
+                             " bytes, and REBOUND reads it into %zu. REBOUND's own reader can die on "
+                             "this file", k, name, h.size_data, room);
+                    goto done;
+                }
+                if (list && !walk_list_whole(f, data, h.size_data)){
+                    walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " is damaged: the list %.96s is "
+                             "not whole. REBOUND's own reader can die on this file", k, name);
+                    goto done;
+                }
+                if (!strcmp(name, "integrator.name")){
+                    char nm[REB_STRING_SIZE_MAX + 1];
+                    memset(nm, 0, sizeof nm);
+                    if (!h.size_data || fseek(f, (long)data, SEEK_SET)
+                            || fread(nm, (size_t)h.size_data, 1, f) != 1 || !memchr(nm, 0, (size_t)h.size_data)){
+                        walk_say(w, WALK_FATAL, k, "its snapshot %" PRId64 " is damaged: its integrator."
+                                 "name is not a name. REBOUND's own reader can die on this file", k);
+                        goto done;
+                    }
+                    snprintf(integ, sizeof integ, "%s", nm);
+                }
+            }
+            pos = data + h.size_data;
+        }
+        if (!k) snprintf(integ0, sizeof integ0, "%s", integ);
+        /* The trailer, as REBOUND's index reads and checks it. */
+        struct reb_simulationarchive_blob b;
+        memset(&b, 0, sizeof b);
+        const int have = size - pos >= sizeof b && !fseek(f, (long)pos, SEEK_SET) && fread(&b, sizeof b, 1, f) == 1;
+        if (have) pos += sizeof b;
+        if (k > 0 && (int64_t)b.offset_prev + (int64_t)sizeof b != (int64_t)(pos - start)){
+            walk_say(w, WALK_STOPS, k, "its snapshot %" PRId64 " does not add up to its own trailer, so "
+                     "REBOUND keeps the %" PRId64 " before it. Load one of those", k, k);
+            goto done;
+        }
+        if (!have || b.offset_next == 0) break;      /* the last, as REBOUND's index takes it */
+    }
+    w->kind = WALK_WHOLE;
+done:
+    if (sc) reb_simulation_free(sc);
+    fclose(f);
+}
+
+/* Whether the walk refuses this snapshot: every one of a file REBOUND can
+ * die on, and the ones from where it stops of a file it only stops in. */
+static int walk_refuses(const struct walk_result *w, int64_t snapshot){
+    if (w->kind == WALK_FATAL) return 1;
+    if (w->kind == WALK_STOPS) return snapshot >= w->at;
+    return 0;
+}
+
 int cft_archive_probe(const char *filename, int64_t snapshot,
                       struct cft_archive_info *out){
     memset(out, 0, sizeof *out);
@@ -816,6 +1074,17 @@ int cft_archive_probe(const char *filename, int64_t snapshot,
     out->blob_lengths_agree = 1;
     out->alias_lengths_agree = 1;
     out->clock_lengths_agree = 1;
+
+    /* The walk first: REBOUND's index can die on a damaged file (item 17). */
+    {
+        struct walk_result w;
+        walk_archive(filename, &w);
+        if (w.kind == WALK_NOFILE) return -1;
+        if (walk_refuses(&w, snapshot)){
+            fprintf(stderr, "cft-rebound: refusing \"%s\" snapshot %" PRId64 ": %s.\n", filename, snapshot, w.why);
+            return -1;
+        }
+    }
 
     struct reb_simulationarchive *sa = reb_simulationarchive_create_from_file(filename);
     if (!sa) return -1;
@@ -1297,6 +1566,23 @@ struct reb_simulation *cft_archive_load(const char *filename, int64_t snapshot,
                                         enum cft_archive_status *status){
     enum cft_archive_status st;
     struct cft_archive_info info;
+
+    /* The walk before anything of REBOUND's reads the file (item 17): a
+     * damaged archive is refused here, by name, once. */
+    {
+        struct walk_result w;
+        walk_archive(filename, &w);
+        if (w.kind == WALK_NOFILE){
+            if (status) *status = CFT_ARCHIVE_NO_FILE;
+            return NULL;
+        }
+        if (walk_refuses(&w, snapshot)){
+            fprintf(stderr, "cft-rebound: refusing to load \"%s\" snapshot %" PRId64 ": %s.\n",
+                    filename, snapshot, w.why);
+            if (status) *status = CFT_ARCHIVE_BAD;
+            return NULL;
+        }
+    }
 
     if (cft_archive_probe(filename, snapshot, &info)){
         FILE *f = fopen(filename, "rb");

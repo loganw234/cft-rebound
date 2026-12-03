@@ -2549,6 +2549,285 @@ static int after_load_case(int format, const char *fname){
     return ok;
 }
 
+/* ------------------------------------------------------------------ */
+/* Item 17 (round 6, R7; decision 15). An archive appended across
+ * reb_simulation_set_integrator() mid-run - a switch, or the same
+ * integrator set again - is damaged by REBOUND's own append, which writes
+ * a field the first snapshot had and the state no longer has with its
+ * header and name and no data, and every reader died on it, snapshot 0
+ * included. This library's two load paths now walk the file first and
+ * refuse it by name: the first damaged snapshot and its first data-less
+ * field. The shapes are made here, at run time:
+ *
+ *   VR7's first: a removal, a save carrying the high-water family, a
+ *   switch to "ias15" and back, then saves;
+ *   (a) a save while switched away, without and with a removal;
+ *   (b) a save right after switching back, before a step;
+ *   (c) REBOUND alone: ias15, a save, whfast, a save;
+ *
+ * and two that are not damaged that way: an archive with no switch, every
+ * snapshot of which loads as before, and that archive cut short inside its
+ * last snapshot, whose earlier snapshot still loads and whose cut one is
+ * refused by name.
+ *
+ * Every load of a damaged shape runs in a child process (this program, in
+ * --switch-child mode), so that a reader that dies is a FAIL by name here
+ * and not the end of the gate: the child must exit 0, having been refused,
+ * with the snapshot and the field named. REBOUND's own load stays
+ * upstream's; what it does is said, in a child of its own, and not held. */
+static const char *gate_self;     /* argv[0], to run this program again as a child */
+
+static int sw_child(const char *mode, const char *P, long k, const char *out){
+    char cmd[2048], wrapped[2100];
+    snprintf(cmd, sizeof cmd, "\"%s\" %s \"%s\" %ld > \"%s\" 2>&1", gate_self, mode, P, k, out);
+    fflush(stdout);
+#ifdef _WIN32
+    /* cmd.exe takes off an outer pair of quotes (src/cft_rebound_run.c) */
+    snprintf(wrapped, sizeof wrapped, "\"%s\"", cmd);
+    return system(wrapped);
+#else
+    (void)wrapped;
+    return system(cmd);
+#endif
+}
+
+/* The child's output, whole, into buf. */
+static void sw_read(const char *out, char *buf, size_t n){
+    FILE *f = fopen(out, "rb");
+    size_t got = f ? fread(buf, 1, n - 1, f) : 0;
+    buf[got] = '\0';
+    if (f) fclose(f);
+}
+
+/* The first line of buf that holds `what`, into line. */
+static const char *sw_line(const char *buf, const char *what, char *line, size_t n){
+    const char *p = strstr(buf, what);
+    line[0] = '\0';
+    if (!p) return NULL;
+    while (p > buf && p[-1] != '\n') p--;
+    size_t i = 0;
+    while (p[i] && p[i] != '\n' && p[i] != '\r' && i + 1 < n){ line[i] = p[i]; i++; }
+    line[i] = '\0';
+    return line;
+}
+
+/* One damaged shape at snapshot k, by both of this library's paths, in a
+ * child: refused by name, the damaged snapshot and its first data-less
+ * field named, and the child alive. */
+static int sw_refused(const char *fname, const char *what, const char *P, long k, int bad, const char *field){
+    static const char *out = "gate_real_sw_child.txt";
+    char buf[16384], line[1024], must[160];
+    remove(out);
+    const int rc = sw_child("--switch-child", P, k, out);
+    sw_read(out, buf, sizeof buf);
+    snprintf(must, sizeof must, "its snapshot %d is damaged: %s declares", bad, field);
+    const int probe = strstr(buf, "switch-child: probe -1;") != NULL;
+    const int load = strstr(buf, "cft_archive_load refused: unreadable or inconsistent archive") != NULL;
+    const int named = strstr(buf, must) && strstr(buf, "and carries none");
+    const int good = rc == 0 && probe && load && named;
+    printf("  %-6s %s  item 17, %s, snapshot %ld, in a child: %s; %s\n", fname, good ? "ok  " : "FAIL",
+           what, k, rc ? "the child DIED" : "the child exits 0",
+           sw_line(buf, "is damaged", line, sizeof line) ? line : (buf[0] ? buf : "(no output)"));
+    if (!good && rc)
+        printf("  %-6s FAIL  that child's status was %d (0x%x): a reader died on the file\n", fname, rc, (unsigned)rc);
+    else if (!good)
+        printf("  %-6s FAIL  that child did not refuse it naming snapshot %d and %s: probe %s, load %s\n",
+               fname, bad, field, probe ? "refused" : "NOT refused", load ? "refused" : "NOT refused");
+    remove(out);
+    return good;
+}
+
+/* What REBOUND's own load does with it, in a child: said, not held. */
+static void sw_rebound(const char *fname, const char *what, const char *P){
+    static const char *out = "gate_real_sw_reb.txt";
+    char buf[8192], line[512];
+    remove(out);
+    const int rc = sw_child("--switch-rebound", P, 0, out);
+    sw_read(out, buf, sizeof buf);
+    printf("  %-6s ..    item 17, %s: REBOUND's own load of snapshot 0 (upstream's, not held): %s\n", fname,
+           what, rc ? "the reader died" : (sw_line(buf, "switch-rebound:", line, sizeof line) ? line : "(no output)"));
+    if (rc) printf("  %-6s ..    (status %d, 0x%x)\n", fname, rc, (unsigned)rc);
+    remove(out);
+}
+
+/* Back to this integrator after a switch away, set as build() sets it. */
+static void sw_back(struct reb_simulation *r, int format){
+    struct cft_ias15_state *s = reb_simulation_set_integrator(r, CFT_IAS15_INTEGRATOR_NAME);
+    if (!s){ fprintf(stderr, "gate_real: set_integrator failed\n"); exit(2); }
+    s->epsilon = 0.0;
+    s->format = format;
+    s->max_iter = 0;
+}
+
+static int switch_case(int format, const char *fname){
+    static const char *P = "gate_real_sw.bin";
+    int ok = 1;
+    /* VR7's first shape */
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        reb_simulation_remove_particle(r, REMOVE_INDEX);
+        reb_simulation_steps(r, 3);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_set_integrator(r, "ias15");
+        sw_back(r, format);
+        reb_simulation_steps(r, 3);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_steps(r, 3);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        const char *what = "VR7's first shape (a removal, a save with the high-water family, \"ias15\" and back, "
+                           "two saves)";
+        for (long k = 0; k <= 2; k++)
+            ok = sw_refused(fname, what, P, k, 1, "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_alias_g0") && ok;
+        sw_rebound(fname, what, P);
+    }
+    /* (a), without and with a removal */
+    for (int removal = 0; removal <= 1; removal++){
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        if (removal){ reb_simulation_remove_particle(r, REMOVE_INDEX); reb_simulation_steps(r, 3); }
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_set_integrator(r, "ias15");
+        reb_simulation_steps(r, 3);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        const char *what = removal ? "(a) a save while switched away to \"ias15\", after a removal"
+                                   : "(a) a save while switched away to \"ias15\"";
+        for (long k = 0; k <= 1; k++)
+            ok = sw_refused(fname, what, P, k, 1, "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_x0") && ok;
+        sw_rebound(fname, what, P);
+    }
+    /* (b) */
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_set_integrator(r, "ias15");
+        sw_back(r, format);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        const char *what = "(b) a save right after switching back, before a step";
+        for (long k = 0; k <= 1; k++)
+            ok = sw_refused(fname, what, P, k, 1, "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_x0") && ok;
+        sw_rebound(fname, what, P);
+    }
+    /* (c), REBOUND alone; once, at binary64 */
+    if (format == CFT_FP64){
+        struct reb_simulation *r = reb_simulation_create();
+        r->G = 1.0;
+        r->dt = 0.01;
+        add_bodies(r);
+        reb_simulation_set_integrator(r, "ias15");
+        reb_simulation_steps(r, 3);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_set_integrator(r, "whfast");
+        reb_simulation_steps(r, 3);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        const char *what = "(c) REBOUND alone, ias15 then whfast, a save on each side";
+        for (long k = 0; k <= 1; k++)
+            ok = sw_refused(fname, what, P, k, 1, "integrator.ias15.epsilon") && ok;
+        sw_rebound(fname, what, P);
+    }
+    /* No switch: every snapshot loads as before. Then the same file cut
+     * short inside its last snapshot. */
+    {
+        static const char *Q = "gate_real_sw_cut.bin";
+        struct reb_simulation *r = build(format, 0.01);
+        reb_simulation_steps(r, 3);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_steps(r, 3);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+        int whole = 1;
+        char said[2][64];
+        for (long k = 0; k <= 1; k++){
+            enum cft_archive_status st = CFT_ARCHIVE_BAD;
+            struct cft_archive_info info;
+            const int prc = cft_archive_probe(P, k, &info);
+            struct reb_simulation *b = cft_archive_load(P, k, format, NULL, &st);
+            const int good = !prc && info.n_snapshots == 2 && b && st == CFT_ARCHIVE_EXACT;
+            snprintf(said[k], sizeof said[k], "%s", cft_archive_status_str(st));
+            if (b){
+                reb_simulation_steps(b, 1);
+                whole = whole && b->status != REB_STATUS_GENERIC_ERROR;
+                reb_simulation_free(b);
+            }
+            whole = whole && good;
+        }
+        printf("  %-6s %s  item 17, an archive with no switch, 2 snapshots: snapshot 0 %s, snapshot 1 %s, "
+               "each stepped once\n", fname, whole ? "ok  " : "FAIL", said[0], said[1]);
+        ok = whole && ok;
+        /* cut 40 bytes into the second snapshot's records */
+        FILE *f = fopen(P, "rb");
+        long size = -1;
+        unsigned char *bytes = NULL;
+        if (f && !fseek(f, 0, SEEK_END) && (size = ftell(f)) > 0 && !fseek(f, 0, SEEK_SET)){
+            bytes = malloc((size_t)size);
+            if (bytes && fread(bytes, (size_t)size, 1, f) != 1){ free(bytes); bytes = NULL; }
+        }
+        if (f) fclose(f);
+        struct reb_simulationarchive *sa = reb_simulationarchive_create_from_file(P);
+        const long cut = sa && sa->nblobs == 2 ? (long)sa->offset[1] + 40 : -1;
+        if (sa) reb_simulationarchive_free(sa);
+        int made = 0;
+        if (bytes && cut > 0 && cut < size && (f = fopen(Q, "wb")) != NULL){
+            made = fwrite(bytes, (size_t)cut, 1, f) == 1;
+            fclose(f);
+        }
+        free(bytes);
+        enum cft_archive_status s0 = CFT_ARCHIVE_BAD;
+        struct reb_simulation *b0 = made ? cft_archive_load(Q, 0, format, NULL, &s0) : NULL;
+        if (b0) reb_simulation_free(b0);
+        const int first = made && s0 == CFT_ARCHIVE_EXACT;
+        printf("  %-6s %s  item 17, that archive cut %ld bytes in, 40 into its snapshot 1: snapshot 0 %s\n",
+               fname, first ? "ok  " : "FAIL", cut, cft_archive_status_str(s0));
+        ok = first && ok;
+        static const char *out = "gate_real_sw_child.txt";
+        char buf[8192], line[1024];
+        remove(out);
+        const int rc = made ? sw_child("--switch-child", Q, 1, out) : -1;
+        sw_read(out, buf, sizeof buf);
+        const int good = made && rc == 0 && strstr(buf, "switch-child: probe -1;")
+                         && strstr(buf, "the file ends inside its snapshot 1");
+        printf("  %-6s %s  item 17, that archive's snapshot 1, in a child: %s\n", fname, good ? "ok  " : "FAIL",
+               sw_line(buf, "ends inside", line, sizeof line) ? line : (buf[0] ? buf : "(no output)"));
+        ok = good && ok;
+        remove(out);
+        remove(Q);
+    }
+    remove(P);
+    return ok;
+}
+
+/* --switch-child PATH K: this library's two paths, and nothing of
+ * REBOUND's own, on snapshot K. --switch-rebound PATH K: REBOUND's own
+ * load of it. Each says what happened on stdout, and exits 0 when it lives. */
+static int switch_child_main(const char *mode, const char *P, long k){
+    if (!strcmp(mode, "--switch-child")){
+        struct cft_archive_info info;
+        const int prc = cft_archive_probe(P, k, &info);
+        enum cft_archive_status st = CFT_ARCHIVE_BAD;
+        struct reb_simulation *b = cft_archive_load(P, k, -1, NULL, &st);
+        printf("switch-child: probe %d; cft_archive_load %s\n", prc, cft_archive_status_str(st));
+        if (b) reb_simulation_free(b);
+        return 0;
+    }
+    struct reb_simulation *b = reb_simulation_create_from_file((char*)P, k);
+    struct reb_simulationarchive *sa = reb_simulationarchive_create_from_file(P);
+    printf("switch-rebound: %s, its index %ld snapshot(s)\n", b ? "loaded" : "no simulation",
+           sa ? (long)sa->nblobs : -1L);
+    if (sa) reb_simulationarchive_free(sa);
+    if (b) reb_simulation_free(b);
+    return 0;
+}
+
 /* VR7's A, B and C (round 6, R7), each by a planted copy of a real archive. */
 static int planted_fields_case(int format, const char *fname){
     static const char *P0 = "gate_real_plant0.bin", *P = "gate_real_plant1.bin";
@@ -3122,6 +3401,12 @@ int main(int argc, char **argv){
      * it, and is refused by name rather than silently mis-sized. */
     cft_ias15_reserve(NBODY + 1);   /* + 1: item 16's add goes past the mark */
 
+    /* A child of sequence 16 (item 17): one load, said on stdout. */
+    gate_self = argv[0];
+    for (int i = 1; i + 2 < argc; i++)
+        if (!strcmp(argv[i], "--switch-child") || !strcmp(argv[i], "--switch-rebound"))
+            return switch_child_main(argv[i], argv[i + 1], atol(argv[i + 2]));
+
     /* A phase writes only its dump to stdout, so a shell can diff two
      * processes' output directly. Everything else goes to stderr. */
     if (phase == 1) return phase_straight(fmts[only], 0.01, regrow);
@@ -3163,6 +3448,9 @@ int main(int argc, char **argv){
            "at every format\n");
     printf("          15. a body-count change after a load, before the first step: refused by name at "
            "accurate 1, carried at accurate 0; a count that disagrees at load keeps its own sentence\n");
+    printf("          16. item 17: archives appended across reb_simulation_set_integrator(), loaded in a "
+           "child: refused by name, no reader dead; one with no switch loads, one cut short loads up to "
+           "the cut\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -3190,6 +3478,7 @@ int main(int argc, char **argv){
         ok = mark_case(fmts[only], names[only]) && ok;
         ok = pre10_gap_case(fmts[only], names[only]) && ok;
         ok = after_load_case(fmts[only], names[only]) && ok;
+        ok = switch_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");
