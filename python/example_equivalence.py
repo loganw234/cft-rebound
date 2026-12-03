@@ -216,9 +216,11 @@ def eight_byte_version_case(path, label, after, want, values):
     version are written too; until the heap's record left the state they
     were the member that said which heap a loaded buffer came from, and
     this resume died, rc 127 at fp128 and an access violation at fp256
-    (VR7, MEASURED). Now: loaded, freed, loaded again and stepped, with no
-    crash, and the run identical to the unplanted file's. A crash ends this
-    process, which the line before it names."""
+    (VR7, MEASURED). Then it resumed as the run; since item 33 (VR7's fifth
+    look) the word after the version is held, so the first step refuses it.
+    Now: loaded, freed, loaded again and stepped, with no crash, the first
+    step refused by name as a RuntimeError, the clock still. A crash ends
+    this process, which the line before it names."""
     import gc
     import rebound
     planted = path + ".v8"
@@ -230,17 +232,22 @@ def eight_byte_version_case(path, label, after, want, values):
     del sim
     gc.collect()
     sim = rebound.Simulation(planted)
-    sim.steps(after)
-    got = values(sim)
+    t0 = sim.t
+    said = None
+    try:
+        sim.steps(after)
+    except RuntimeError as e:
+        said = str(e)
+    still = sim.t == t0
     del sim
     gc.collect()
     os.remove(planted)
-    differ = sum(1 for u, v in zip(want, got) if u.hex() != v.hex())
-    print("  %s %s: loaded, freed, loaded and run %d steps with no crash; the resumed run %s"
-          % ("ok  " if differ == 0 else "FAIL", label, after,
-             "is IDENTICAL, %d values" % len(want) if differ == 0
-             else "DIFFERS in %d of %d values" % (differ, len(want))))
-    return differ == 0
+    good = said is not None and "cft_archive_version is longer than its 4 bytes" in said and still
+    print("  %s %s: loaded, freed, loaded and stepped with no crash; the first step %s"
+          % ("ok  " if good else "FAIL", label,
+             ("refused it by name, the clock still: " + said) if good
+             else "said %r, the clock %s" % (said, "still" if still else "MOVED")))
+    return good
 
 
 def python_api_case(lib, library):

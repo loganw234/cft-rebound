@@ -4400,36 +4400,110 @@ static int planted_fields_case(int format, const char *fname){
         ok = good && ok;
         if (b) reb_simulation_free(b);
         /* REBOUND's own load copies the 8 bytes over the version and the
-         * padding after it. Nothing that decides anything follows it since
-         * the heap's record left the struct, so the run resumes - and
-         * resumes as the unplanted archive does, 5 steps on. */
-        int same = 0;
-        uint32_t v = 0;
-        struct reb_simulation *p = reb_simulation_create_from_file((char*)P, 0);
-        if (p){
-            struct cft_ias15_state *ps = cft_ias15_get_state(p);
-            v = ps ? ps->archive_version : 0;
-            reb_simulation_steps(p, 5);
-            size_t lp = 0, lq = 0;
-            unsigned char *sp = snap(p, &lp);
-            const uint64_t dp = wide_digest(p);
-            const int pst = (int)p->status;
-            reb_simulation_free(p);          /* one simulation steps at a time */
-            struct reb_simulation *q = reb_simulation_create_from_file((char*)P0, 0);
-            if (q){
-                reb_simulation_steps(q, 5);
-                unsigned char *sq = snap(q, &lq);
-                same = pst != REB_STATUS_GENERIC_ERROR && lp == lq && !memcmp(sp, sq, lp)
-                       && dp == wide_digest(q);
-                free(sq);
-                reb_simulation_free(q);
-            }
-            free(sp);
+         * pad after it, which the one check holds to 0 (round 6, R7, item
+         * 33; VR7's fifth look: until item 33 this resumed, nothing reading
+         * that word): refused at the first step, by name, the clock still. */
+        {
+            int status = 0, n_err = 0;
+            const char *err = NULL, *warn = NULL;
+            double t0 = 0, t1 = 0;
+            char keep[600];
+            const int stepped = reb_load_step(P, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep);
+            const int refused = stepped && status == REB_STATUS_GENERIC_ERROR && t0 == t1;
+            ok = sentence_ok(fname, "C: the same file through REBOUND's own load and a step, refused (item 33)",
+                             refused ? err : NULL, "cft_archive_version is longer than its 4 bytes") && ok;
         }
-        printf("  %-6s %s  C: the same file through REBOUND's own load reads version %u and resumes "
-               "as the unplanted archive does, 5 steps on: %s\n", fname, same && v == 1 ? "ok  " : "FAIL",
-               (unsigned)v, same ? "identical, particles and wide state" : "DIFFERS or refused");
-        ok = same && v == 1 && ok;
+        /* Item 33: each other 4-byte scalar of ours 8 bytes in the file -
+         * its value, then 1 - through REBOUND's own load, resumes as the
+         * unplanted archive does, 5 steps on: the 4 bytes after
+         * cft_adaptive_mode, cft_format, cft_max_iter and cft_arith_fma
+         * are the next of them, which their own fields, later in the file,
+         * write again; after cft_accurate and cft_provenance, padding. So
+         * none needs its word held (src/cft_ias15_fields.c says each). */
+        {
+            struct reb_simulation *w = build(format, 0.01);
+            reb_simulation_steps(w, 3);
+            const struct cft_ias15_state *ws = cft_ias15_get_state(w);
+            const char *const f4[6] = { "cft_adaptive_mode", "cft_format", "cft_max_iter", "cft_arith_fma",
+                                        "cft_accurate", "cft_provenance" };
+            const int v4[6] = { ws->adaptive_mode, ws->format, ws->max_iter, ws->arith_fma, ws->accurate,
+                                ws->provenance };
+            reb_simulation_free(w);
+            for (int i = 0; i < 6; i++){
+                unsigned char v8b[8] = { 0, 0, 0, 0, 1, 0, 0, 0 };
+                memcpy(v8b, &v4[i], 4);
+                snprintf(field, sizeof field, "%s%s", pre, f4[i]);
+                const int pl = plant_field(P0, P, field, v8b, 8);
+                int same4 = 0;
+                struct reb_simulation *p = pl ? reb_simulation_create_from_file((char*)P, 0) : NULL;
+                if (p){
+                    reb_simulation_steps(p, 5);
+                    size_t lp = 0, lq = 0;
+                    unsigned char *sp = snap(p, &lp);
+                    const uint64_t dp = wide_digest(p);
+                    const int pst = (int)p->status;
+                    reb_simulation_free(p);          /* one simulation steps at a time */
+                    struct reb_simulation *q = reb_simulation_create_from_file((char*)P0, 0);
+                    if (q){
+                        reb_simulation_steps(q, 5);
+                        unsigned char *sq = snap(q, &lq);
+                        same4 = pst != REB_STATUS_GENERIC_ERROR && lp == lq && !memcmp(sp, sq, lp)
+                                && dp == wide_digest(q);
+                        free(sq);
+                        reb_simulation_free(q);
+                    }
+                    free(sp);
+                }
+                printf("  %-6s %s  item 33, %s of 8 bytes (%d, then 1) through REBOUND's own load: resumes as "
+                       "the unplanted archive does, 5 steps on - the 4 bytes after it %s: %s\n", fname,
+                       pl && same4 ? "ok  " : "FAIL", f4[i], v4[i], i < 4 ? "are the next field's, written again"
+                       : "are padding", !pl ? "NOT planted" : same4 ? "identical, particles and wide state"
+                       : "DIFFERS or refused");
+                ok = pl && same4 && ok;
+            }
+            /* and that the comparison sees a spill that stays: cft_max_iter
+             * of 8 bytes (its value, then 1) in a copy without cft_arith_fma,
+             * so that nothing writes arith_fma again - it reads 1, the FMA
+             * form, and the run must differ */
+            {
+                static const char *P2 = "gate_real_planted2.bin";
+                unsigned char v8b[8] = { 0, 0, 0, 0, 1, 0, 0, 0 };
+                memcpy(v8b, &v4[2], 4);
+                char f2[200];
+                snprintf(field, sizeof field, "%scft_arith_fma", pre);
+                snprintf(f2, sizeof f2, "%scft_max_iter", pre);
+                remove(P2);
+                const int pl = plant_field(P0, P2, field, NULL, -1) && plant_field(P2, P, f2, v8b, 8);
+                int differs = 0, fma = -1, refused = 0;
+                struct reb_simulation *p = pl ? reb_simulation_create_from_file((char*)P, 0) : NULL;
+                if (p){
+                    const struct cft_ias15_state *ps = cft_ias15_get_state(p);
+                    fma = ps ? ps->arith_fma : -1;
+                    reb_simulation_steps(p, 5);
+                    refused = p->status == REB_STATUS_GENERIC_ERROR;
+                    size_t lp = 0, lq = 0;
+                    unsigned char *sp = snap(p, &lp);
+                    const uint64_t dp = wide_digest(p);
+                    reb_simulation_free(p);
+                    struct reb_simulation *q = reb_simulation_create_from_file((char*)P0, 0);
+                    if (q){
+                        reb_simulation_steps(q, 5);
+                        unsigned char *sq = snap(q, &lq);
+                        differs = lp != lq || memcmp(sp, sq, lp) || dp != wide_digest(q);
+                        free(sq);
+                        reb_simulation_free(q);
+                    }
+                    free(sp);
+                }
+                remove(P2);
+                printf("  %-6s %s  item 33, the comparison's own check: cft_max_iter of 8 bytes in a copy "
+                       "without cft_arith_fma, whose member then reads %d, through REBOUND's own load: the run "
+                       "%s, 5 steps on\n", fname, pl && fma == 1 && differs ? "ok  " : "FAIL", fma,
+                       !pl ? "was NOT planted" : refused ? "is refused, so differs" : differs ?
+                       "differs from the unplanted archive's" : "is the SAME as the unplanted archive's");
+                ok = pl && fma == 1 && differs && ok;
+            }
+        }
         /* A setting's longer field, read by REBOUND's own reader, writes
          * past it before any of this library's code runs - cft_accurate's
          * next member is the x pointer - and that reader is upstream's.
@@ -4955,7 +5029,9 @@ int main(int argc, char **argv){
            "cft_archive_version 2, a cft_abi of 0.17 (a warning), a constants digest one bit "
            "off; and the probe's identity at its cap and one past it\n");
     printf("           9. planted copies (round 6, VR7): the high-water arrays and no mark, a "
-           "cft_identity of 0 bytes, an 8-byte cft_archive_version, a 16-byte cft_epsilon\n");
+           "cft_identity of 0 bytes, an 8-byte cft_archive_version (refused by every path, item 33), "
+           "each other 4-byte scalar of 8 bytes (resumed as the run through REBOUND's own load: the "
+           "word after it is the next field's or padding, item 33), a 16-byte cft_epsilon\n");
     printf("          10. item 16: a save between a body-count change and the next step - an add, a "
            "removal, a merge caught by REBOUND's own snapshot - at accurate 0 and 1, resumed by "
            "every load path, held to the run through it\n");

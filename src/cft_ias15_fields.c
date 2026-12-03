@@ -220,6 +220,31 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                          "%u, not 0. The file is damaged.", (unsigned)s->reread_pad);
         return CFT_CHECK_VALUE;
     }
+    /* The same for cft_archive_version (round 6, R7, item 33; VR7's fifth
+     * look: REBOUND's own load resumed one of 8 bytes, 1 in its high half,
+     * because nothing read the word after it). The ruling: hold the word
+     * after every scalar of ours that REBOUND copies by stored length, or
+     * say why it needs none. The 8-byte ones - cft_epsilon, cft_min_dt,
+     * cft_E, cft_abi_0 and _1, cft_constants_digest,
+     * cft_iterations_max_exceeded, cft_hiwater_n_elem, cft_n_elem - are
+     * longer only at 9 bytes or more, upstream's (the lead's ruling 3).
+     * Of the 4-byte ones (offsets MEASURED by offsetof on the 64-bit
+     * builds, tests/gate_real.c's item 33 lines holding each):
+     *   - cft_adaptive_mode, cft_format, cft_max_iter and cft_arith_fma:
+     *     the 4 bytes after each are the next of these and then
+     *     cft_accurate, whose own field every save writes later, so
+     *     REBOUND's reader writes them again;
+     *   - cft_accurate and cft_provenance: the 4 bytes after each are
+     *     padding before a pointer (offsets 36 and 852), which no member
+     *     uses;
+     *   - cft_archive_version and cft_reread: the 4 bytes after each are
+     *     a pad member that create() zeroes and no field names, held to 0
+     *     here. */
+    if (s->archive_version_pad){
+        snprintf(why, n, "the archive's cft_archive_version is longer than its 4 bytes: the 4 after "
+                         "them read %u, not 0. The file is damaged.", (unsigned)s->archive_version_pad);
+        return CFT_CHECK_VALUE;
+    }
     /* The re-read is 0, 1 or 2 (round 6, R7, items 24 and 32). */
     if (s->reread > 2){
         snprintf(why, n, "the archive's cft_reread is %u, which is not 0, 1 or 2: the file is "
