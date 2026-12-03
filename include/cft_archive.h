@@ -30,11 +30,20 @@
 #ifndef CFT_ARCHIVE_H
 #define CFT_ARCHIVE_H
 
+/* What this header promises (round 6, R7, item 1): enum
+ * cft_archive_status and cft_archive_status_str(), CFT_ARCHIVE_VERSION,
+ * CFT_ARCHIVE_IDENTITY_MAX, struct cft_archive_info, cft_archive_probe(),
+ * cft_archive_bind() (a no-op since 1.0), cft_archive_load() and
+ * cft_archive_finish_load(). The archive's walkers, allocators, self-test
+ * and promotion helpers are internal since 1.0 (src/cft_ias15_internal.h,
+ * not installed). Until 1.0 this header had no extern "C", so a C++
+ * program could not link the four archive calls (R7a, MEASURED). */
 #include <stdint.h>
-#include "rebound.h"
-#include "cft.h"
-#include "cft_ias15.h"        /* CFT_IAS15_INTEGRATOR_NAME, the state */
-#include "cft_ias15_state.h"
+#include "cft_ias15.h"        /* the state, CFT_IAS15_INTEGRATOR_NAME, and rebound.h and cft.h */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* The name this project registers its integrator under. The archive
  * writes its fields as "integrator.<CFT_IAS15_INTEGRATOR_NAME>.cft_*".
@@ -46,27 +55,39 @@
  * return value. */
 enum cft_archive_status {
     CFT_ARCHIVE_EXACT           =  0, /* cft_ fields present and consistent: the wide state was restored bit for bit */
-    CFT_ARCHIVE_PROMOTED        =  1, /* no cft_ fields: REBOUND's binary64 state was promoted */
+    CFT_ARCHIVE_PROMOTED        =  1, /* no cft_ wide state: REBOUND's binary64 state was promoted */
     CFT_ARCHIVE_EXACT_CLOCK_STEPS64 = 2, /* the wide state restored bit for bit, but the archive
                                        * carried no wide clock and steps - every archive written
                                        * before 2026-11-02 - so t, t_hi, t_lo, dt and dt_last
                                        * were rebuilt from binary64, as every load did then.
                                        * CFT_PROV_EXACT_CLOCK_STEPS64 says what that concedes */
     CFT_ARCHIVE_FORMAT_MISMATCH = -1, /* the archive's cft_format is not the run's format: refused */
-    CFT_ARCHIVE_COUNT_MISMATCH  = -2, /* the element count and the blob lengths disagree: refused */
+    CFT_ARCHIVE_COUNT_MISMATCH  = -2, /* the element count and the blob lengths disagree: refused.
+                                       * Among them every archive a build before 1.0 saved above
+                                       * binary64 without cft_archive_bind(): its blobs are short;
+                                       * and a save it made above binary64 between a body-count
+                                       * change and the next step, whose count cannot be trusted */
     CFT_ARCHIVE_NO_FILE         = -3,
-    CFT_ARCHIVE_BAD             = -4  /* unreadable or corrupt */
+    CFT_ARCHIVE_BAD             = -4, /* unreadable or corrupt */
+    CFT_ARCHIVE_UNKNOWN_VERSION = -5  /* cft_archive_version is not one this build reads: refused */
 };
+
+/* The archive format this build writes, in the cft_archive_version of every
+ * snapshot that holds a wide state it published, and the one it reads. A
+ * save before the first step writes 0, as does a save of a state loaded
+ * from before 1.0 and not stepped since. An archive without the field was
+ * written before 1.0 and loads as it always did, but for a save between a
+ * body-count change and the next step above binary64, which is refused at
+ * accurate = 0 as at 1 (round 6, R7, item 19). */
+#define CFT_ARCHIVE_VERSION 1
 
 const char *cft_archive_status_str(enum cft_archive_status s);
 
-/* Check the shape of the three descriptor lists (names, widths, order).
- * 0 if sound, otherwise the number of complaints, each on stderr. */
-int cft_archive_selftest(void);
-
-/* The longest identity a probe reports whole. The longest this project
- * writes is under 250 bytes: libcft_build= and a 64-digit commit, then
- * a 64-digit image digest, a byte count and a version. */
+/* The longest identity a probe reports whole, its terminator included:
+ * the engine's own cap (IAS15_ENGINE_IDENTITY_MAX), so every identity
+ * this project writes fits. The longest it writes is about 277 bytes:
+ * cft_rebound=<version>, libcft_build= and a 64-digit commit, then a
+ * 64-digit image digest, a byte count and a version. */
 #define CFT_ARCHIVE_IDENTITY_MAX 512
 
 /* What one snapshot of an archive says about itself, read from the file
@@ -81,7 +102,7 @@ struct cft_archive_info {
     uint64_t n_elem;           /* cft_n_elem, 0 if absent */
     uint64_t E;                /* cft_E, 0 if absent */
     uint64_t blob_bytes;       /* size_data of cft_x0, 0 if absent */
-    int      n_blobs_seen;     /* how many of the CFT_N_BLOBS wide blobs are present */
+    int      n_blobs_seen;     /* how many of the 50 wide blobs are present */
     int      blob_lengths_agree;
     char     abi[17];          /* cft_abi, NUL terminated */
     uint64_t constants_digest;
@@ -93,7 +114,7 @@ struct cft_archive_info {
      * written by a run that never removed a particle - and so for every
      * archive this project wrote before 2026-09-11, which is why the
      * family is optional on read rather than required. */
-    uint64_t hiwater_n_elem;   /* cft_hiwater_n_elem: 3*N_allocated */
+    uint64_t hiwater_n_elem;   /* cft_hiwater_n_elem: 3*N_allocated, or 0 */
     int      has_hiwater;      /* the field is NAMED, whatever its value.
                                 * A zero value and an absent field are
                                 * different facts: an appended snapshot is
@@ -115,7 +136,7 @@ struct cft_archive_info {
      * cft_dt and cft_dt_last, one element of the format's width each.
      * Counted like the alias family, and like it OPTIONAL, because
      * every archive written before 2026-11-02 has none. */
-    int      n_clock_seen;      /* how many of the CFT_N_CLOCK_BLOBS are present */
+    int      n_clock_seen;      /* how many of the 5 clock and step fields are present */
     uint64_t clock_bytes;       /* their size_data, which must be the format's width */
     int      clock_lengths_agree;
 
@@ -128,61 +149,27 @@ struct cft_archive_info {
     char     identity[CFT_ARCHIVE_IDENTITY_MAX];
     uint64_t identity_bytes;
     int      identity_cut;
-};
 
-/* The high-water body count an archive implies: hiwater_n_elem/3 when
- * it carries the alias family, and otherwise the live count, which is
- * what it means for the family to be absent. One place, because the
- * shim and the gates both need it and REBOUND recovers its own
- * N_allocated by exactly this division. */
-uint64_t cft_archive_hiwater_N(const struct cft_archive_info *info);
+    /* cft_archive_version (round 6, R7): CFT_ARCHIVE_VERSION for a snapshot
+     * whose wide state a build since 1.0 published; 0 with
+     * has_archive_version 1 for a save before the first step, or of a state
+     * loaded from before 1.0 and not stepped since (item 19); and 0 with
+     * has_archive_version 0 for one written before 1.0. */
+    uint32_t archive_version;
+    int      has_archive_version;
+};
 
 /* Read one snapshot's field table. Returns 0 on success. */
 int cft_archive_probe(const char *filename, int64_t snapshot,
                       struct cft_archive_info *out);
 
-/* The field_descriptor_list for a given libcft format. The list's
- * REB_POINTER entries carry element_size = cft_format_size(format), so
- * the list in force must match the state's format whenever a simulation
- * is WRITTEN. Returns NULL for a format libcft does not have. */
-const struct reb_binarydata_field_descriptor *cft_archive_descriptor_list(int format);
-
-/* Point r's integrator at the descriptor list for the state's current
- * format. Call after changing state->format and after a load. Returns 0
- * on success. */
+/* A no-op since 1.0, kept so that a program written for an earlier
+ * build still compiles, links and behaves. It used to point r's
+ * integrator at the descriptor list for the state's format, and a save
+ * above binary64 without it wrote every wide blob short; one list now
+ * serves every format, and every save is whole. Returns 0 when r uses
+ * this integrator's state, -1 otherwise, and changes nothing. */
 int cft_archive_bind(struct reb_simulation *r);
-
-/* Allocate / free the wide arrays for n_elem elements at the state's
- * format. Zero-filled (+0 in every format). The archive owns these two
- * only so that the promotion path can allocate; the integrator shim may
- * use them or its own. */
-/* The i'th wide blob of a state, by the order of CFT_FD_BLOBS, or NULL
- * past the end. The one walker: anything that iterates the blobs uses
- * this, so a list that grows cannot leave a second copy behind. */
-unsigned char **cft_archive_state_blob(struct cft_ias15_state *s, int i);
-
-/* The i'th blob of the ALIAS family, by the order of CFT_FD_ALIAS, or
- * NULL past the end: alias[0][0..6] through alias[5][0..6], then
- * alias_csx and alias_csv. These are sized by hiwater_n_elem rather
- * than by n_elem, which is the whole reason they are a second family. */
-unsigned char **cft_archive_state_alias(struct cft_ias15_state *s, int i);
-
-/* The i'th member of the CLOCK family, by the order of CFT_FD_CLOCK, or
- * NULL past the end: t, t_hi, t_lo, dt, dt_last. One element each, sized
- * by clock_bytes, in BYTES. */
-unsigned char **cft_archive_state_clock(struct cft_ias15_state *s, int i);
-
-int  cft_archive_state_alloc(struct cft_ias15_state *s, size_t n_elem);
-void cft_archive_state_free(struct cft_ias15_state *s);
-
-/* Promote n binary64 values into fmt, exactly (binary64 is a subset of
- * every wider format). dev may be NULL for the software backend. */
-int cft_archive_promote_doubles(cft_device *dev, int fmt, const double *src,
-                                unsigned char *dst, size_t n);
-
-/* Round n wide values back to binary64, once, to nearest-even. */
-int cft_archive_demote_doubles(cft_device *dev, int fmt, const unsigned char *src,
-                               double *dst, size_t n);
 
 /* Load a simulation from an archive.
  *
@@ -192,7 +179,23 @@ int cft_archive_demote_doubles(cft_device *dev, int fmt, const unsigned char *sr
  *                a software one.
  *
  * If the archive carries cft_ fields and the format and element count
- * agree, the wide state is restored exactly (CFT_ARCHIVE_EXACT).
+ * agree, the wide state is restored exactly (CFT_ARCHIVE_EXACT). The count
+ * is the archive's own, held to its own blobs: at accurate = 0 a save
+ * made between a body-count change and the next step holds the count
+ * before the change, and the first step takes the change, as the run that
+ * saved it would have (since 1.0; at accurate = 1 such a save holds the
+ * count after it). Such a save that a build before 1.0 made above
+ * binary64 is refused, CFT_ARCHIVE_COUNT_MISMATCH: its count cannot be
+ * trusted. Its binary64 ones load.
+ * A snapshot saved before the first step - REBOUND's interval and step
+ * snapshots take snapshot 0 so - holds no wide state at all, and neither
+ * does an archive whose wide fields were taken out: each loads
+ * CFT_ARCHIVE_PROMOTED, with the format and version it names, and its
+ * first step promotes the binary64 particles - for a save before the
+ * first step, as the run's own first step did. Every snapshot appended to
+ * such a snapshot 0 loads as any other (since 1.0; before, it and every
+ * snapshot after it were refused). A state with some wide fields and not
+ * all is refused.
  * If it carries none, REBOUND's binary64 state - the particles, and
  * REBOUND's own IAS15 arrays when the archive was written by "ias15" -
  * is promoted into the wide arrays (CFT_ARCHIVE_PROMOTED).
@@ -211,4 +214,7 @@ enum cft_archive_status cft_archive_finish_load(struct reb_simulation *r,
                                                 const struct cft_archive_info *info,
                                                 int want_format, cft_device *dev);
 
+#ifdef __cplusplus
+}
+#endif
 #endif /* CFT_ARCHIVE_H */

@@ -2,8 +2,8 @@
  * Copyright 2026 the cft-rebound contributors.
  *
  * The Simulationarchive field descriptors for struct cft_ias15_state,
- * as macros, so that exactly one file defines the lists and everything
- * else refers to them.
+ * as macros, so that exactly one file defines the list and everything
+ * else refers to it.
  *
  * They were in src/cft_archive.c as file-scope statics, which meant the
  * registered integrator could not name them: src/cft_ias15_fields.c is
@@ -17,8 +17,24 @@
  * the number of initialisers its macro expands to, CFT_FD_COUNT below -
  * so no count is written down anywhere, here included. Until 2026-11-02
  * they were literals beside the lists, declared once and checked by
- * cft_archive_selftest(), which still walks every list and holds each
+ * cft_archive_selftest(), which still walks the list and holds each
  * family to its count, so a field put in the wrong family is caught.
+ *
+ * ONE LIST FOR EVERY FORMAT (round 6, R7). Until 1.0 a wide field's
+ * element_size was the format's width, a compile-time constant, so there
+ * were three lists and the right one had to be bound before a save - and
+ * the integrator was registered with the binary64 one, so a save above
+ * binary64 without cft_archive_bind() wrote every blob at a half or a
+ * quarter of its length (R7a, MEASURED). Every wide field is now a BYTE
+ * field: element_size 1, and a length member of its own that counts its
+ * bytes. REBOUND's writer computes size_data as length x element_size and
+ * writes no element size to disk (binarydata.c's REB_POINTER case), so
+ * the bytes of every field are what the bound list wrote; its reader
+ * leaves size_data / 1 in the length member, so after any load - through
+ * cft_archive_load() or REBOUND's own - the length of every buffer the
+ * loader allocated is in the state, where the length check
+ * (cft_ias15_check_loaded(), src/cft_ias15_internal.h) holds it to the
+ * format and the count before anything is copied.
  */
 #ifndef CFT_IAS15_FIELDS_H
 #define CFT_IAS15_FIELDS_H
@@ -30,31 +46,54 @@
 
 #define CFT_OFF(m)   offsetof(struct cft_ias15_state, m)
 
-#define CFT_FD_P(NAME, MEMBER, W) \
-    { "", REB_POINTER, "cft_" NAME, CFT_OFF(MEMBER), CFT_OFF(n_elem), (W), 0 },
+/* THE LENGTH MEMBER OF A POINTER MEMBER, derived from the pointer member
+ * itself: each family's pointers are consecutive members of the state
+ * (x, v, x0, ..., csb[6]; alias[0][0], ..., alias_csv; t, ..., dt_last),
+ * and each family's lengths an array in the same order, so the k-th
+ * pointer of a family is counted by element k of its array. No index is
+ * written down; the compile-time checks below and cft_archive_selftest()
+ * hold each family's pointers to be consecutive and its array to be
+ * exactly its count long. */
+#define CFT_PTR_INDEX(MEMBER, FIRST) \
+    ((CFT_OFF(MEMBER) - CFT_OFF(FIRST)) / sizeof(unsigned char *))
+#define CFT_LEN_AT(ARR, MEMBER, FIRST) \
+    (CFT_OFF(ARR) + CFT_PTR_INDEX(MEMBER, FIRST) * sizeof(size_t))
+/* Is a descriptor's offset_N inside the length array ARR? */
+#define CFT_IN_LENGTHS(ARR, OFF_N) \
+    ((size_t)(OFF_N) >= CFT_OFF(ARR) && \
+     (size_t)(OFF_N) < CFT_OFF(ARR) + sizeof(((struct cft_ias15_state *)0)->ARR))
 
-#define CFT_FD_L(NAME, MEMBER, W) \
-    CFT_FD_P(NAME "0", MEMBER[0], W) CFT_FD_P(NAME "1", MEMBER[1], W) \
-    CFT_FD_P(NAME "2", MEMBER[2], W) CFT_FD_P(NAME "3", MEMBER[3], W) \
-    CFT_FD_P(NAME "4", MEMBER[4], W) CFT_FD_P(NAME "5", MEMBER[5], W) \
-    CFT_FD_P(NAME "6", MEMBER[6], W)
+/* the first pointer member of each family, in the state's member order */
+#define CFT_BLOB_FIRST  x
+#define CFT_ALIAS_FIRST alias[0][0]
+#define CFT_CLOCK_FIRST t
 
-/* the wide state */
-#define CFT_FD_BLOBS(W) \
-    CFT_FD_P("x0",   x0,   W) \
-    CFT_FD_P("v0",   v0,   W) \
-    CFT_FD_P("a0",   a0,   W) \
-    CFT_FD_P("csx",  csx,  W) \
-    CFT_FD_P("csv",  csv,  W) \
-    CFT_FD_P("csa0", csa0, W) \
-    CFT_FD_L("g",   g,   W) \
-    CFT_FD_L("b",   b,   W) \
-    CFT_FD_L("csb", csb, W) \
-    CFT_FD_L("e",   e,   W) \
-    CFT_FD_L("br",  br,  W) \
-    CFT_FD_L("er",  er,  W) \
-    CFT_FD_P("x",   x,   W) \
-    CFT_FD_P("v",   v,   W)
+#define CFT_FD_P(NAME, MEMBER) \
+    { "", REB_POINTER, "cft_" NAME, CFT_OFF(MEMBER), \
+      CFT_LEN_AT(blob_bytes, MEMBER, CFT_BLOB_FIRST), 1, 0 },
+
+#define CFT_FD_L(NAME, MEMBER) \
+    CFT_FD_P(NAME "0", MEMBER[0]) CFT_FD_P(NAME "1", MEMBER[1]) \
+    CFT_FD_P(NAME "2", MEMBER[2]) CFT_FD_P(NAME "3", MEMBER[3]) \
+    CFT_FD_P(NAME "4", MEMBER[4]) CFT_FD_P(NAME "5", MEMBER[5]) \
+    CFT_FD_P(NAME "6", MEMBER[6])
+
+/* the wide state, in the order an archive carries it */
+#define CFT_FD_BLOBS \
+    CFT_FD_P("x0",   x0) \
+    CFT_FD_P("v0",   v0) \
+    CFT_FD_P("a0",   a0) \
+    CFT_FD_P("csx",  csx) \
+    CFT_FD_P("csv",  csv) \
+    CFT_FD_P("csa0", csa0) \
+    CFT_FD_L("g",   g) \
+    CFT_FD_L("b",   b) \
+    CFT_FD_L("csb", csb) \
+    CFT_FD_L("e",   e) \
+    CFT_FD_L("br",  br) \
+    CFT_FD_L("er",  er) \
+    CFT_FD_P("x",   x) \
+    CFT_FD_P("v",   v)
 
 /* --------------------------------------------------------------------
  * The alias family: a SECOND blob family, counted separately.
@@ -80,24 +119,25 @@
  * through alias[5][6] in sequence, so a list edited out of step with
  * the member is caught rather than silently swapping two families.
  * -------------------------------------------------------------------- */
-#define CFT_FD_A(NAME, MEMBER, W) \
-    { "", REB_POINTER, "cft_alias_" NAME, CFT_OFF(MEMBER), CFT_OFF(hiwater_n_elem), (W), 0 },
+#define CFT_FD_A(NAME, MEMBER) \
+    { "", REB_POINTER, "cft_alias_" NAME, CFT_OFF(MEMBER), \
+      CFT_LEN_AT(alias_bytes, MEMBER, CFT_ALIAS_FIRST), 1, 0 },
 
-#define CFT_FD_AL(NAME, F, W) \
-    CFT_FD_A(NAME "0", alias[F][0], W) CFT_FD_A(NAME "1", alias[F][1], W) \
-    CFT_FD_A(NAME "2", alias[F][2], W) CFT_FD_A(NAME "3", alias[F][3], W) \
-    CFT_FD_A(NAME "4", alias[F][4], W) CFT_FD_A(NAME "5", alias[F][5], W) \
-    CFT_FD_A(NAME "6", alias[F][6], W)
+#define CFT_FD_AL(NAME, F) \
+    CFT_FD_A(NAME "0", alias[F][0]) CFT_FD_A(NAME "1", alias[F][1]) \
+    CFT_FD_A(NAME "2", alias[F][2]) CFT_FD_A(NAME "3", alias[F][3]) \
+    CFT_FD_A(NAME "4", alias[F][4]) CFT_FD_A(NAME "5", alias[F][5]) \
+    CFT_FD_A(NAME "6", alias[F][6])
 
-#define CFT_FD_ALIAS(W) \
-    CFT_FD_AL("g",   0, W) \
-    CFT_FD_AL("b",   1, W) \
-    CFT_FD_AL("e",   2, W) \
-    CFT_FD_AL("csb", 3, W) \
-    CFT_FD_AL("er",  4, W) \
-    CFT_FD_AL("br",  5, W) \
-    CFT_FD_A("csx", alias_csx, W) \
-    CFT_FD_A("csv", alias_csv, W)
+#define CFT_FD_ALIAS \
+    CFT_FD_AL("g",   0) \
+    CFT_FD_AL("b",   1) \
+    CFT_FD_AL("e",   2) \
+    CFT_FD_AL("csb", 3) \
+    CFT_FD_AL("er",  4) \
+    CFT_FD_AL("br",  5) \
+    CFT_FD_A("csx", alias_csx) \
+    CFT_FD_A("csv", alias_csv)
 
 /* The name every alias blob begins with, once, so that the classifier
  * in src/cft_archive.c and the names above cannot drift apart. */
@@ -129,36 +169,42 @@
     CFT_FD_S("hiwater_n_elem",   REB_SIZE_T, hiwater_n_elem)
 #define CFT_FD_LAST \
     CFT_FD_S("n_elem",           REB_SIZE_T, n_elem)      /* LAST: see NOTE 3 */
-/* cft_hiwater_n_elem sits among the scalars, i.e. AFTER the alias
- * blobs, for the reason cft_n_elem is after the others: each alias
- * blob's read leaves size_data/8 behind in hiwater_n_elem, and the
- * scalar that follows them overwrites it with the truth. Neither is
- * relied on - cft_archive_finish_load() repairs both from the file,
- * because an APPENDED snapshot is a diff and may omit an unchanged
- * scalar. NOTE 3 in src/cft_archive.c is the whole argument. */
+/* cft_n_elem is last, and cft_hiwater_n_elem among the scalars. Until
+ * 1.0 that ordering was load-bearing: every blob's read wrote size_data/8
+ * into n_elem, every alias blob's into hiwater_n_elem, and the scalar that
+ * followed wrote the truth back. Since 1.0 no read writes either - each
+ * wide field has its own length member - so the two scalars are simply
+ * read; the order stays because an older build reads this list too
+ * (NOTE 3 in src/cft_archive.c). cft_archive_finish_load() still checks
+ * both against the file. */
+
+/* THE ARCHIVE'S FORMAT VERSION (round 6, R7): 1, from this build on, in a
+ * snapshot whose wide state it published, and 0 in one that holds none it
+ * published - a save before the first step, or of a state loaded from
+ * before 1.0 and not stepped since (item 19). An archive without it was
+ * written before 1.0. Appended just before
+ * cft_n_elem for the reason the byte fields below are: an older build's
+ * reader stops at the first name it does not know, and in this place a
+ * single snapshot loses only cft_n_elem there, which such a build repairs
+ * from the file. */
+#define CFT_FD_VERSION \
+    CFT_FD_S("archive_version",  REB_UINT32, archive_version)
 
 /* --------------------------------------------------------------------
- * The byte fields, appended 2026-11-02: members whose length member
- * counts BYTES.
- *
- * A REB_POINTER field's length member receives size_data/element_size on
- * every read, and every load reads through the binary64 list (the WIDTH
- * note in src/cft_ias15_fields.c), so a member counting W-byte elements
- * comes back wrong at binary128 and binary256 - which is why n_elem has
- * to be repaired from the file. These count bytes, element_size 1, so
- * REBOUND's reader leaves the right number behind at every format and
- * nothing needs repairing. They are not blobs: cft_archive_state_blob()
- * never reaches them, and nothing about them is sized by n_elem.
+ * The byte fields appended 2026-11-02: the clock family and the identity.
+ * They were byte fields first, and every wide field is one now; what
+ * stays particular to them is where they sit.
  *
  * THE CLOCK FAMILY is the engine's wide clock and steps, one element of
- * the format's width each, all five sized by clock_bytes. Its ORDER is
- * cft_archive_state_clock()'s, and cft_archive_selftest() checks that
- * the two agree, as it does for the alias family. THE IDENTITY is the
- * producer's statement of what it ran on. The state struct says what
- * each member means.
+ * the format's width each, each counted by its own clock_field_bytes[]
+ * since 1.0 (all five shared clock_bytes before, so a load saw only the
+ * length of the last one read). Its ORDER is cft_archive_state_clock()'s,
+ * and cft_archive_selftest() checks that the two agree, as it does for
+ * the alias family. THE IDENTITY is the producer's statement of what it
+ * ran on. The state struct says what each member means.
  *
- * WHERE THEY GO. Just before cft_n_elem, which stays last, and after all
- * the other fields of this list that an older build knows;
+ * WHERE THEY GO. Just before cft_archive_version and cft_n_elem, after
+ * all the other fields of this list that an older build knows;
  * cft_archive_selftest() holds them there. An older build's reader stops
  * a snapshot at the first name it does not know (binarydata.c's
  * REB_FIELD_NOT_FOUND, `goto finish_fields`). So in this position, when
@@ -179,13 +225,16 @@
  * -------------------------------------------------------------------- */
 #define CFT_FD_B(NAME, MEMBER, LEN) \
     { "", REB_POINTER, "cft_" NAME, CFT_OFF(MEMBER), CFT_OFF(LEN), 1, 0 },
+#define CFT_FD_C(NAME, MEMBER) \
+    { "", REB_POINTER, "cft_" NAME, CFT_OFF(MEMBER), \
+      CFT_LEN_AT(clock_field_bytes, MEMBER, CFT_CLOCK_FIRST), 1, 0 },
 
 #define CFT_FD_CLOCK \
-    CFT_FD_B("t",       t,       clock_bytes) \
-    CFT_FD_B("t_hi",    t_hi,    clock_bytes) \
-    CFT_FD_B("t_lo",    t_lo,    clock_bytes) \
-    CFT_FD_B("dt",      dt,      clock_bytes) \
-    CFT_FD_B("dt_last", dt_last, clock_bytes)
+    CFT_FD_C("t",       t) \
+    CFT_FD_C("t_hi",    t_hi) \
+    CFT_FD_C("t_lo",    t_lo) \
+    CFT_FD_C("dt",      dt) \
+    CFT_FD_C("dt_last", dt_last)
 
 #define CFT_FD_IDENTITY \
     CFT_FD_B("identity", identity, identity_bytes)
@@ -196,8 +245,8 @@
  * what tests/gate_real.c leaves out to write such an archive itself. */
 #define CFT_OFF_APPENDED_2026_11_02 CFT_OFF(t)
 
-#define CFT_FD_LIST(W) { CFT_FD_BLOBS(W) CFT_FD_ALIAS(W) CFT_FD_SCALARS \
-                         CFT_FD_CLOCK CFT_FD_IDENTITY CFT_FD_LAST { 0 } }
+#define CFT_FD_LIST { CFT_FD_BLOBS CFT_FD_ALIAS CFT_FD_SCALARS \
+                      CFT_FD_CLOCK CFT_FD_IDENTITY CFT_FD_VERSION CFT_FD_LAST { 0 } }
 
 /* The counts, each derived from its own list: the number of initialisers
  * the macro expands to. An integer constant expression - the compound
@@ -209,23 +258,34 @@
 
 /* Blobs of n_elem elements - CFT_FD_BLOBS, and what
  * cft_archive_state_blob() walks. */
-#define CFT_N_BLOBS       CFT_FD_COUNT(CFT_FD_BLOBS(8))
+#define CFT_N_BLOBS       CFT_FD_COUNT(CFT_FD_BLOBS)
 /* Blobs of hiwater_n_elem elements - CFT_FD_ALIAS: six families of
  * seven levels, plus csx and csv. A separate count because it is a
  * separate length; see the comment above CFT_FD_A. */
-#define CFT_N_ALIAS_BLOBS CFT_FD_COUNT(CFT_FD_ALIAS(8))
-/* The plain scalars, cft_n_elem included. */
-#define CFT_N_SCALARS     CFT_FD_COUNT(CFT_FD_SCALARS CFT_FD_LAST)
+#define CFT_N_ALIAS_BLOBS CFT_FD_COUNT(CFT_FD_ALIAS)
+/* The plain scalars, cft_archive_version and cft_n_elem included. */
+#define CFT_N_SCALARS     CFT_FD_COUNT(CFT_FD_SCALARS CFT_FD_VERSION CFT_FD_LAST)
 /* The clock family, and the identity's one field. */
 #define CFT_N_CLOCK_BLOBS CFT_FD_COUNT(CFT_FD_CLOCK)
 #define CFT_N_IDENTITY    CFT_FD_COUNT(CFT_FD_IDENTITY)
 
-/* One definition of each, in src/cft_ias15_fields.c. cft_archive.c
- * selects among them by format; the integrator registers the first,
- * which is why a load resolves names at every format - see the note in
- * that file. */
-extern const struct reb_binarydata_field_descriptor cft_fd_fp64[];
-extern const struct reb_binarydata_field_descriptor cft_fd_fp128[];
-extern const struct reb_binarydata_field_descriptor cft_fd_fp256[];
+/* Each family's length array is exactly its count long, and each
+ * family's pointers are consecutive members, so that CFT_LEN_AT() maps
+ * the k-th pointer onto the k-th length and nothing past the array: held
+ * at compile time (C99 has no _Static_assert; an array of negative size
+ * is the error) and again by cft_archive_selftest() at run time. */
+#define CFT_LEN_COUNT(ARR) (sizeof(((struct cft_ias15_state *)0)->ARR) / sizeof(size_t))
+#define CFT_CHECK(NAME, COND) typedef char NAME[(COND) ? 1 : -1]
+CFT_CHECK(cft_check_blob_bytes,  CFT_LEN_COUNT(blob_bytes)        == (size_t)CFT_N_BLOBS);
+CFT_CHECK(cft_check_alias_bytes, CFT_LEN_COUNT(alias_bytes)       == (size_t)CFT_N_ALIAS_BLOBS);
+CFT_CHECK(cft_check_clock_bytes, CFT_LEN_COUNT(clock_field_bytes) == (size_t)CFT_N_CLOCK_BLOBS);
+CFT_CHECK(cft_check_blob_span,   CFT_PTR_INDEX(csb[6], CFT_BLOB_FIRST)   == (size_t)CFT_N_BLOBS - 1);
+CFT_CHECK(cft_check_alias_span,  CFT_PTR_INDEX(alias_csv, CFT_ALIAS_FIRST) == (size_t)CFT_N_ALIAS_BLOBS - 1);
+CFT_CHECK(cft_check_clock_span,  CFT_PTR_INDEX(dt_last, CFT_CLOCK_FIRST) == (size_t)CFT_N_CLOCK_BLOBS - 1);
+
+/* The one list, defined in src/cft_ias15_fields.c: the integrator
+ * registers it, and every save and every load at every format goes
+ * through it. */
+extern const struct reb_binarydata_field_descriptor cft_ias15_field_descriptor_list[];
 
 #endif /* CFT_IAS15_FIELDS_H */

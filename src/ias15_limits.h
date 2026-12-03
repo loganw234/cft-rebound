@@ -26,7 +26,14 @@
 #ifndef IAS15_LIMITS_H
 #define IAS15_LIMITS_H
 
-#define CFT_MAX_BODIES 1024
+/* The number itself is the installed header's since round 6 (R7, item 3),
+ * so a caller can read it: include/cft_rebound_limits.h, which depends
+ * on nothing, as this header must not. Reached by its path relative to
+ * this file, so every build that sees src/ sees it, whatever its -I
+ * lines - the wave kernel's host twin among them, which has only -Isrc.
+ * The engine's name stays, for the engine and its gates. */
+#include "../include/cft_rebound_limits.h"
+#define CFT_MAX_BODIES CFT_REBOUND_MAX_BODIES
 
 /* The seed of the FNV-STYLE hash this project digests wide bytes with -
  * the constants at ias15_cft.c's digest_constants(), the state at

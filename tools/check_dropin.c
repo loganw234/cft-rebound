@@ -497,6 +497,32 @@ static void case_sentences_fit(void){
                rows, sentences, STORE_CUT, longest_row, longest);
 }
 
+/* The registered name (round 6, R7, item 8): cft_ias15_register() takes
+ * CFT_IAS15_INTEGRATOR_NAME and refuses every other name, before REBOUND is
+ * asked. This runs first, while nothing is registered: REBOUND does not
+ * survive a second custom registration (cft_ias15.h), so a library that
+ * took the other name ends the run here, by name, rather than hanging at
+ * main()'s own registration below. Returns 0 when it holds. */
+static int case_register_name(void){
+    printf("the registered name: cft_ias15_register() takes \"%s\" and no other\n",
+           CFT_IAS15_INTEGRATOR_NAME);
+    fflush(stdout);                     /* its refusal is a line on stderr */
+    const int rc = cft_ias15_register("other");
+    struct reb_simulation *r = reb_simulation_create();
+    r->save_messages = 1;               /* REBOUND's "not found", stored, not printed */
+    const void *st = reb_simulation_set_integrator(r, "other");
+    reb_simulation_free(r);
+    if (rc == 0 || st){
+        printf("  FAIL cft_ias15_register(\"other\") returned %d and REBOUND %s \"other\": a run under it\n"
+               "       writes archives its own load refuses, and the registration below would not return\n",
+               rc, st ? "now selects" : "does not select");
+        failures++;
+        return 1;
+    }
+    printf("  ok   cft_ias15_register(\"other\") refused it (%d), and REBOUND has no integrator \"other\"\n", rc);
+    return 0;
+}
+
 /* ------------------------------------------------------------------ */
 int main(int argc, char **argv){
     int wide = 0;
@@ -511,7 +537,14 @@ int main(int argc, char **argv){
         else if (!strcmp(argv[i], "--light")) light = 1;
         else { fprintf(stderr, "usage: check_dropin [-v] [--wide | --wide256] [--light]\n"); return 2; }
 
-    cft_ias15_register("ias15_cft");
+    if (case_register_name()){
+        printf("check_dropin: %d FAILURES\n", failures);
+        return 1;
+    }
+    if (cft_ias15_register(NULL) != 0){
+        printf("  FAIL cft_ias15_register(NULL), which is \"%s\", was refused\n", CFT_IAS15_INTEGRATOR_NAME);
+        return 1;
+    }
     /* Several of the step's scratch vectors are sized at their first use,
      * so the largest body count of the whole process is declared here. */
     cft_ias15_reserve(8);
@@ -520,6 +553,7 @@ int main(int argc, char **argv){
         printf("check_dropin --wide: the same shim at binary128, a smoke test\n\n");
         cases_wide();
         cases_clock();
+        cases_view();
         cases_promote();
         if (failures){ printf("check_dropin --wide: %d FAILURES\n", failures); return 1; }
         printf("check_dropin --wide: passed\n");
@@ -528,6 +562,7 @@ int main(int argc, char **argv){
     if (wide == 2){
         printf("check_dropin --wide256: the shim at binary256, the cases whose claim names it\n\n");
         cases_clock();
+        cases_view();
         cases_promote();
         if (failures){ printf("check_dropin --wide256: %d FAILURES\n", failures); return 1; }
         printf("check_dropin --wide256: passed\n");
@@ -550,6 +585,7 @@ int main(int argc, char **argv){
      * them is broken, its own file says so before this one does. */
     cases_seam();
     cases_promote();
+    cases_view_binary64();
     case_refusals();
     case_refusal_driver();
     case_sentences_fit();

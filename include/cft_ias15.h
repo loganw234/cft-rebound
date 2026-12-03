@@ -64,21 +64,18 @@
  * computed here too, and were on the refusal list until 2026-09-11.
  *
  * The callback hooks are a capability this path has, not a check it is
- * missing - AT BINARY64. Above it, read the warning below before using
- * one that writes a coordinate.
+ * missing. Above binary64, know what one that writes a coordinate costs.
  *
- * WARNING, and it is not a small one. r->particles are binary64 and
- * always will be, so a callback that edits a coordinate makes the step
- * re-promote from them - and the guard is one comparison over the
- * whole array while the promote covers all 3N coordinates, so EVERY
- * coordinate's wide tail is discarded, not only the edited one. At
- * CFT_FP256 a REBOUNDx operator that nudges one coordinate therefore
- * truncates the entire state to binary64 on every step: binary256
- * arithmetic over binary64 state, at binary256 prices, silently. Use
- * the hooks at CFT_FP64, where the promotion is exact and costs
- * nothing, and treat a wide run with a coordinate-writing callback as
- * a binary64 run until a selective promote exists.
- * r->gravity_custom was in that sentence too until 2026-09-10 and
+ * r->particles are binary64 and always will be, so a coordinate a
+ * callback, a merge or the caller edits between steps is promoted into
+ * the wide state from its binary64 value at the next step: that
+ * component, and since 1.0 only that one (round 6, R7, item 15) - every
+ * other component of every body keeps its wide value. Until 1.0 the
+ * whole array was promoted again when one component changed, so at
+ * CFT_FP256 a REBOUNDx operator that nudged one coordinate truncated the
+ * entire state to binary64 on every step. Now it costs the coordinates
+ * it writes: those are binary64 values from the write on.
+ * r->gravity_custom was in this paragraph too until 2026-09-10 and
  * should not have been: the engine issues REBOUND's basic pairwise
  * gravity itself, so a custom routine would never be called and the run
  * would answer a different problem. It is refused now.
@@ -93,30 +90,58 @@
 #ifndef CFT_IAS15_H
 #define CFT_IAS15_H
 
+/* What this header promises (round 6, R7, item 1): the state struct, the
+ * provenance enum and cft_ias15_provenance_str(), cft_ias15_register(),
+ * CFT_IAS15_INTEGRATOR_NAME, cft_ias15_get_state(), cft_ias15_configure(),
+ * cft_ias15_format_code(), cft_ias15_default_max_iter(),
+ * cft_ias15_reserve() and cft_ias15_set_artifact(). Everything else the
+ * libraries export is unpromised plumbing. It includes rebound.h (REBOUND's
+ * public set: rebound.h and its integrator_*.h, nothing else), libcft's
+ * cft.h, and cft-rebound's version and limits; and from C++ too. */
 #include <stddef.h>
 #include <stdint.h>
-#include "rebound.h"       /* and binarydata.h below needs its REB_API
-                            * macro, so the order here is not cosmetic */
-#include "binarydata.h"    /* struct reb_binarydata_field_descriptor, which
-                            * the field list below is an array of - so this
-                            * header compiles on its own rather than only
-                            * after whatever included it first */
-#include "cft.h"
+#include "cft_rebound_reb.h"       /* rebound.h, so that C++ compiles and links it */
+#include "cft.h"                   /* CFT_FP64, CFT_FP128, CFT_FP256 */
 #include "cft_rebound_version.h"   /* CFT_REBOUND_VERSION, cft_rebound_version() */
+#include "cft_rebound_limits.h"    /* CFT_REBOUND_MAX_BODIES */
 
 struct reb_simulation;
-struct reb_integrator;
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+/* THE TWO NUMBERINGS OF THE FORMATS (round 6, R7, item 10). Everything
+ * this header and cft_archive.h take or return as a format is libcft's
+ * numbering - CFT_FP64 = 1, CFT_FP128 = 2, CFT_FP256 = 3 (cft.h) - and not
+ * cft_rebound.h's enum cft_rebound_format, which counts 0, 1, 2. So
+ * Python's `sim.integrator.cft_format = 2` is binary128, and an archive's
+ * cft_format field stores this number. To go from the subprocess API's
+ * numbering to this one, convert by name:
+ * cft_ias15_format_code(cft_rebound_format_name(f)). */
+
 /* --------------------------------------------------------------------
  * The state, as ROADMAP.md defines it.
  *
+ * THREE KINDS OF MEMBER, and only the first is a caller's to write
+ * (round 6, R7, item 1). The layout itself is the archive's contract and
+ * only ever grows at the end:
+ *   - SETTINGS, which a caller sets before the first step and may change
+ *     between steps: epsilon, min_dt, adaptive_mode, format (before the
+ *     first step only), max_iter, arith_fma and accurate;
+ *   - REPORTS, which a caller may read: iterations_max_exceeded,
+ *     provenance, identity and identity_bytes, cft_abi,
+ *     constants_digest, n_elem and E;
+ *   - THE ENGINE'S OWN, which the shim and a load write and a caller
+ *     neither reads nor writes: every wide pointer (x, v, x0, v0, a0,
+ *     csx, csv, csa0, g, b, e, br, er, csb), the high-water family
+ *     (alias, alias_csx, alias_csv, hiwater_n_elem), the wide clock (t,
+ *     t_hi, t_lo, dt, dt_last, clock_bytes), and everything appended for
+ *     1.0 (the byte lengths and archive_version).
+ *
  * This struct is the contract between the integrator (parcel A) and the
  * Simulationarchive support (parcel B): src/cft_ias15_fields.c writes
- * the descriptor lists against these offsets with offsetof, so a field
+ * the descriptor list against these offsets with offsetof, so a field
  * may be added but the meaning of an existing one may not change under
  * an archive already written.
  *
@@ -152,19 +177,36 @@ struct cft_ias15_state {
                                 * equivalence gate does not cover the
                                 * affected step.
                                 *
-                                * Removal is what it governs today, and only
-                                * above binary64 does it change what is
+                                * A body-count change is what it governs, and
+                                * only above binary64 does it change what is
                                 * possible rather than what is chosen: there
-                                * a removal at 0 re-promotes the survivors
-                                * from the binary64 r->particles and loses
-                                * every wide tail, so the step refuses. At 1
-                                * the wide state shifts with the particles
-                                * and each survivor keeps its own
-                                * polynomial; see the note by
-                                * ias15_engine_remove_body(). */
+                                * a removal or an add at 0 re-promotes every
+                                * body from the binary64 r->particles and
+                                * loses every wide tail, so a collision is
+                                * refused. At 1 a removal shifts the wide
+                                * state with the particles, so each survivor
+                                * keeps its own polynomial, and an add
+                                * (since 1.0) keeps every existing body's
+                                * wide state and the wide clock and starts
+                                * the new body from what was added and
+                                * zeros; see ias15_engine_remove_body() and
+                                * ias15_engine_add_body(). A merge keeps
+                                * every body but the survivor, which is
+                                * REBOUND's binary64 merge.
+                                *
+                                * A checkpoint saved between a count change
+                                * and the next step - REBOUND's own snapshot
+                                * after a step whose collision merged two
+                                * bodies is one - resumes at either setting
+                                * since 1.0 (round 6, R7, item 16): at 1 the
+                                * hooks publish the changed state; at 0 a
+                                * load takes the state at the count it was
+                                * saved at, and the first step takes the
+                                * change, as REBOUND's own resume does. */
 
-    /* the wide state: byte blobs, archived as REB_POINTER with
-     * element_size = W. Lengths are 3N or 3N*E elements. */
+    /* the wide state: byte blobs of n_elem elements of W bytes, 3N or
+     * 3N*E elements. Archived as REB_POINTER byte fields since 1.0, each
+     * counted by its own blob_bytes[] (appended below). */
     unsigned char *x, *v;                  /* the live coordinates: what a
                                             * restart continues FROM. x0/v0/a0
                                             * are the step's starting copy and
@@ -248,8 +290,11 @@ struct cft_ias15_state {
      * field, every pointer names it as offset_N, and the reader divides
      * size_data by element_size.
      *
-     * hiwater_n_elem is 0, and every pointer NULL, whenever the mark is
-     * the live count - which is every run that never shrank. REBOUND's
+     * hiwater_n_elem is 0, and every pointer NULL, until the mark first
+     * rises above the live count - so in every run that never shrank.
+     * Once it has, the mark and the family stay for the rest of the
+     * binding, even when the live count grows back to the mark: a diff
+     * cannot say that a field has gone (publish_state). REBOUND's
      * writer skips a REB_POINTER field whose length is zero (its test is
      * on size_data, derived from offset_N, not on the pointer:
      * binarydata.c:584), so such an archive carries none of the 44 alias
@@ -266,7 +311,14 @@ struct cft_ias15_state {
      * digest. */
     unsigned char *alias[6][7];   /* g, b, e, csb, er, br - THAT order */
     unsigned char *alias_csx, *alias_csv;
-    size_t   hiwater_n_elem;      /* 3*N_allocated, or 0 - see above */
+    size_t   hiwater_n_elem;      /* 3*N_allocated, or 0 - see above. A
+                                   * length in elements, never a sentinel:
+                                   * the 2^64-1 some of R7's development
+                                   * builds wrote for a save before the
+                                   * first step is read as 0 by every load
+                                   * path. The alias blobs beside a mark of
+                                   * 0 are refused as damaged (round 6,
+                                   * VR7's A). */
 
     /* How this state was RESTORED - how the wide bytes in it arrived:
      * one of the cft_ias15_provenance values below. Until this existed
@@ -313,12 +365,13 @@ struct cft_ias15_state {
      * round 2 leaves open: the wide clock"); at an adaptive step in a
      * particle coordinate. At every format t_lo restarted from zero.
      *
-     * One element each, and their LENGTH IS IN BYTES, not elements.
+     * One element each, and their LENGTH IS IN BYTES, not elements:
      * REBOUND's reader writes size_data/element_size into the length
-     * member, and every load reads through the binary64 list (NOTE 3 in
-     * src/cft_archive.c), so a count of W-byte elements would come back
-     * 2 or 4 where it should be 1. With element_size 1 the count comes
-     * back exact at every format. All five share clock_bytes.
+     * member, and with element_size 1 that is exact at every format.
+     * Since 1.0 each of the five has its own length, clock_field_bytes[]
+     * below, so a load sees every one; clock_bytes is the format's width
+     * while all five are carried, set by the shim and by the load's
+     * length check.
      *
      * Published like the blobs: borrowed from the engine once it is
      * bound, NULL with clock_bytes 0 before. A loaded state owns what
@@ -330,9 +383,12 @@ struct cft_ias15_state {
 
     /* IDENTITY: what the producer says it ran on - the archive's copy of
      * the standalone record's `# identity` line, in the same words:
-     *     libcft_build=<cft_build_id(), spaces as commas> image=none
+     *     cft_rebound=<version> libcft_build=<cft_build_id(), spaces as commas> image=none
      * or, where the device named its image,
      *     ... image_sha256=<64 hex> image_bytes=<n> image_version=0x<v>
+     * The version (CFT_REBOUND_VERSION) is the first word, so no cut can
+     * lose it; the words are cut at CFT_ARCHIVE_IDENTITY_MAX - 1
+     * characters, and the longest this project writes is about 277.
      * The software backend and a remote handle always refuse to name an
      * image, so an archive they write says image=none.
      *
@@ -350,6 +406,59 @@ struct cft_ias15_state {
      * counted in identity_bytes, on clock_bytes' terms. */
     char    *identity;
     size_t   identity_bytes;   /* strlen(identity) + 1 while carried, 0 while not */
+
+    /* ---- appended for 1.0 (round 6, R7) -----------------------------
+     * APPEND ONLY, for the reason the 2026-09-11 block gives, and the
+     * ENGINE'S OWN like every member since `x`: the shim and a load write
+     * them, the load's length check reads them, and a caller has no use
+     * for them.
+     *
+     * THE BYTE LENGTH OF EVERY WIDE BUFFER. Until 1.0 the 50 blobs and the
+     * 44 alias blobs were described with element_size = W, the format's
+     * width, and counted by n_elem and hiwater_n_elem. A descriptor's
+     * element_size is a compile-time constant, so there were three lists
+     * and the right one had to be bound before a save; the integrator was
+     * registered with the binary64 one, so a save above binary64 without
+     * cft_archive_bind() wrote every blob at half or a quarter of its
+     * length, and a load could not see that (round 6, R7a). Now every
+     * wide field is described byte by byte, element_size 1, and each has
+     * a length of its own here, as the clock family and the identity
+     * always had: one list serves every format, and REBOUND's reader
+     * leaves behind the length of every buffer it allocated, which the
+     * length check (src/cft_ias15_fields.c) holds to the format and the
+     * count before anything is copied. REBOUND writes no element size to
+     * disk, so the bytes an archive carries are what they were.
+     *
+     * Each array is in the order of the pointers it counts, as they are
+     * declared above: blob_bytes counts x, v, x0, v0, a0, csx, csv, csa0,
+     * g[0..6], b[], e[], br[], er[] and csb[], fifty in all; alias_bytes
+     * counts alias[0][0] .. alias[5][6], alias_csx and alias_csv;
+     * clock_field_bytes counts t, t_hi, t_lo, dt and dt_last.
+     * src/cft_ias15_fields.h derives each length's place from its
+     * pointer's and checks the three counts at compile time. clock_bytes
+     * above stays what it was: the format's width while the clock is
+     * carried, 0 while not. */
+    size_t   blob_bytes[50];
+    size_t   alias_bytes[44];
+    size_t   clock_field_bytes[5];
+
+    /* The archive's format version, cft_archive_version: 1 for a wide
+     * state this build has published - every snapshot saved after a step
+     * or a promotion, since 1.0 - and 0 before that: a save before the
+     * first step says 0, and so does a save of a state loaded from before
+     * 1.0 and not stepped since. An archive without the field was written
+     * before 1.0 and loads as before, but for a save between a body-count
+     * change and the next step above binary64, which is refused by name
+     * (round 6, R7, item 19). One that says anything but 0 or 1 is refused
+     * by name. */
+    uint32_t archive_version;
+
+    /* Which heap a loaded state's buffers came from is NOT a member: an
+     * 8-byte cft_archive_version wrote the member that said so, because
+     * REBOUND's reader copies a scalar field's whole length into the struct
+     * unchecked, and the next release crashed (round 6, VR7's C). The
+     * record of what this library allocated is src/cft_ias15_fields.c's,
+     * out of every struct REBOUND writes. */
 };
 
 /* How a state was restored: what cft_ias15_state.provenance holds. The
@@ -357,7 +466,7 @@ struct cft_ias15_state {
 enum cft_ias15_provenance {
     CFT_PROV_NONE     = 0,  /* created here: the run is its own origin */
     CFT_PROV_EXACT    = 1,  /* an archive carried the wide bytes and they were restored */
-    CFT_PROV_PROMOTED = 2,  /* no cft_ fields: REBOUND's binary64 state was promoted */
+    CFT_PROV_PROMOTED = 2,  /* no cft_ wide state: REBOUND's binary64 state was promoted */
     CFT_PROV_EXACT_CLOCK_STEPS64 = 3
                             /* an archive carried the wide state but not its wide
                              * clock and steps - every archive written before
@@ -382,13 +491,16 @@ const char *cft_ias15_provenance_str(int provenance);
  * The integrator
  * -------------------------------------------------------------------- */
 
-/* The callbacks. Pass this to reb_integrator_register() yourself, or
- * call cft_ias15_register() below, which does it once. */
-extern const struct reb_integrator cft_ias15_integrator;
-
-/* Register under `name` (NULL means "ias15_cft"). Registering the same
- * name twice is a REBOUND error, so this is a no-op after the first
- * call with the same name.
+/* Register the integrator under CFT_IAS15_INTEGRATOR_NAME, "ias15_cft",
+ * which is the one name it takes (NULL means that name). Returns 0 when it
+ * is registered, by this call or an earlier one: a second call is a no-op,
+ * because registering a name twice is a REBOUND error. Any other name is
+ * refused, with one line on stderr, before REBOUND is asked, and -1 is
+ * returned (since 1.0; it returned nothing and registered any name, and a
+ * run under another name wrote archives that its own load refused, R7a).
+ * Call it, not REBOUND's own reb_integrator_register(): the callbacks are
+ * not declared here since 1.0, so that no second way past this function's
+ * checks exists.
  *
  * ONE CUSTOM INTEGRATOR PER PROCESS, and that is upstream's limit, not
  * this one. rebound.c's reb_integrator_register scans the existing list
@@ -401,14 +513,14 @@ extern const struct reb_integrator cft_ias15_integrator;
  * host (REBOUND bdfda4bd, mingw64) the call never returns. So do not
  * register another custom integrator alongside this one until upstream
  * moves the increment. */
-void cft_ias15_register(const char *name);
+int cft_ias15_register(const char *name);
 
-/* The name this integrator is registered under by everything in this
- * repository, and the one the Simulationarchive's field prefix is
- * built from. Lower case is not a style choice: REBOUND's Python layer
- * lower-cases what you assign to sim.integrator before it reaches the
- * C strcmp, so a name with a capital in it registers fine and can
- * never be selected. */
+/* The name this integrator is registered under, the only one
+ * cft_ias15_register() takes since 1.0, and the one the
+ * Simulationarchive's field prefix is built from. Lower case is not a
+ * style choice: REBOUND's Python layer lower-cases what you assign to
+ * sim.integrator before it reaches the C strcmp, so a name with a
+ * capital in it could never be selected from Python. */
 #define CFT_IAS15_INTEGRATOR_NAME "ias15_cft"
 
 /* The state of a simulation using this integrator, or NULL if it is
@@ -471,32 +583,12 @@ void cft_ias15_reserve(size_t n);
  * against the software backend's: identical. */
 void cft_ias15_set_artifact(const char *path);
 
-/* The predictor-corrector tolerance exponent: the loop stops under
- * 1e-16 * 2^-shift. -1 (the default) means REBOUND's 1e-16 at binary64
- * and the same number of ulps in the wider formats (53-p). */
-void cft_ias15_set_pc_tol_shift(int shift);
-
-/* Diagnostics from the engine, for a caller that wants them. */
-uint32_t           cft_ias15_flags_seen(void);
-unsigned long long cft_ias15_library_calls(void);
-
-/* --------------------------------------------------------------------
- * The archive field descriptors
- *
- * Defined once, in src/cft_ias15_fields.c, from the macros in
- * src/cft_ias15_fields.h. The names are prefixed cft_ and reach the file
- * as "integrator.<name>.cft_<field>", REBOUND prefixing them itself.
- *
- * This file held only a terminator until 2026-09-10 - "parcel A's
- * placeholder, for parcel B to replace" - while parcel B kept the real
- * lists as file-scope statics in src/cft_archive.c, which is not linked
- * into every drop-in target. REBOUND therefore resolved no cft_ field on
- * read and a checkpoint came back from create() defaults. See
- * docs/VALIDATION.md entry 25 and tests/gate_real.c, the gate that
- * caught it.
- * -------------------------------------------------------------------- */
-struct reb_binarydata_field_descriptor;
-extern const struct reb_binarydata_field_descriptor cft_ias15_field_descriptor_list[];
+/* Not here since 1.0, and not promised (src/cft_ias15_internal.h, which
+ * is not installed): the callbacks cft_ias15_integrator, the corrector's
+ * tolerance knob, the engine's two diagnostics and the archive's
+ * descriptor list. The libraries still export them; only the names in
+ * the installed headers, and Python's __all__, are cft-rebound's
+ * promise. */
 
 #ifdef __cplusplus
 }

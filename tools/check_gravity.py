@@ -68,7 +68,7 @@
 #      (the term itself is tools/check_zonal.py's). Its R = 1, J2 = 2^-10
 #      and J4 = 0 are synthetic: the case holds the line, not a planet.
 #   3. The body cap's refusal still holds one past it. The cap is read
-#      from src/ias15_limits.h, never typed here. (Its one force
+#      from include/cft_rebound_limits.h, never typed here. (Its one force
 #      evaluation, at the cap, on the routes against the elementwise
 #      reference, is --door-selftest's, held by tools/check_door.py.)
 #   4. --library: the drop-in's whole suite (check_dropin --light) with
@@ -390,17 +390,47 @@ def main():
                     bad.append("--member 1 of the active 5 ensemble differs from that system's lines in the ensemble "
                                "(%d against %d)" % (len(res["m1"][1]), len(mine)))
                 cols = re.search(r"^# columns: (.*?) then per body", res["a5"][2], re.M)
-                lead = len(cols.group(1).split()) if cols else -1
-                first, last = res["a5"][1][0].split(), res["a5"][1][-1].split()
-                tp1x = lead + 6 * 6       # the record's own leading columns, then six a body; tp1 is body 6
-                if lead < 0 or len(first) <= tp1x or first[tp1x] == last[tp1x]:
-                    bad.append("the physics: tp1's x did not move between the first and last sample (or no # columns line)")
+                # The record's own leading columns, then six a body; tp1 is
+                # body 6. `sample` names two words, the word and the sample's
+                # index (docs/RECORD.md), so a body's columns begin one word
+                # past the names' count. Until round 6 (R7, item 13) this
+                # read lead + 36, which is body 5's vz.
+                tp1x = len(cols.group(1).split()) + 1 + 6 * 6 if cols else -1
+
+                def tp1_moved(lines):
+                    first, last = lines[0].split(), lines[-1].split()
+                    return tp1x >= 0 and len(first) > tp1x and first[tp1x] != last[tp1x]
+
+                def held(lines, col):
+                    """The record with one column of its last sample set back
+                    to its first sample's value."""
+                    w = lines[-1].split()
+                    w[col] = lines[0].split()[col]
+                    return lines[:-1] + [" ".join(w)]
+                # The column is tp1's x by the problem's own value, not by the
+                # count above alone: the first sample is the problem's start,
+                # and the problem starts tp1 at x = -(Pluto's y).
+                x0 = res["a5"][1][0].split()[tp1x] if 0 <= tp1x < len(res["a5"][1][0].split()) else None
+                if x0 is None or float.fromhex(x0) != float.fromhex(neg(py_)):
+                    bad.append("the column read as tp1's x (%d) starts at %s, and the problem starts tp1 at x = %s"
+                               % (tp1x, x0, neg(py_)))
+                elif not tp1_moved(res["a5"][1]):
+                    bad.append("the physics: tp1's x did not move between the first and last sample")
+                # Its control: the same record with tp1's x held still at
+                # its start must read as still.
+                elif tp1_moved(held(res["a5"][1], tp1x)):
+                    bad.append("the control did not bite: with tp1's x held still the check still reads it moved")
             label = "%s, %s engine, %s form" % (fmt, engine, arith)
+            moved = ""
+            if not bad:
+                moved = " (tp1's x %s to %s, column %d; held still, the check reads it still)" % (
+                    res["a5"][1][0].split()[tp1x][:12], res["a5"][1][-1].split()[tp1x][:12], tp1x)
             verdict(not bad, "%s: %s" % (label, "%d sample lines identical, %d pairs a force evaluation against %d all "
-                                         "active, the test particles move, a 2^-40 mass changes nothing under active 5 "
+                                         "active, the test particles move%s, a 2^-40 mass changes nothing under active 5 "
                                          "(energy included) and everything without it, and the two-system ensemble and "
                                          "its member agree"
-                                         % (len(res["a5"][1]), want_pairs, 8 * 7 // 2) if not bad else "; ".join(bad[:4])))
+                                         % (len(res["a5"][1]), want_pairs, 8 * 7 // 2, moved) if not bad
+                                         else "; ".join(bad[:4])))
 
     # 2c. The problem lines' refusals (round 4's P0).
     print("check_gravity: the problem lines' refusals")
@@ -448,11 +478,11 @@ def main():
     # 3. The body cap, and one past it.
     print("check_gravity: the body cap's refusal")
     cap = None
-    with open(os.path.join(root, "src", "ias15_limits.h")) as f:
-        m = re.search(r"^#define\s+CFT_MAX_BODIES\s+(\d+)", f.read(), re.M)
+    with open(os.path.join(root, "include", "cft_rebound_limits.h")) as f:
+        m = re.search(r"^#define\s+CFT_REBOUND_MAX_BODIES\s+(\d+)", f.read(), re.M)
         cap = int(m.group(1)) if m else None
     if cap is None:
-        verdict(False, "no #define CFT_MAX_BODIES in src/ias15_limits.h")
+        verdict(False, "no #define CFT_REBOUND_MAX_BODIES in include/cft_rebound_limits.h")
     else:
         past = os.path.join(scratch, "nbody%d.txt" % (cap + 1))
         if not os.path.exists(past):
@@ -460,7 +490,7 @@ def main():
                            stdout=subprocess.DEVNULL)
         rc, out, err = run([cft, "--format", "fp64", "--problem", past, "--steps", "1", "--quiet"])
         verdict(rc != 0 and ("outside 1..%d" % cap) in err,
-                "%d bodies, one past CFT_MAX_BODIES = %d, is refused by name (rc %d): %s"
+                "%d bodies, one past CFT_REBOUND_MAX_BODIES = %d, is refused by name (rc %d): %s"
                 % (cap + 1, cap, rc, err.strip()[-160:]))
 
     # 4. The library half on the new routes, forced on: the routes are

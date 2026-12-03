@@ -33,7 +33,7 @@
 /* Registering twice is not merely wasteful here: reb_integrator_register
  * increments its scan index before testing, so a second registration in
  * one process reaches the list's {0} terminator and hands a NULL name to
- * strcmp - see the note in src/cft_ias15.h. cft_ias15_register() returns
+ * strcmp - see the note in include/cft_ias15.h. cft_ias15_register() returns
  * early if the same name is already registered, so loading this library
  * twice is safe; loading it AND a second library that registers the same
  * name is not, and nothing here can prevent that. */

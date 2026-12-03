@@ -22,6 +22,7 @@ gate rather than a demonstration: run it at ``--format fp128`` and the
 """
 
 import argparse
+import ctypes
 import os
 import sys
 
@@ -81,6 +82,305 @@ def run(integrator, G, bodies, dt, steps, lib=None, format="fp64"):
     for p in sim.particles:
         out += [p.x, p.y, p.z, p.vx, p.vy, p.vz]
     return out
+
+
+def checkpoint_case(lib, G, bodies, dt, formats, before=20, after=20, expect_differ=False):
+    """Save, load, free and step, from Python (round 6, R7, item 6).
+
+    At every format, at a fixed step and at an adaptive one: a run of
+    ``before`` steps saved with REBOUND's own ``save_to_file()``; that file
+    loaded with REBOUND's own ``rebound.Simulation(file)`` - Python's only
+    load - and freed without a step; loaded again and run ``after`` steps;
+    and held, bit for bit, to an uninterrupted run of ``before + after``.
+
+    Until 1.0 none of this worked on Windows: the wheel's REBOUND allocates
+    the loaded buffers with the UCRT and this library freed them with
+    msvcrt's ``free()``, an access violation on every load, at every format
+    (R7a, MEASURED). And above binary64 a save made no ``cft_archive_bind()``
+    Python could call, so it wrote every wide blob short. Since 1.0 the
+    library frees what REBOUND allocated with REBOUND's ``reb_free()``, and
+    every save is whole.
+
+    ``expect_differ`` inverts the verdict, for the control: run with
+    ``CFT_REBOUND_NO_ADOPT=1`` the resumed run must DIFFER, at every format
+    (the polynomial and the carries it discards move even a binary64 run,
+    MEASURED), or the comparison could not see a resume that lost the
+    state.
+    Returns True when every comparison says what it should.
+    """
+    import gc
+    import tempfile
+    import rebound
+
+    print("\nsave, load, free and step, from Python%s:"
+          % (" (the control: the resumed run must DIFFER)" if expect_differ else ""))
+    path = os.path.join(tempfile.gettempdir(), "cft_rebound_checkpoint_%d.bin" % os.getpid())
+    ok = True
+
+    def fresh(fmt, eps):
+        sim = rebound.Simulation()
+        sim.G = G
+        sim.integrator = "ias15_cft"
+        sim.dt = dt
+        cft_rebound.configure(lib, sim, format=fmt, epsilon=eps)
+        for m, x, y, z, vx, vy, vz in bodies:
+            sim.add(m=m, x=x, y=y, z=z, vx=vx, vy=vy, vz=vz)
+        return sim
+
+    def values(sim):
+        out = [sim.t, sim.dt]
+        for p in sim.particles:
+            out += [p.x, p.y, p.z, p.vx, p.vy, p.vz]
+        return out
+
+    for fmt in formats:
+        for eps in (0.0, 1e-9):
+            label = "%s, %s" % (fmt, "a fixed step" if eps == 0.0 else "epsilon 1e-9")
+            sim = fresh(fmt, eps)
+            sim.steps(before + after)
+            want = values(sim)
+            del sim                      # one engine a process: free it first
+            gc.collect()
+            sim = fresh(fmt, eps)
+            sim.steps(before)
+            t_saved = sim.t
+            if os.path.exists(path):
+                os.remove(path)
+            sim.save_to_file(path)
+            del sim
+            gc.collect()
+            sim = rebound.Simulation(path)
+            del sim                      # loaded and freed without a step
+            gc.collect()
+            sim = rebound.Simulation(path)
+            try:
+                sim.steps(after)
+                got = values(sim)
+            except Exception as e:      # a refusal is a failure here
+                print("  FAIL %s: the resumed run raised %s: %s" % (label, type(e).__name__, e))
+                ok = False
+                del sim
+                gc.collect()
+                continue
+            del sim
+            gc.collect()
+            differ = sum(1 for u, v in zip(want, got) if u.hex() != v.hex())
+            moved = want[0] - t_saved
+            good = differ > 0 if expect_differ else differ == 0
+            print("  %s %s: saved at t = %s, %d steps on to t = %s; the resumed run %s"
+                  % ("ok  " if good else "FAIL", label, t_saved.hex(), after, want[0].hex(),
+                     "is IDENTICAL, %d values" % len(want) if differ == 0
+                     else "DIFFERS in %d of %d values" % (differ, len(want))))
+            if moved <= 0:
+                print("  FAIL %s: the run did not move after the save, so this proves nothing" % label)
+                good = False
+            ok = ok and good
+            if eps == 0.0 and not expect_differ:
+                ok = eight_byte_version_case(path, label, after, want, values) and ok
+    if os.path.exists(path):
+        os.remove(path)
+    return ok
+
+
+def rewrite_field(src, dst, name, data):
+    """A copy of a one-snapshot archive with one field's data replaced:
+    REBOUND's format is a 64-byte header, then {uint64 size_name, uint64
+    size_data, name, data} fields to "end". Refuses unless the field is
+    there once."""
+    import struct
+    b = open(src, "rb").read()
+    out, i, found = bytearray(b[:64]), 64, 0
+    while i + 16 <= len(b):
+        size_name, size_data = struct.unpack_from("<QQ", b, i)
+        field = b[i + 16:i + 16 + size_name].split(b"\0")[0].decode("ascii", "replace")
+        whole = 16 + size_name + size_data
+        if field == name:
+            found += 1
+            out += struct.pack("<QQ", size_name, len(data)) + b[i + 16:i + 16 + size_name] + data
+        else:
+            out += b[i:i + whole]
+        i += whole
+        if field == "end":
+            out += b[i:]
+            break
+    if found != 1:
+        raise RuntimeError("%s is in the archive %d times, not once" % (name, found))
+    with open(dst, "wb") as f:
+        f.write(bytes(out))
+
+
+def eight_byte_version_case(path, label, after, want, values):
+    """VR7's C (round 6, R7): the archive at path with its cft_archive_version
+    written as 8 bytes, 01000000 01000000. REBOUND's own reader copies a
+    scalar field's whole length into the state, so the 4 bytes after the
+    version are written too; until the heap's record left the state they
+    were the member that said which heap a loaded buffer came from, and
+    this resume died, rc 127 at fp128 and an access violation at fp256
+    (VR7, MEASURED). Now: loaded, freed, loaded again and stepped, with no
+    crash, and the run identical to the unplanted file's. A crash ends this
+    process, which the line before it names."""
+    import gc
+    import rebound
+    planted = path + ".v8"
+    rewrite_field(path, planted, "integrator.ias15_cft.cft_archive_version",
+                  b"\x01\x00\x00\x00\x01\x00\x00\x00")
+    print("  .. %s: the same archive with an 8-byte cft_archive_version, 01000000 01000000, "
+          "through REBOUND's own load" % label, flush=True)
+    sim = rebound.Simulation(planted)
+    del sim
+    gc.collect()
+    sim = rebound.Simulation(planted)
+    sim.steps(after)
+    got = values(sim)
+    del sim
+    gc.collect()
+    os.remove(planted)
+    differ = sum(1 for u, v in zip(want, got) if u.hex() != v.hex())
+    print("  %s %s: loaded, freed, loaded and run %d steps with no crash; the resumed run %s"
+          % ("ok  " if differ == 0 else "FAIL", label, after,
+             "is IDENTICAL, %d values" % len(want) if differ == 0
+             else "DIFFERS in %d of %d values" % (differ, len(want))))
+    return differ == 0
+
+
+def python_api_case(lib, library):
+    """configure()'s epsilon=None and load()'s version warning (round 6, R7,
+    item 5), each with what would show it broken. Nothing here steps, so
+    no engine is opened and the runs below are unchanged by it.
+
+    Returns True when every line holds.
+    """
+    import warnings
+    import rebound
+
+    print("\nthe Python API, before any run:")
+    ok = True
+
+    def say(good, text):
+        nonlocal ok
+        ok &= bool(good)
+        print("  %s %s" % ("ok  " if good else "FAIL", text))
+
+    sim = rebound.Simulation()
+    sim.integrator = "ias15_cft"
+    fresh = sim.integrator.cft_epsilon
+    cft_rebound.configure(lib, sim, format="fp128")
+    want = lib.cft_ias15_format_code(b"fp128")
+    say(fresh == 1e-9 and sim.integrator.cft_epsilon == fresh and sim.integrator.cft_format == want,
+        "configure(format='fp128') with no epsilon keeps a fresh state's %r, REBOUND's default, and sets "
+        "cft_format %d" % (sim.integrator.cft_epsilon, sim.integrator.cft_format))
+    sim.integrator.cft_epsilon = 0.0
+    cft_rebound.configure(lib, sim, format="fp64")
+    say(sim.integrator.cft_epsilon == 0.0,
+        "and keeps an attribute's 0.0, a fixed step, through another call: %r" % sim.integrator.cft_epsilon)
+    cft_rebound.configure(lib, sim, format="fp64", epsilon=1e-8)
+    say(sim.integrator.cft_epsilon == 1e-8, "an epsilon it is given is set: %r" % sim.integrator.cft_epsilon)
+    other = rebound.Simulation()                 # REBOUND's own ias15
+    try:
+        cft_rebound.configure(lib, other)
+        say(False, "configure() with no epsilon was not refused on a simulation using REBOUND's ias15")
+    except ValueError as e:
+        say("not using this integrator" in str(e),
+            "configure() with no epsilon on a simulation using REBOUND's ias15 is refused: %s" % e)
+    del sim, other
+
+    def loaded(version):
+        """The warnings a load() gives with the module's __version__ set."""
+        saved = cft_rebound.__version__
+        cft_rebound.__version__ = version
+        try:
+            with warnings.catch_warnings(record=True) as w:
+                warnings.simplefilter("always")
+                cft_rebound.load(library)
+        finally:
+            cft_rebound.__version__ = saved
+        return [str(x.message) for x in w if str(x.message).startswith("cft_rebound:")]
+    f = lib.cft_rebound_version
+    f.restype = ctypes.c_char_p
+    have = f().decode("ascii")
+    mine = loaded(cft_rebound.__version__)
+    say(not mine and have == cft_rebound.__version__,
+        "load() of this tree's library, cft-rebound %s, gives no warning%s"
+        % (have, "" if not mine else ": " + mine[0]))
+    other = loaded("0.0.0-not-this-tree")
+    say(len(other) == 1 and "0.0.0-not-this-tree" in other[0] and have in other[0],
+        "the control: with the module's __version__ set to another, load() warns once, naming both: %s"
+        % (other[0] if other else "NO WARNING"))
+    return ok
+
+
+# The refusals the engine makes when it opens, each from Python in a
+# process of its own, since a process opens the engine once (round 6, R7).
+# Until 1.0 each reached Python cut at REBOUND's store: 286 characters and
+# more for the missing artifact, 270 for the misspelt variable, 315 for
+# the forced route (VR3, MEASURED at b4df656).
+ARTIFACT_160 = "C:/" + "x" * 136 + "/no_such_image.xclbin"
+OPEN_REFUSALS = (
+    # What every libcft build prints of this one: the engine's prefix,
+    # libcft's "cft_open: " and the path, whole. The reason after the path
+    # is the build's own: "names a device, and this libcft build has no XRT
+    # backend ..." without a device backend (cft-fp256's host/src/device.c
+    # at the pin), "is not a GPU, and this libcft build's device backend is
+    # the GPU backend (HIP=1) ..." with HIP=1 (host/src/backend_hip.cpp).
+    # The case held the first until G1 ran it on a HIP=1 build, which failed
+    # it on both GPUs and on the software backend (2026-12-02, MEASURED).
+    ("a missing artifact, its path 160 characters long",
+     {"CFT_REBOUND_ARTIFACT": ARTIFACT_160}, "ias15_cft: cft_open: " + ARTIFACT_160),
+    ("a route variable spelt wrong", {"CFT_REBOUND_ROUTE_SCALR": "on"}, "is not one of the door's variables"),
+    ("a route forced on that the device does not publish",
+     {"CFT_REBOUND_HIDE_FEATURES": "scalar", "CFT_REBOUND_ROUTE_SCALAR": "on"}, "does not publish"),
+)
+OPEN_PROBE = r"""
+import sys
+sys.path.insert(0, sys.argv[1])
+import rebound, cft_rebound
+lib = cft_rebound.load(sys.argv[2])
+sim = rebound.Simulation()
+sim.integrator = "ias15_cft"
+sim.add(m=1.0)
+sim.add(m=1e-3, x=1.0, vy=1.0)
+try:
+    sim.steps(1)
+    print("NOT REFUSED")
+except RuntimeError as e:
+    print("REFUSED %d %s" % (len(str(e)), e))
+"""
+
+
+def open_refusal_verdict(line, phrase, store):
+    """One OPEN_PROBE line judged, as (good, what to print): good when it
+    is a refusal that carries the phrase and is shorter than REBOUND's
+    store keeps."""
+    import re
+    m = re.match(r"REFUSED (\d+) (.*)", line)
+    good = m is not None and phrase in m.group(2) and int(m.group(1)) < store
+    return good, ("refused whole, %s of %d characters: %s" % (m.group(1), store, m.group(2))
+                  if m else line)
+
+
+def open_refusals_case(library):
+    """Each of OPEN_REFUSALS refused, by its phrase, whole: shorter than
+    REBOUND's store keeps (REB_STRING_SIZE_MAX less 2, read from the
+    pinned rebound.h), so nothing was cut on the way to Python."""
+    import re
+    import subprocess
+    with open(os.path.join(ROOT, "third_party", "rebound", "src", "rebound.h"), encoding="utf-8") as f:
+        store = int(re.search(r"#define\s+REB_STRING_SIZE_MAX\s+(\d+)", f.read()).group(1)) - 2
+    print("\nthe engine's refusals at its open, from Python, each in a process of its own:")
+    ok = True
+    for what, env, phrase in OPEN_REFUSALS:
+        e = dict(os.environ)
+        for k in list(e):
+            if k.upper().startswith(("CFT_REBOUND_ROUTE_", "CFT_REBOUND_HIDE", "CFT_REBOUND_ARTIFACT")):
+                del e[k]
+        e.update(env)
+        p = subprocess.run([sys.executable, "-c", OPEN_PROBE, HERE, library], env=e,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        line = next((l for l in p.stdout.splitlines() if l.startswith(("REFUSED", "NOT REFUSED"))), "")
+        good, said = open_refusal_verdict(line, phrase, store)
+        ok &= good
+        print("  %s %s: %s" % ("ok  " if good else "FAIL", what, said or p.stderr.strip()[-300:]))
+    return ok
 
 
 def refusal_case(lib, G, bodies):
@@ -235,7 +535,18 @@ def main():
                          "integrator, so 13 identical values would mean the "
                          "format was accepted and ignored - and that the "
                          "default run is binary64 against binary64, passing "
-                         "against itself.")
+                         "against itself. It also runs the checkpoint case's "
+                         "control: this script again, in a process of its own "
+                         "with CFT_REBOUND_NO_ADOPT=1, where the resumed run "
+                         "must differ at every format.")
+    ap.add_argument("--checkpoint-only", choices=("fp64", "fp128", "fp256"),
+                    help="run the checkpoint case alone, at this format, and "
+                         "nothing else: the engine's format is the process's, "
+                         "so the gate runs this once a format, each in a "
+                         "process of its own")
+    ap.add_argument("--expect-checkpoint-differ", action="store_true",
+                    help="invert the checkpoint case: the control, run with "
+                         "CFT_REBOUND_NO_ADOPT=1")
     args = ap.parse_args()
 
     if not args.library:
@@ -264,15 +575,62 @@ def main():
     print("problem %s: N = %d, G = %s, dt = %s, %d steps\n"
           % (os.path.basename(args.problem), len(bodies), G.hex(), dt.hex(), args.steps))
 
+    if args.checkpoint_only:
+        ok = checkpoint_case(lib, G, bodies, dt, (args.checkpoint_only,),
+                             expect_differ=args.expect_checkpoint_differ)
+        print("CHECKPOINT %s %s" % (args.checkpoint_only, "OK" if ok else "FAILED"))
+        return 0 if ok else 1
+
     # First, and whatever --expect-differ says: its verdict is not
     # inverted, and it opens no engine, so the runs below are unchanged.
     refusal_ok = refusal_case(lib, G, bodies)
+    # The same, for configure() and load() (round 6, R7, item 5).
+    api_ok = python_api_case(lib, args.library)
+    # And the engine's refusals at its open, whole (round 6, R7).
+    api_ok = open_refusals_case(args.library) and api_ok
+
+    # Then the checkpoint, from Python (round 6, R7): this script again,
+    # once a format, each in a process of its own (the engine's format is
+    # the process's), so the comparison below is unchanged by it. In the
+    # gate each must resume exactly; in the control, run with
+    # CFT_REBOUND_NO_ADOPT=1, each must differ: the polynomial and the
+    # carries it discards move even a binary64 resume.
+    import subprocess
+    env = dict(os.environ)
+    if args.expect_differ:
+        env["CFT_REBOUND_NO_ADOPT"] = "1"
+    checkpoint_ok = True
+    for fmt in ("fp64", "fp128", "fp256"):
+        cmd = [sys.executable, os.path.abspath(__file__), "--library", args.library,
+               "--problem", args.problem, "--dt", args.dt, "--checkpoint-only", fmt]
+        if args.expect_differ:
+            cmd.append("--expect-checkpoint-differ")
+        print("\nthe checkpoint at %s, in a process of its own%s:"
+              % (fmt, " with CFT_REBOUND_NO_ADOPT=1" if args.expect_differ else ""), flush=True)
+        p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        sys.stdout.write(p.stdout)
+        sys.stdout.flush()
+        sys.stderr.write(p.stderr)
+        rc = p.returncode
+        if args.expect_differ:
+            # The hook acts aloud (round 6, R7, item 9): one line on stderr
+            # for each load it discards, naming itself - one a resume the
+            # case printed, two a format (a fixed step and an adaptive one).
+            said = p.stderr.count("cft-rebound: CFT_REBOUND_NO_ADOPT is set:")
+            loads = sum(1 for line in p.stdout.splitlines() if "saved at t = " in line)
+            good = loads > 0 and said == loads
+            print("  CFT_REBOUND_NO_ADOPT said so %d time%s on stderr, for %d resume%s%s" % (
+                said, "" if said == 1 else "s", loads, "" if loads == 1 else "s",
+                "" if good else ": FAIL, a hook says so once each time it acts"))
+            rc = rc or (not good)
+        checkpoint_ok = checkpoint_ok and rc == 0
 
     def finish(rc):
-        if refusal_ok:
+        if refusal_ok and checkpoint_ok and api_ok:
             return rc
-        print("\nThe refusal case above FAILED, so this run fails whatever the "
-              "comparison says.")
+        print("\nThe %s case above FAILED, so this run fails whatever the "
+              "comparison says." % ("refusal" if not refusal_ok else "checkpoint" if not checkpoint_ok
+                                     else "Python API"))
         return 1
 
     print("\nREBOUND's own ias15:")

@@ -100,6 +100,11 @@ B       := build
 # depends on it, so a changed version rebuilds every one of them, and
 # tools/check_version.py holds them to it in every tier.
 VERSION_H := include/cft_rebound_version.h
+# The installed headers (round 6, R7, item 1): every header under include/
+# and nothing else, so the install list is the directory itself. What
+# they promise is the 1.0 API; src/cft_ias15_internal.h, the engine's
+# and the archive's plumbing, is not installed.
+PUBLIC_H  := $(sort $(wildcard include/*.h))
 
 # REBOUND's generic (non-Windows-MSVC) flags, plus -O2. -std=c99 also
 # pins -ffp-contract=off, so no FMA contraction changes the doubles.
@@ -276,7 +281,7 @@ $(B)/bindir.stamp: FORCE
 .PHONY: FORCE
 FORCE:
 
-$(B)/cft_rebound_run.o: src/cft_rebound_run.c include/cft_rebound.h src/hexfloat.h src/cft_supported.h $(B)/bindir.stamp
+$(B)/cft_rebound_run.o: src/cft_rebound_run.c $(PUBLIC_H) src/hexfloat.h src/cft_supported.h $(B)/bindir.stamp
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(REB) -I$(CFT)/include \
 	    -DCFT_REBOUND_IAS15_DEFAULT='"$(BINDIR)/ias15_cft$(EXE)"' -o $@ src/cft_rebound_run.c
@@ -295,7 +300,7 @@ $(B)/cft_version.o: src/cft_version.c $(VERSION_H)
 GRAVITY_CFTA := $(wildcard programs/gravity-*.cfta)
 GRAVITY_H    := $(B)/gravity_images.h src/cft_embedded_image.h
 
-$(B)/ias15_cft$(EXE): src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h src/hexfloat.h src/ias15_limits.h src/ias15_engine.h $(VERSION_H) $(B)/normalabs_images.h $(GRAVITY_H) $(CFTLIB)
+$(B)/ias15_cft$(EXE): src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h src/hexfloat.h src/ias15_limits.h include/cft_rebound_limits.h src/ias15_engine.h $(VERSION_H) $(B)/normalabs_images.h $(GRAVITY_H) $(CFTLIB)
 	$(CC) $(CSTD) $(CFLAGS) $(WARN) -Iinclude -Isrc -I$(B) -I$(CFT)/include -o $@ src/ias15_cft.c $(CFTLIB) $(LIBS)
 
 # ---------------------------------------------------------------------
@@ -311,29 +316,30 @@ $(B)/ias15_cft$(EXE): src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h 
 DROPIN_OBJ := $(B)/ias15_cft_lib.o $(B)/reb_integrator_cft.o $(B)/cft_ias15_fields.o \
               $(B)/cft_supported.o
 
-$(B)/ias15_cft_lib.o: src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h src/ias15_engine.h src/ias15_limits.h $(VERSION_H) $(B)/normalabs_images.h $(GRAVITY_H)
+$(B)/ias15_cft_lib.o: src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h src/ias15_engine.h src/ias15_limits.h include/cft_rebound_limits.h $(VERSION_H) $(B)/normalabs_images.h $(GRAVITY_H)
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) -DIAS15_CFT_LIBRARY -Iinclude -Isrc -I$(B) -I$(CFT)/include -o $@ src/ias15_cft.c
 
-$(B)/reb_integrator_cft.o: src/reb_integrator_cft.c src/cft_ias15.h src/ias15_engine.h src/cft_supported.h
+$(B)/reb_integrator_cft.o: src/reb_integrator_cft.c $(PUBLIC_H) src/ias15_engine.h src/cft_supported.h \
+                          src/cft_ias15_internal.h src/cft_ias15_fields.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) -o $@ src/reb_integrator_cft.c
 
 # The refusal list, as data: one table both entry points walk, so it
 # goes into libcft_ias15.a and libcft_rebound.a alike.
-$(B)/cft_supported.o: src/cft_supported.c src/cft_supported.h src/ias15_limits.h
+$(B)/cft_supported.o: src/cft_supported.c src/cft_supported.h src/ias15_limits.h include/cft_rebound_limits.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Isrc -I$(CFT)/include -I$(REB) -o $@ src/cft_supported.c
 
 # The header carries the macros the lists are generated from, so an
 # added blob has to rebuild this object as well as cft_archive.o.
-$(B)/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h src/cft_ias15.h
+$(B)/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h $(PUBLIC_H) src/cft_ias15_internal.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) -o $@ src/cft_ias15_fields.c
 
 # cft_archive.c compiled for the library rather than for a gate: the
 # gates add -Itests for the stub's header and this does not need it.
-$(B)/cft_archive.o: src/cft_archive.c src/cft_archive.h src/cft_ias15_fields.h src/cft_ias15_state.h src/cft_ias15.h
+$(B)/cft_archive.o: src/cft_archive.c $(PUBLIC_H) src/cft_ias15_fields.h src/cft_ias15_internal.h
 	@mkdir -p $(B)
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) -o $@ src/cft_archive.c
 
@@ -367,7 +373,7 @@ PIC_OBJ := $(B)/pic/ias15_cft_lib.o $(B)/pic/reb_integrator_cft.o \
            $(B)/pic/cft_version.o
 PICFLAGS := $(CSTD) $(CFLAGS) $(WARN) $(SHPIC) -Iinclude -Isrc -I$(CFT)/include -I$(REB)
 
-$(B)/pic/ias15_cft_lib.o: src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h src/ias15_engine.h src/ias15_limits.h $(VERSION_H) $(B)/normalabs_images.h $(GRAVITY_H)
+$(B)/pic/ias15_cft_lib.o: src/ias15_cft.c src/ias15_zonal.inc src/ias15_constants.h src/ias15_engine.h src/ias15_limits.h include/cft_rebound_limits.h $(VERSION_H) $(B)/normalabs_images.h $(GRAVITY_H)
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -DIAS15_CFT_LIBRARY -I$(B) -o $@ src/ias15_cft.c
 
@@ -375,23 +381,24 @@ $(B)/pic/cft_version.o: src/cft_version.c $(VERSION_H)
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_version.c
 
-$(B)/pic/reb_integrator_cft.o: src/reb_integrator_cft.c src/cft_ias15.h src/ias15_engine.h
+$(B)/pic/reb_integrator_cft.o: src/reb_integrator_cft.c $(PUBLIC_H) src/ias15_engine.h src/cft_supported.h \
+                              src/cft_ias15_internal.h src/cft_ias15_fields.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/reb_integrator_cft.c
 
-$(B)/pic/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h src/cft_ias15.h
+$(B)/pic/cft_ias15_fields.o: src/cft_ias15_fields.c src/cft_ias15_fields.h $(PUBLIC_H) src/cft_ias15_internal.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_ias15_fields.c
 
-$(B)/pic/cft_archive.o: src/cft_archive.c src/cft_archive.h src/cft_ias15_fields.h src/cft_ias15_state.h src/cft_ias15.h
+$(B)/pic/cft_archive.o: src/cft_archive.c $(PUBLIC_H) src/cft_ias15_fields.h src/cft_ias15_internal.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_archive.c
 
-$(B)/pic/cft_ias15_shared.o: src/cft_ias15_shared.c src/cft_ias15.h
+$(B)/pic/cft_ias15_shared.o: src/cft_ias15_shared.c $(PUBLIC_H)
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_ias15_shared.c
 
-$(B)/pic/cft_supported.o: src/cft_supported.c src/cft_supported.h src/ias15_limits.h
+$(B)/pic/cft_supported.o: src/cft_supported.c src/cft_supported.h src/ias15_limits.h include/cft_rebound_limits.h
 	@mkdir -p $(B)/pic
 	$(CC) -c $(PICFLAGS) -o $@ src/cft_supported.c
 
@@ -511,6 +518,7 @@ check-rebound-match:
 # Windows Python cannot open that.
 check-python: $(B)/$(SHLIB)
 	$(PYTHON) python/example_equivalence.py --library '$(SHLIB_PATH)'
+	$(PYTHON) tools/check_exports.py --library '$(SHLIB_PATH)'
 
 # The control for it. The same run at binary128 MUST differ: if a
 # format change leaves 13 values identical then the format is being
@@ -534,11 +542,11 @@ CASES_SRC := tools/check_dropin.c tools/dropin_common.c \
              tools/cases_forces.c tools/cases_modes.c \
              tools/cases_pairs.c tools/cases_seam.c tools/cases_corrector.c \
              tools/cases_gravity.c tools/cases_scalar.c \
-             tools/cases_clock.c tools/cases_promote.c
+             tools/cases_clock.c tools/cases_promote.c tools/cases_view.c
 
 # cft_archive.o because tools/cases_promote.c loads a stock REBOUND archive
 # through cft_archive_load() and runs the real integrator on what it promotes.
-$(B)/check_dropin$(EXE): $(CASES_SRC) tools/dropin_cases.h src/cft_supported.h src/cft_archive.h $(DROPIN_OBJ) $(B)/cft_archive.o $(B)/librebound.a $(CFTLIB)
+$(B)/check_dropin$(EXE): $(CASES_SRC) tools/dropin_cases.h src/cft_supported.h $(PUBLIC_H) src/cft_ias15_internal.h $(DROPIN_OBJ) $(B)/cft_archive.o $(B)/librebound.a $(CFTLIB)
 	$(CC) $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) \
 	      -o $@ $(CASES_SRC) $(DROPIN_OBJ) $(B)/cft_archive.o $(B)/librebound.a $(CFTLIB) $(LIBS)
 
@@ -548,7 +556,8 @@ constants:
 # --- Simulationarchive support and its gates -------------------------
 # The archive module is compiled against BOTH upstreams: REBOUND for the
 # field descriptors and the loader, libcft for the wide formats.
-ARCHIVE_SRC := src/cft_archive.c src/cft_archive.h src/cft_ias15_state.h src/cft_ias15_fields.c src/cft_ias15_fields.h
+ARCHIVE_SRC := src/cft_archive.c $(PUBLIC_H) src/cft_ias15_fields.c src/cft_ias15_fields.h \
+               src/cft_ias15_internal.h
 ARCH_CFLAGS := $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -I$(REB) -I$(CFT)/include -Iinclude -Isrc -Itests
 ARCHIVE_GATES := $(B)/gate_restart$(EXE) $(B)/gate_write$(EXE) \
                  $(B)/gate_stock$(EXE) $(B)/gate_promote$(EXE) \
@@ -558,7 +567,7 @@ ARCHIVE_GATES := $(B)/gate_restart$(EXE) $(B)/gate_write$(EXE) \
 # sources, so what it exercises is what a caller linking the shipped
 # archive would get, and it needs the standalone program at run time
 # because spawning it is the whole of what that API does.
-$(B)/gate_subprocess$(EXE): tests/gate_subprocess.c src/cft_supported.h \
+$(B)/gate_subprocess$(EXE): tests/gate_subprocess.c src/cft_supported.h $(PUBLIC_H) \
                             $(B)/libcft_rebound.a $(B)/librebound.a $(CFTLIB) \
                             $(B)/ias15_cft$(EXE)
 	$(CC) $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(REB) -I$(CFT)/include \
@@ -596,11 +605,11 @@ VERSION_PROBES := $(B)/version_probe$(EXE) $(B)/version_probe_rebound$(EXE)
 .PHONY: version-probes
 version-probes: $(VERSION_PROBES)
 
-$(B)/version_probe$(EXE): tools/version_probe.c $(VERSION_H) $(B)/libcft_ias15.a $(B)/librebound.a $(CFTLIB)
+$(B)/version_probe$(EXE): tools/version_probe.c $(VERSION_H) $(PUBLIC_H) $(B)/libcft_ias15.a $(B)/librebound.a $(CFTLIB)
 	$(CC) $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(CFT)/include -I$(REB) \
 	      -o $@ tools/version_probe.c $(B)/libcft_ias15.a $(B)/librebound.a $(CFTLIB) $(LIBS)
 
-$(B)/version_probe_rebound$(EXE): tools/version_probe.c $(VERSION_H) $(B)/libcft_rebound.a $(B)/librebound.a $(CFTLIB)
+$(B)/version_probe_rebound$(EXE): tools/version_probe.c $(VERSION_H) $(PUBLIC_H) $(B)/libcft_rebound.a $(B)/librebound.a $(CFTLIB)
 	$(CC) $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -DVERSION_PROBE_REBOUND -Iinclude -Isrc -I$(CFT)/include -I$(REB) \
 	      -o $@ tools/version_probe.c $(B)/libcft_rebound.a $(B)/librebound.a $(CFTLIB) $(LIBS)
 
@@ -663,7 +672,7 @@ programs: $(ASM)
 # contraction control is a build of the same source with contraction on,
 # which must fail. Linked static on Windows, so a gate's subprocess needs
 # no MinGW runtime on its PATH.
-WAVE_DEPS     := $(wildcard src/wave/*.h) src/wave/wave_gpu.inc src/ias15_constants.h src/ias15_limits.h $(VERSION_H)
+WAVE_DEPS     := $(wildcard src/wave/*.h) src/wave/wave_gpu.inc src/ias15_constants.h src/ias15_limits.h include/cft_rebound_limits.h $(VERSION_H)
 WAVE_CXXFLAGS := -std=c++17 -O2 -ffp-contract=off -fno-math-errno -Wall -Wextra
 ifneq ($(filter x86_64% amd64%,$(shell $(CXX) -dumpmachine 2>/dev/null)),)
   WAVE_CXXFLAGS += -mfma
@@ -810,6 +819,14 @@ IN_REF      := --input $(B)/ias15_ref$(EXE)
 IN_PROB     := $(patsubst %,--input %,$(PROBLEMS))
 IN_PROGS    := $(patsubst %,--input %,$(PROGRAMS))
 IN_RECS     := $(patsubst %,--input %,$(RECORDS))
+# tools/check_record_grammar.py (round 6, R7, item 11): docs/RECORD.md's
+# grammar over fresh records from the three producers it runs and over
+# every committed record, which is every *.rec under results/ in a clean
+# tree; the reader it holds an unknown line against; the ensemble maker
+ALL_RECS    := $(sort $(wildcard results/*.rec results/*/*.rec results/*/*/*.rec))
+IN_GRAMMAR  := --input tools/check_record_grammar.py --input tools/check_equivalence.py \
+               --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_REF) --input $(B)/wave_host$(EXE) \
+               $(IN_PROB) $(patsubst %,--input %,$(ALL_RECS))
 IN_ARCHIVE  := --input $(B)/gate_restart$(EXE) --input $(B)/gate_write$(EXE) \
                --input $(B)/gate_stock$(EXE) --input $(B)/gate_promote$(EXE)
 IN_REAL     := --input $(B)/gate_real$(EXE)
@@ -826,7 +843,7 @@ IN_REPLAY   := --input tools/check_replay.py --input tools/extract_particle.py $
 # holds the binary to, the two generators it runs and the header it reads
 # the body cap from; --library adds the drop-in gate it runs.
 IN_GRAVITY  := --input tools/check_gravity.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) \
-               --input tools/make_nbody.py --input tools/make_ensemble.py --input src/ias15_limits.h
+               --input tools/make_nbody.py --input tools/make_ensemble.py --input src/ias15_limits.h --input include/cft_rebound_limits.h
 # tools/check_scalar.py: the program on every problem, on both engines, the
 # ensembles it generates, the source it recounts the sites from (with the
 # zonal term's include, which the recount reads too), and with --library the
@@ -894,6 +911,40 @@ IN_WAVE     := --input tools/check_wave.py --input $(B)/wave_host$(EXE) --input 
 IN_VERSION  := --input tools/check_version.py --input $(VERSION_H) --input python/cft_rebound.py $(IN_PROGRAM) \
                --input $(B)/wave_host$(EXE) $(patsubst %,--input %,$(VERSION_PROBES)) --input data/problems/kepler.txt
 
+# tools/check_headers.py (round 6, R7, item 2): what `make install` puts in
+# a user's hands, from C and from C++. Its stage is a real `make install`
+# into $(HSTAGE) through DESTDIR - not PREFIX, which is compiled into
+# libcft_rebound - and the log of that install is where it reads the two
+# link lines it links by. Its inputs are what the install copies (the
+# installed headers, both libraries, libcft and the program), REBOUND's
+# headers its programs include, the Makefile whose install rule prints the
+# lines, and the script.
+HSTAGE      := $(B)/hstage
+$(HSTAGE)/install.log: $(PUBLIC_H) $(B)/libcft_rebound.a $(B)/libcft_ias15.a $(CFTLIB) $(B)/ias15_cft$(EXE) Makefile
+	@rm -rf $(HSTAGE) && mkdir -p $(HSTAGE)
+	$(MAKE) --no-print-directory install DESTDIR=$(CURDIR)/$(HSTAGE) > $@.tmp && mv $@.tmp $@
+IN_HEADERS  := --input tools/check_headers.py --input Makefile $(patsubst %,--input %,$(PUBLIC_H)) \
+               --input $(B)/libcft_rebound.a --input $(B)/libcft_ias15.a --input $(CFTLIB) --input $(B)/librebound.a \
+               $(IN_PROGRAM) $(patsubst %,--input %,$(sort $(wildcard $(REB)/rebound.h $(REB)/integrator_*.h)))
+CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE) --reb $(REB) \
+                 --cc "$(CC)" --cxx "$(CXX)"
+# tools/check_exports.py (round 6, R7, item 12): every name the Python
+# module calls is a defined global of the objects `make python-lib` links
+# the library from, which exports every global ($(SHFLAGS); no visibility
+# flag anywhere). The objects need no REBOUND wheel, so the tiers build
+# them; check-python holds the same names in the real library.
+IN_EXPORTS  := --input tools/check_exports.py $(patsubst %,--input %,$(wildcard python/*.py)) \
+               $(patsubst %,--input %,$(PIC_OBJ))
+CHECK_EXPORTS := $(PYTHON) tools/check_exports.py --cc "$(CC)" --objects $(PIC_OBJ)
+# tools/check_refusals.py (round 6, R7): every message the drop-in can put
+# in REBOUND's store fits it whole at its widest. It reads the sources that
+# format them, the header with the integrator's name, and REBOUND's own
+# header for the store's size; it runs nothing. Its inputs are the files
+# it names itself (--list-inputs), and it reads no other.
+IN_REFUSALS := --input tools/check_refusals.py \
+               $(patsubst %,--input %,$(shell $(PYTHON) tools/check_refusals.py --rebound $(REB) --list-inputs))
+CHECK_REFUSALS := $(PYTHON) tools/check_refusals.py --rebound $(REB)
+
 # The pins, checked at build time and not only at fetch time: a clone
 # under third_party/ that is not at its MANIFEST commit fails every tier
 # before a single gate runs, and so does a README whose one cft-fp256
@@ -903,9 +954,12 @@ IN_VERSION  := --input tools/check_version.py --input $(VERSION_H) --input pytho
 check-pins:
 	@bash tools/check_pins.sh
 
-check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES)
+check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(HSTAGE)/install.log $(PIC_OBJ)
 	$(GATE_CACHE) --leg constants --mode full --input tools/gen_constants.py --input third_party/rebound/src/integrator_ias15.c -- $(PYTHON) tools/gen_constants.py --no-write
 	$(GATE_CACHE) --leg check_version --mode full $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
+	$(GATE_CACHE) --leg check_headers --mode full $(IN_HEADERS) -- $(CHECK_HEADERS)
+	$(GATE_CACHE) --leg check_exports --mode full $(IN_EXPORTS) -- $(CHECK_EXPORTS)
+	$(GATE_CACHE) --leg check_refusals --mode full $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE)
 	$(GATE_CACHE) --leg check_dropin_wide --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide
 	$(GATE_CACHE) --leg check_dropin_wide256 --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide256
@@ -918,11 +972,12 @@ check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES)
 	$(GATE_CACHE) --leg check_zonal --mode full $(IN_ZONAL) -- $(PYTHON) tools/check_zonal.py --build $(B)
 	$(GATE_CACHE) --leg check_scalar --mode full $(IN_SCALAR) -- $(PYTHON) tools/check_scalar.py --build $(B) --library
 	$(GATE_CACHE) --leg check_records --mode full --input tools/check_records.py --input tools/check_equivalence.py $(IN_PROGRAM) $(IN_PROB) $(IN_RECS) -- $(PYTHON) tools/check_records.py --build $(B)
+	$(GATE_CACHE) --leg check_record_grammar --mode full $(IN_GRAMMAR) -- $(PYTHON) tools/check_record_grammar.py --build $(B)
 	$(GATE_CACHE) --leg check_ensemble --mode full --input tools/check_ensemble.py --input tools/check_equivalence.py --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) -- $(PYTHON) tools/check_ensemble.py --build $(B)
 	$(GATE_CACHE) --leg check_ring --mode full $(IN_RING) -- $(PYTHON) tools/check_ring.py --build $(B)
 	$(GATE_CACHE) --leg check_compare_run --mode full $(IN_COMPARE) -- $(PYTHON) tools/check_compare_run.py --build $(B)
 	$(GATE_CACHE) --leg check_archive --mode full --input tools/check_archive.py $(IN_ARCHIVE) -- $(PYTHON) tools/check_archive.py --build $(B)
-	$(GATE_CACHE) --leg check_bodycount --mode full --input tools/check_bodycount.py --input tools/check_equivalence.py --input tools/make_nbody.py --input src/ias15_limits.h $(IN_PROGRAM) $(IN_REF) $(IN_PROB) -- $(PYTHON) tools/check_bodycount.py --build $(B)
+	$(GATE_CACHE) --leg check_bodycount --mode full --input tools/check_bodycount.py --input tools/check_equivalence.py --input tools/make_nbody.py --input src/ias15_limits.h --input include/cft_rebound_limits.h $(IN_PROGRAM) $(IN_REF) $(IN_PROB) -- $(PYTHON) tools/check_bodycount.py --build $(B)
 	$(GATE_CACHE) --leg gate_real_fp64 --mode full $(IN_REAL) -- $(B)/gate_real$(EXE) --fp64
 	$(GATE_CACHE) --leg gate_real_fp128 --mode full $(IN_REAL) -- $(B)/gate_real$(EXE) --fp128
 	$(GATE_CACHE) --leg gate_real_fp256 --mode full $(IN_REAL) -- $(B)/gate_real$(EXE) --fp256
@@ -941,9 +996,12 @@ check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES)
 gate-cache-report:
 	@$(PYTHON) tools/gate_cache.py --report --cache-dir $(B)/.gate-cache
 
-check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES)
+check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(HSTAGE)/install.log $(PIC_OBJ)
 	$(GATE_CACHE) --leg constants --mode quick --input tools/gen_constants.py --input third_party/rebound/src/integrator_ias15.c -- $(PYTHON) tools/gen_constants.py --no-write
 	$(GATE_CACHE) --leg check_version --mode quick $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
+	$(GATE_CACHE) --leg check_headers --mode quick $(IN_HEADERS) -- $(CHECK_HEADERS)
+	$(GATE_CACHE) --leg check_exports --mode quick $(IN_EXPORTS) -- $(CHECK_EXPORTS)
+	$(GATE_CACHE) --leg check_refusals --mode quick $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE)
 	$(GATE_CACHE) --leg check_dropin_wide --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide
 	$(GATE_CACHE) --leg check_dropin_wide256 --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide256
@@ -956,11 +1014,12 @@ check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg check_zonal --mode quick $(IN_ZONAL) -- $(PYTHON) tools/check_zonal.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_scalar --mode quick $(IN_SCALAR) -- $(PYTHON) tools/check_scalar.py --build $(B) --quick --library
 	$(GATE_CACHE) --leg check_records --mode quick --input tools/check_records.py --input tools/check_equivalence.py $(IN_PROGRAM) $(IN_PROB) $(IN_RECS) -- $(PYTHON) tools/check_records.py --build $(B) --quick
+	$(GATE_CACHE) --leg check_record_grammar --mode quick $(IN_GRAMMAR) -- $(PYTHON) tools/check_record_grammar.py --build $(B)
 	$(GATE_CACHE) --leg check_ensemble --mode quick --input tools/check_ensemble.py --input tools/check_equivalence.py --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) -- $(PYTHON) tools/check_ensemble.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_ring --mode quick $(IN_RING) -- $(PYTHON) tools/check_ring.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_compare_run --mode quick $(IN_COMPARE) -- $(PYTHON) tools/check_compare_run.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_archive --mode quick --input tools/check_archive.py $(IN_ARCHIVE) -- $(PYTHON) tools/check_archive.py --build $(B)
-	$(GATE_CACHE) --leg check_bodycount --mode quick --input tools/check_bodycount.py --input tools/check_equivalence.py --input tools/make_nbody.py --input src/ias15_limits.h $(IN_PROGRAM) $(IN_REF) $(IN_PROB) -- $(PYTHON) tools/check_bodycount.py --build $(B) --quick
+	$(GATE_CACHE) --leg check_bodycount --mode quick --input tools/check_bodycount.py --input tools/check_equivalence.py --input tools/make_nbody.py --input src/ias15_limits.h --input include/cft_rebound_limits.h $(IN_PROGRAM) $(IN_REF) $(IN_PROB) -- $(PYTHON) tools/check_bodycount.py --build $(B) --quick
 	$(GATE_CACHE) --leg gate_real_fp64 --mode quick $(IN_REAL) -- $(B)/gate_real$(EXE) --fp64
 	$(GATE_CACHE) --leg gate_real_fp128 --mode quick $(IN_REAL) -- $(B)/gate_real$(EXE) --fp128
 	$(GATE_CACHE) --leg gate_real_fp256 --mode quick $(IN_REAL) -- $(B)/gate_real$(EXE) --fp256
@@ -982,9 +1041,12 @@ check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 # but sharing a stamp file would make each overwrite the other's and
 # neither would ever skip.
 .PHONY: check-light
-check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES)
+check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(HSTAGE)/install.log $(PIC_OBJ)
 	$(GATE_CACHE) --leg constants --mode quick --input tools/gen_constants.py --input third_party/rebound/src/integrator_ias15.c -- $(PYTHON) tools/gen_constants.py --no-write
 	$(GATE_CACHE) --leg check_version --mode quick $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
+	$(GATE_CACHE) --leg check_headers --mode quick $(IN_HEADERS) -- $(CHECK_HEADERS)
+	$(GATE_CACHE) --leg check_exports --mode quick $(IN_EXPORTS) -- $(CHECK_EXPORTS)
+	$(GATE_CACHE) --leg check_refusals --mode quick $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin_light --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --light
 	$(GATE_CACHE) --leg check_dropin_wide_light --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide --light
 	$(GATE_CACHE) --leg check_dropin_wide256 --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --wide256
@@ -997,11 +1059,12 @@ check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg check_zonal --mode quick $(IN_ZONAL) -- $(PYTHON) tools/check_zonal.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_scalar --mode quick $(IN_SCALAR) -- $(PYTHON) tools/check_scalar.py --build $(B) --quick --library
 	$(GATE_CACHE) --leg check_records --mode quick --input tools/check_records.py --input tools/check_equivalence.py $(IN_PROGRAM) $(IN_PROB) $(IN_RECS) -- $(PYTHON) tools/check_records.py --build $(B) --quick
+	$(GATE_CACHE) --leg check_record_grammar --mode quick $(IN_GRAMMAR) -- $(PYTHON) tools/check_record_grammar.py --build $(B)
 	$(GATE_CACHE) --leg check_ensemble --mode quick --input tools/check_ensemble.py --input tools/check_equivalence.py --input tools/make_ensemble.py $(IN_PROGRAM) $(IN_PROB) $(IN_PROGS) -- $(PYTHON) tools/check_ensemble.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_ring --mode quick $(IN_RING) -- $(PYTHON) tools/check_ring.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_compare_run --mode quick $(IN_COMPARE) -- $(PYTHON) tools/check_compare_run.py --build $(B) --quick
 	$(GATE_CACHE) --leg check_archive --mode quick --input tools/check_archive.py $(IN_ARCHIVE) -- $(PYTHON) tools/check_archive.py --build $(B)
-	$(GATE_CACHE) --leg check_bodycount --mode quick --input tools/check_bodycount.py --input tools/check_equivalence.py --input tools/make_nbody.py --input src/ias15_limits.h $(IN_PROGRAM) $(IN_REF) $(IN_PROB) -- $(PYTHON) tools/check_bodycount.py --build $(B) --quick
+	$(GATE_CACHE) --leg check_bodycount --mode quick --input tools/check_bodycount.py --input tools/check_equivalence.py --input tools/make_nbody.py --input src/ias15_limits.h --input include/cft_rebound_limits.h $(IN_PROGRAM) $(IN_REF) $(IN_PROB) -- $(PYTHON) tools/check_bodycount.py --build $(B) --quick
 	$(GATE_CACHE) --leg gate_real_fp64 --mode quick $(IN_REAL) -- $(B)/gate_real$(EXE) --fp64
 	$(GATE_CACHE) --leg gate_real_fp128 --mode quick $(IN_REAL) -- $(B)/gate_real$(EXE) --fp128
 	$(GATE_CACHE) --leg gate_real_fp256 --mode quick $(IN_REAL) -- $(B)/gate_real$(EXE) --fp256
@@ -1061,18 +1124,27 @@ example: $(B)/librebound.a
 .PHONY: install uninstall
 install: all $(CFTLIB)
 	$(INSTALL) -d $(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR)
-	$(INSTALL) -m 644 include/cft_rebound.h $(VERSION_H) $(DESTDIR)$(INCLUDEDIR)/
+	$(INSTALL) -m 644 $(PUBLIC_H) $(DESTDIR)$(INCLUDEDIR)/
 	$(INSTALL) -m 644 $(B)/libcft_rebound.a $(DESTDIR)$(LIBDIR)/
 	$(INSTALL) -m 644 $(B)/libcft_ias15.a $(DESTDIR)$(LIBDIR)/
-	$(INSTALL) -m 644 src/cft_ias15.h src/cft_ias15_state.h src/cft_archive.h \
-	    $(DESTDIR)$(INCLUDEDIR)/
 	$(INSTALL) -m 755 $(B)/ias15_cft$(EXE) $(DESTDIR)$(BINDIR)/
 	$(INSTALL) -m 644 $(CFT)/include/cft.h $(CFT)/include/cft_config.h $(CFT)/include/cft.hpp $(DESTDIR)$(INCLUDEDIR)/
 	$(INSTALL) -m 644 $(CFTLIB) $(DESTDIR)$(LIBDIR)/
 	@echo
-	@echo "installed into $(DESTDIR)$(PREFIX). Two lines in your own build:"
-	@echo "    CFLAGS  += -I$(INCLUDEDIR)"
-	@echo "    LDLIBS  += -L$(LIBDIR) -lcft_rebound -lcft"
+	@echo "installed into $(DESTDIR)$(PREFIX). In your own build, beside REBOUND's headers and library:"
+	@echo "  the subprocess API (cft_rebound.h):"
+	@echo "    CFLAGS  += -I$(INCLUDEDIR) -I<REBOUND's src>$(if $(REB_USEFLAGS), $(REB_USEFLAGS))"
+	@echo "    LDLIBS  += -L$(LIBDIR) -lcft_rebound -lcft -lrebound $(LIBS)"
+	@echo "  the C drop-in (cft_ias15.h, cft_archive.h):"
+	@echo "    CFLAGS  += -I$(INCLUDEDIR) -I<REBOUND's src>$(if $(REB_USEFLAGS), $(REB_USEFLAGS))"
+	@echo "    LDLIBS  += -L$(LIBDIR) -lcft_ias15 -lcft -lrebound $(LIBS)"
+	@echo "  -lrebound is your REBOUND library and <REBOUND's src> the directory of its"
+	@echo "  rebound.h, which includes its integrator_*.h; cft-rebound installs neither."
+	@echo "  Both lines are tools/check_headers.py's, which links a program by each."
+	@if [ -n "$(REB_USEFLAGS)" ]; then \
+	    echo "  $(REB_USEFLAGS) is printed on Windows: rebound.h marks its API dllimport"; \
+	    echo "  without it, so define it where your librebound is a static archive and leave"; \
+	    echo "  it out where it is a DLL."; fi
 	@echo
 	@echo "The Python integrator is NOT part of this: it is built against the"
 	@echo "REBOUND wheel a particular interpreter has, so it cannot be a"
@@ -1095,12 +1167,10 @@ install-python-lib: $(B)/$(SHLIB)
 uninstall:
 	rm -f $(DESTDIR)$(LIBDIR)/$(SHLIB) \
 	      $(if $(CFT_SHLIB_EXTRA),$(DESTDIR)$(LIBDIR)/$(notdir $(CFT_SHLIB_EXTRA)))
-	rm -f $(DESTDIR)$(INCLUDEDIR)/cft_rebound.h $(DESTDIR)$(INCLUDEDIR)/$(notdir $(VERSION_H))
+	rm -f $(addprefix $(DESTDIR)$(INCLUDEDIR)/,$(notdir $(PUBLIC_H)))
 	rm -f $(DESTDIR)$(INCLUDEDIR)/cft.h $(DESTDIR)$(INCLUDEDIR)/cft_config.h $(DESTDIR)$(INCLUDEDIR)/cft.hpp
 	rm -f $(DESTDIR)$(LIBDIR)/libcft_rebound.a $(DESTDIR)$(LIBDIR)/libcft_ias15.a \
 	      $(DESTDIR)$(LIBDIR)/libcft.a
-	rm -f $(DESTDIR)$(INCLUDEDIR)/cft_ias15.h $(DESTDIR)$(INCLUDEDIR)/cft_ias15_state.h \
-	      $(DESTDIR)$(INCLUDEDIR)/cft_archive.h
 	rm -f $(DESTDIR)$(BINDIR)/ias15_cft$(EXE)
 
 clean:

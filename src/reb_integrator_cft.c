@@ -39,6 +39,7 @@
 #include "rebound.h"
 #include "cft.h"
 #include "cft_ias15.h"
+#include "cft_ias15_internal.h"
 #include "cft_supported.h"
 #include "ias15_engine.h"
 
@@ -65,6 +66,27 @@ static void refuse(struct reb_simulation *r, const char *fmt, ...){
 /* Process-wide settings and the binary64 view                         */
 /* ------------------------------------------------------------------ */
 static size_t      reserve_N;          /* cft_ias15_reserve(); 0 = the N of the first step */
+
+/* THE TEST HOOKS (round 6, R7, item 9). Four negative controls of the
+ * checkpoint gates - CFT_REBOUND_NO_ADOPT, NO_ALIAS, NO_CLOCK and NO_STEP -
+ * each of which makes a resume WRONG on purpose, so that a gate can show
+ * it would notice. They stay in the shipped library because the gates
+ * must run the library a user gets. Each acts only on the value "1",
+ * which is what every gate sets (tools/check_checkpoint.py,
+ * tools/check_seams.py, python/example_equivalence.py), and when it acts
+ * it says so: one line on stderr, naming itself and what it drops. The
+ * gates hold that line, so a hook that acts silently fails them. A user
+ * never sets one. (CFT_REBOUND_HIDE_FEATURES is not one of them: it hides
+ * a device's route, every route gives the same bits, and the record says
+ * by=hidden. It is a setting, validated by name in src/ias15_cft.c.) */
+static int test_hook(const char *name, const char *drops){
+    const char *v = getenv(name);
+    if (!v || strcmp(v, "1") != 0) return 0;
+    fprintf(stderr, "cft-rebound: %s is set: this restore %s (a negative control of the checkpoint "
+            "gates; never set it). Unset it to resume.\n", name, drops);
+    fflush(stderr);
+    return 1;
+}
 static const char *artifact_path;
 
 /* The artifact this process will open, or NULL for the software
@@ -83,6 +105,52 @@ static int         pc_tol_shift = -1;
 
 static struct cft_ias15_state *engine_owner;   /* the state the engine is bound to */
 static int    engine_ready;                    /* the engine has been allocated */
+
+/* THE COUNT A LOADED STATE'S PARTICLES HAD (round 6, R7, item 19). A loaded
+ * wide state is adopted into the engine at its first step, and REBOUND's
+ * own load runs none of this library's code before then - but for the add
+ * and remove hooks, when the caller changes the body count between the
+ * load and that step. The first such hook records the count the archive's
+ * particles had, and the first step holds the state's own count to that,
+ * not to the count it finds: a state whose count differs from its own
+ * particles' is the file's (a save between a count change and a step), and
+ * a change made after the load is the caller's, which item 16 carries at
+ * accurate = 0 and which accurate = 1 refuses by name (item 18). Kept out
+ * of the state, which REBOUND writes; a state is listed until it is
+ * adopted or freed. */
+struct load_count { const struct cft_ias15_state *st; size_t n; };
+static struct load_count *at_load;
+static size_t n_at_load, cap_at_load;
+
+static int count_at_load(const struct cft_ias15_state *st, size_t *n){
+    for (size_t i = 0; i < n_at_load; i++)
+        if (at_load[i].st == st){ *n = at_load[i].n; return 1; }
+    return 0;
+}
+/* The first change after the load is the one whose count is the load's. A
+ * list that cannot grow records nothing, and the first step then holds the
+ * count it finds: such a change to a state from before 1.0 above binary64
+ * is refused, as b4df656 refused every change before a loaded state's
+ * first step. */
+static void count_at_load_note(const struct cft_ias15_state *st, size_t n){
+    size_t had;
+    if (count_at_load(st, &had)) return;
+    if (n_at_load == cap_at_load){
+        const size_t c = cap_at_load ? 2 * cap_at_load : 8;
+        struct load_count *g = realloc(at_load, c * sizeof *g);
+        if (!g) return;
+        at_load = g;
+        cap_at_load = c;
+    }
+    at_load[n_at_load].st = st;
+    at_load[n_at_load].n = n;
+    n_at_load++;
+}
+static void count_at_load_drop(const struct cft_ias15_state *st){
+    for (size_t i = 0; i < n_at_load; i++)
+        if (at_load[i].st == st){ at_load[i] = at_load[--n_at_load]; return; }
+}
+
 /* REBOUND's ias15->N_allocated, in particles rather than in 3N.
  * reb_integrator_ias15_alloc() zeroes the polynomial only when 3N
  * exceeds it, so a removal and a regrow under the mark leave the
@@ -304,6 +372,15 @@ static void publish_state(struct cft_ias15_state *st){
     }
 }
 
+/* publish_state(), then every length REBOUND's writer reads (round 6,
+ * R7): each wide field's size on disk is its own length member, so a
+ * state handed to the writer must say how many bytes each buffer holds.
+ * Separate only because publish_state() has two exits. */
+static void publish(struct cft_ias15_state *st){
+    publish_state(st);
+    cft_ias15_set_lengths(st);
+}
+
 /* REBOUND's ias15->iterations_max_exceeded, and its warning.
  *
  * integrator_ias15.c:394 increments once per predictor-corrector loop
@@ -337,54 +414,142 @@ static void fold_max_exceeded(struct reb_simulation *r, struct cft_ias15_state *
  * "Came out of an archive" needs no flag: publish_state only ever sets
  * these to the engine's own buffers, and bind_engine refuses a second
  * simulation while the first owns the engine, so a non-NULL pointer
- * that is not the engine's can only have been loaded.
+ * that is not the engine's can only have been loaded - or promoted, by
+ * cft_archive_load(), whose buffers cft_ias15_own_alloc() recorded.
+ *
+ * WHOSE BUFFERS (round 6, R7). Every buffer REBOUND's loader allocated
+ * goes back through REBOUND's own reb_free(), and only this library's
+ * own (a promotion's) through free(): cft_ias15_release(). On Windows
+ * REBOUND's Python wheel and this library are two C runtimes with two
+ * heaps, and a loader's buffer handed to this library's free() was an
+ * access violation on every resume from Python, at every format (R7a).
+ *
+ * EVERY LENGTH BEFORE ANY COPY (round 6, R7). REBOUND's own load reaches
+ * here and never calls cft_archive_finish_load(), so the check that
+ * function runs is run again, first: every buffer's length - REBOUND's
+ * reader left each in its own length member - against the format and
+ * cft_n_elem, the archive's format version, and the Gauss-Radau
+ * constants against this engine's. Until 1.0 nothing here could see a
+ * length, and a save above binary64 without cft_archive_bind() was
+ * copied out of buffers half or a quarter as long: a heap over-read, and
+ * a run that went on from a wrong state with status 0 (R7a, MEASURED).
  *
  * Returns 0 having refused; the caller must not go on to step. */
 static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *st){
     struct ias15_engine_view w;
     ias15_engine_view(&w);
-    if (!st->x || st->x == w.x) return 1;          /* nothing was loaded */
+    if (st->x && st->x == w.x) return 1;             /* published: the engine's own */
+    if (!cft_ias15_holds_buffers(st)){
+        /* Nothing loaded: a simulation just made, or a save before its
+         * first step, which holds no wide state (REBOUND's interval and step
+         * snapshots take snapshot 0 so). The one check holds its format
+         * and version, and refuses a count with no blobs, as the other two
+         * load paths do (round 6, R7; item 6). */
+        char why[512];
+        if (cft_ias15_check_loaded(st, 0, w.n_elem, why, sizeof why) != CFT_CHECK_OK){
+            refuse(r, "ias15_cft: %s", why);
+            return 0;
+        }
+        return 1;
+    }
     /* The negative control for tools/check_checkpoint.py. With this set,
      * the loaded state is deliberately NOT carried into the engine - the
      * exact defect gate_real found - so the checker can require its own
      * comparison to FAIL and thereby prove it would notice. A gate that
      * cannot fail on demand is not evidence. */
-    if (getenv("CFT_REBOUND_NO_ADOPT")){
+    if (test_hook("CFT_REBOUND_NO_ADOPT", "discards the loaded state")){
         /* Discard rather than leak: publish_state is about to overwrite
          * these pointers either way, and nothing else frees them. */
-        free(st->x);   free(st->v);
-        free(st->x0);  free(st->v0);  free(st->a0);
-        free(st->csx); free(st->csv); free(st->csa0);
-        for (int m = 0; m < 7; m++){
-            free(st->g[m]);  free(st->b[m]);  free(st->e[m]);
-            free(st->br[m]); free(st->er[m]); free(st->csb[m]);
-        }
-        for (int f = 0; f < 6; f++)
-            for (int m = 0; m < 7; m++){ free(st->alias[f][m]); st->alias[f][m] = NULL; }
-        free(st->alias_csx); st->alias_csx = NULL;
-        free(st->alias_csv); st->alias_csv = NULL;
-        st->hiwater_n_elem = 0;
-        free(st->t);  free(st->t_hi); free(st->t_lo);
-        free(st->dt); free(st->dt_last);
-        st->t = st->t_hi = st->t_lo = st->dt = st->dt_last = NULL;
-        st->clock_bytes = 0;
-        free(st->identity); st->identity = NULL; st->identity_bytes = 0;
+        cft_ias15_release_all(st);
+        count_at_load_drop(st);
         return 1;
     }
 
+    {
+        /* With the count the archive's particles had: the engine's, as
+         * bind_engine just sized it, or the one the hooks recorded when the
+         * caller changed it after the load. A save between a count change
+         * and a step from before 1.0, above binary64, is refused here
+         * (round 6, R7, item 19); a change after the load is not such a save. */
+        size_t n_now = w.n_elem, had;
+        if (count_at_load(st, &had)) n_now = 3 * had;
+        char why[512];
+        if (cft_ias15_check_loaded(st, ias15_engine_constants_digest(), n_now, why, sizeof why)
+                != CFT_CHECK_OK){
+            refuse(r, "ias15_cft: %s", why);
+            return 0;
+        }
+    }
+    /* A libcft ABI other than this build's is said once, and the state
+     * takes this build's: what the next snapshot says produced it. */
+    {
+        char now[32], why[512];
+        if (cft_ias15_abi_differs(st, now, sizeof now)){
+            cft_ias15_abi_sentence(st, now, why, sizeof why);
+            reb_simulation_warning(r, why);
+            memset(st->cft_abi, 0, sizeof st->cft_abi);
+            memcpy(st->cft_abi, now,
+                   strlen(now) < sizeof st->cft_abi ? strlen(now) : sizeof st->cft_abi - 1);
+        }
+    }
+
     size_t width = cft_format_size((cft_format)st->format);
-    if (!width) return 1;
+    /* AT ACCURATE = 1, THE COUNT HELD TO THE LOAD'S (round 6, R7; item 18,
+     * the lead's option 2 while decision 16 is open). The hooks publish a
+     * body-count change at accurate = 1, so a state whose count is not its
+     * particles' at the load is a save from before 1.0, which did not:
+     * refused. And a change the caller made after the load, before this
+     * step, reached the hooks while the engine was not this state's, so it
+     * is not carried: refused too, naming the change - the save was right -
+     * even when a removal and an add have brought the count back. The count
+     * at the load is the one the hooks recorded, when there was a change
+     * (count_at_load, above), and the engine's otherwise. */
+    if (st->accurate){
+        size_t n_load = w.n_elem / 3, had;
+        const int changed = count_at_load(st, &had);
+        if (changed) n_load = had;
+        const int file_disagrees = st->n_elem != 3 * n_load;
+        if (file_disagrees){
+            refuse(r, "ias15_cft: the archive's state is %zu bodies and its particles %zu: at accurate "
+                      "= 1, a save between a count change and a step by a build before 1.0. Load one "
+                      "saved after a step.", st->n_elem / 3, n_load);
+            return 0;
+        }
+        if (changed){
+            refuse(r, "ias15_cft: the loaded state holds %zu bodies and the simulation now %zu: at "
+                      "accurate = 1 a count change between a load and its first step is not carried. "
+                      "Step once before changing it, or load at accurate = 0.", st->n_elem / 3, r->N);
+            return 0;
+        }
+    }
+    /* A SAVE BETWEEN A BODY-COUNT CHANGE AND THE NEXT STEP (round 6, R7,
+     * item 16), and so only at accurate = 0 from here. The hooks change
+     * nothing there but the view, so such a save holds the engine as it
+     * stood before the change, at the count before it, and REBOUND's
+     * particles are already at the count after it. The state is adopted at
+     * its OWN count, the view left invalid as the hooks left it, and the
+     * first step takes the count change as the uninterrupted run takes it -
+     * REBOUND's aliased re-read included, since REBOUND's own IAS15 resumes
+     * such a save the same way (its arrays are written at N_allocated).
+     * Every length was checked above against the archive's own count, and
+     * the one check has refused such a save above binary64 from before
+     * 1.0, whose count cannot be trusted (item 19). A change the caller
+     * made after the load is taken the same way. */
+    int own_count = 0;
     if (st->n_elem != w.n_elem){
-        refuse(r, "ias15_cft: the archive holds %zu wide elements and the engine "
-                  "is allocated for %zu (%zu bodies). Load into a simulation with "
-                  "the same particle count, or call cft_ias15_reserve() first.",
-               st->n_elem, w.n_elem, w.n_bodies);
-        return 0;
+        const size_t n_arch = st->n_elem / 3;
+        if (n_arch < 1 || n_arch > ias15_engine_capacity() || ias15_engine_set_bodies(n_arch) != 0){
+            refuse(r, "ias15_cft: the archive's state is %zu bodies and the simulation's %zu: more "
+                      "than this engine holds. Call cft_ias15_reserve() first.", n_arch, r->N);
+            return 0;
+        }
+        ias15_engine_view(&w);        /* the engine's view at the archive's count */
+        own_count = 1;
     }
     const size_t bytes = st->n_elem * width;
 
 #define CFT_ADOPT(dst, src) do{ \
-        if ((src) && (src) != (dst)){ memcpy((dst), (src), bytes); free(src); (src) = NULL; } \
+        if ((src) && (src) != (dst)){ memcpy((dst), (src), bytes); cft_ias15_release(st, src); (src) = NULL; } \
     }while(0)
     CFT_ADOPT(w.x,    st->x);    CFT_ADOPT(w.v,    st->v);
     CFT_ADOPT(w.x0,   st->x0);   CFT_ADOPT(w.v0,   st->v0);   CFT_ADOPT(w.a0,   st->a0);
@@ -410,24 +575,23 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * ROADMAP.md, "What the collision work leaves open, across a
      * checkpoint". */
     {
-        const size_t hi3 = st->hiwater_n_elem;             /* 3 * N_allocated */
+        const size_t hi3 = CFT_IAS15_HAS_MARK(st) ? st->hiwater_n_elem : 0;   /* 3 * N_allocated */
         const size_t mark = hi3 / 3;
         /* The negative control for exactly this half of the restore.
          * With it set the wide state is still adopted in full and only
          * the mark and the high-water arrays are dropped, so a
          * comparison that still matches is one that never tested them. */
-        const int drop = hi3 == 0 || getenv("CFT_REBOUND_NO_ALIAS") != NULL;
+        const int drop = hi3 == 0 ||
+                         test_hook("CFT_REBOUND_NO_ALIAS", "drops the high-water mark and its arrays");
         struct ias15_engine_alias_view av;
         memset(&av, 0, sizeof av);
         if (!drop){
             ias15_engine_alias_view(&av, 1);
             if (!av.flat[0] || av.n_elem < 7 * hi3 || av.elem_size != width
                     || mark > ias15_engine_capacity()){
-                refuse(r, "ias15_cft: the archive was written by a run whose high-water "
-                          "particle count was %zu and this engine is allocated for %zu. "
-                          "The arrays REBOUND re-reads across a particle count change are "
-                          "sized by that mark, so they cannot be restored into a smaller "
-                          "engine; call cft_ias15_reserve(%zu) before the first step.",
+                refuse(r, "ias15_cft: the archive's high-water mark is %zu particles, and this "
+                          "engine holds %zu; the arrays REBOUND re-reads at a count change need "
+                          "the mark. Call cft_ias15_reserve(%zu) before the first step.",
                        mark, ias15_engine_capacity(), mark);
                 return 0;
             }
@@ -463,17 +627,22 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
          * snapshot's - dead weight that would otherwise leak, because
          * publish_state is about to repoint every one of them. */
         for (int f = 0; f < 6; f++)
-            for (int m = 0; m < 7; m++){ free(st->alias[f][m]); st->alias[f][m] = NULL; }
+            for (int m = 0; m < 7; m++){ cft_ias15_release(st, st->alias[f][m]); st->alias[f][m] = NULL; }
         /* Guarded the way CFT_ADOPT guards: publish_state points these
          * at the engine's own csx and csv, and freeing those would take
          * the engine down. Unreachable while the early return above
          * holds - a published state has st->x == w.x - and one
          * comparison is cheaper than depending on that. */
-        if (st->alias_csx != w.csx) free(st->alias_csx);
-        if (st->alias_csv != w.csv) free(st->alias_csv);
+        if (st->alias_csx != w.csx) cft_ias15_release(st, st->alias_csx);
+        if (st->alias_csv != w.csv) cft_ias15_release(st, st->alias_csv);
         st->alias_csx = NULL;
         st->alias_csv = NULL;
-        if (drop) st->hiwater_n_elem = 0;
+        if (drop){
+            st->hiwater_n_elem = 0;
+            /* the mark WAS the archive's live count: the count before the
+             * change, for a save between a change and a step */
+            engine_hiwater_N = st->n_elem / 3;
+        }
     }
 
     /* THE CLOCK AND STEPS (cft_ias15.h, appended 2026-11-02). The engine's
@@ -509,11 +678,13 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * CFT_REBOUND_NO_STEP the steps, and with either set a comparison
      * that still matches never tested that half. */
     {
-        const int carried = st->clock_bytes == width
-                         && st->t && st->t_hi && st->t_lo && st->dt && st->dt_last
-                         && st->t != w.t;
+        /* Carried: all five, each the format's width by its own length
+         * (the check above refused a clock family present in part or at
+         * another width, so this is all five or none). */
+        int carried = st->t && st->t_hi && st->t_lo && st->dt && st->dt_last && st->t != w.t;
+        for (int k = 0; carried && k < 5; k++) carried = st->clock_field_bytes[k] == width;
         double view;
-        if (carried && !getenv("CFT_REBOUND_NO_CLOCK")){
+        if (carried && !test_hook("CFT_REBOUND_NO_CLOCK", "rebuilds the wide clock from binary64")){
             memcpy(w.t, st->t, width);
             memcpy(w.t_hi, st->t_hi, width);
             memcpy(w.t_lo, st->t_lo, width);
@@ -522,7 +693,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
         }else{
             ias15_engine_put_t_f64(r->t);
         }
-        if (carried && !getenv("CFT_REBOUND_NO_STEP")){
+        if (carried && !test_hook("CFT_REBOUND_NO_STEP", "rebuilds the wide dt and dt_last from binary64")){
             ias15_engine_put_dt_wide(st->dt);
             view = ias15_engine_get_dt_f64();
             if (memcmp(&view, &r->dt, sizeof view) != 0) ias15_engine_put_dt_f64(r->dt);
@@ -539,7 +710,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
         unsigned char **mine[5] = { &st->t, &st->t_hi, &st->t_lo, &st->dt, &st->dt_last };
         const unsigned char *eng[5] = { w.t, w.t_hi, w.t_lo, w.dt, w.dt_last };
         for (int k = 0; k < 5; k++){
-            if (*mine[k] && *mine[k] != eng[k]) free(*mine[k]);
+            if (*mine[k] && *mine[k] != eng[k]) cft_ias15_release(st, *mine[k]);
             *mine[k] = NULL;
         }
         st->clock_bytes = 0;
@@ -548,7 +719,7 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
          * cft_archive_probe() still reads the writer's from the file. */
         size_t own_bytes;
         const char *own = identity_text(&own_bytes);
-        if (st->identity && st->identity != own) free(st->identity);
+        if (st->identity && st->identity != own) cft_ias15_release(st, st->identity);
         st->identity = NULL;
         st->identity_bytes = 0;
     }
@@ -560,6 +731,18 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * the engine now holds is what makes the guard agree. */
     ias15_engine_get_xv_f64(view_x, view_v);
     view_valid = 1;
+    size_t had;
+    if (own_count || count_at_load(st, &had)){
+        /* ...unless the state was saved between a count change and the
+         * next step, or the caller changed the count after the load (only
+         * at accurate = 0 by here; item 18) - even back to what it was:
+         * then the view is what the hooks left, invalid, at the count
+         * before the change, and the first step's branch takes the change
+         * from there (item 16, above), as the run that made it did. */
+        view_N = st->n_elem / 3;
+        view_valid = 0;
+    }
+    count_at_load_drop(st);          /* adopted: the engine's from here */
     return 1;
 }
 
@@ -595,6 +778,19 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
     }
     if (!engine_ready){
         size_t cap = reserve_N > r->N ? reserve_N : r->N;
+        /* And for a loaded state's own count and mark, when its own fields
+         * agree (the one check, without the digest no engine can give
+         * yet): a state saved between a body-count change and the next step
+         * holds the count before the change (round 6, R7, item 16), and an
+         * archive's mark is REBOUND's N_allocated, which REBOUND resumes. */
+        {
+            char why[512];
+            if (cft_ias15_holds_buffers(st) && cft_ias15_check_loaded(st, 0, 0, why, sizeof why) == CFT_CHECK_OK){
+                size_t n = st->n_elem / 3;
+                if (CFT_IAS15_HAS_MARK(st) && st->hiwater_n_elem / 3 > n) n = st->hiwater_n_elem / 3;
+                if (n > cap && n <= CFT_MAX_BODIES) cap = n;
+            }
+        }
         const char *art = resolve_artifact();
         int orc = ias15_engine_open(st->format, art);
         if (orc == -4){
@@ -608,8 +804,12 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
             return 0;
         }
         if (orc != 0){
-            refuse(r, "ias15_cft: cft_open(%s) failed: %s",
-                   art ? art : "software backend", cft_last_error());
+            /* libcft's own sentence names the artifact first ("cft_open:
+             * <artifact> names a device, and ..."), so the shim adds no
+             * copy of the path; past the store's length it is cut here,
+             * and marked, rather than by REBOUND (round 6, R7). */
+            const char *why = cft_last_error() ? cft_last_error() : "";
+            refuse(r, "ias15_cft: %.239s%s", why, strlen(why) > 239 ? "..." : "");
             return 0;
         }
         int shift = pc_tol_shift;
@@ -655,7 +855,7 @@ static int bind_engine(struct reb_simulation *r, struct cft_ias15_state *st){
     view_valid = 0;
     engine_owner = st;
     if (!adopt_loaded_state(r, st)){ engine_owner = NULL; return 0; }
-    publish_state(st);
+    publish(st);
     return 1;
 }
 
@@ -881,27 +1081,39 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
             refuse(r, "ias15_cft: the engine refused %zu bodies.", r->N); return; }
         /* And zero only past the high-water mark, which is what
          * REBOUND's `if (N3 > N_allocated)` amounts to: realloc_dp7
-         * zeroes the whole array, and nothing below the mark does. */
+         * zeroes the whole array, and nothing below the mark does.
+         *
+         * At accurate = 1 nothing is zeroed (round 6, R7, item 15): the
+         * add hook has already given the new body a slot of zeros and the
+         * promotion of what was added (ias15_engine_add_body), and every
+         * other body keeps its polynomial, as at a removal. The mark still
+         * rises, because it is REBOUND's N_allocated: what the archive
+         * carries as cft_hiwater_n_elem, and what an accurate = 0 step
+         * after a later change compares against. */
         if (r->N > engine_hiwater_N){
-            ias15_engine_reset_state();
-            engine_mx_seen = 0;          /* reset_state zeroes the engine's counter */
+            if (!st->accurate){
+                ias15_engine_reset_state();
+                engine_mx_seen = 0;      /* reset_state zeroes the engine's counter */
+            }
             engine_hiwater_N = r->N;
         }
         view_N = r->N;
         /* The view says what was rebuilt from binary64 below, and the
-         * hooks have already said it: did_add_particle and an accurate = 0
-         * removal invalidated it, so x, v, the clock and both steps are
-         * promoted from r->particles, r->t, r->dt and r->dt_last_done -
-         * REBOUND's behaviour, and at accurate = 0 not one bit of it moves
-         * here. An accurate = 1 removal shifted the wide state AND the view
-         * (cft_ias15_will_remove_particle), so the view still describes the
-         * state, and invalidating it again rebuilt the wide clock, the
-         * exact-time pair and both steps from binary64 at every merge
-         * (ROADMAP item 7, measured by round 6's R3, which this ends). The
-         * guards below still promote whatever REBOUND did change - a merged
-         * survivor's coordinates, an r->t the driver rewrote. */
+         * hooks have already said it: at accurate = 0 an add or a removal
+         * invalidated it, so x, v, the clock and both steps are promoted
+         * from r->particles, r->t, r->dt and r->dt_last_done - REBOUND's
+         * behaviour, and at accurate = 0 not one bit of it moves here. At
+         * accurate = 1 a removal shifted the wide state AND the view
+         * (cft_ias15_will_remove_particle), and an add gave the new body
+         * its own slot and its view (cft_ias15_did_add_particle), so the
+         * view still describes the state; invalidating it again rebuilt
+         * the wide clock, the exact-time pair and both steps from binary64
+         * at every merge (ROADMAP item 7, measured by round 6's R3) and
+         * every body at every add (R7). The guard below still promotes
+         * whatever REBOUND did change - a merged survivor's coordinates,
+         * an r->t the driver rewrote - and since 1.0 only that. */
         if (!st->accurate) view_valid = 0;
-        publish_state(st);
+        publish(st);
     }
 
     const size_t N = r->N, N3 = 3 * N;
@@ -928,21 +1140,29 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
                             (int)r->gravity_ignore_terms);
 
     /* --- the particles ------------------------------------------------
-     * The wide state is the truth. r->particles are re-promoted only if
-     * they differ, bit for bit, from the view this integrator last wrote
-     * into them - which happens on the first step, after a particle was
-     * added or removed, and whenever the user or a
-     * pre_timestep_modifications callback edited a coordinate. At
-     * CFT_FP64 the two paths are the same bits, so the equivalence gate
-     * cannot tell them apart; at CFT_FP128 and above, re-reading a view
-     * that nobody touched would truncate the run to binary64 once a
-     * step, which is exactly the mistake this guard exists to avoid. */
+     * The wide state is the truth. A component of r->particles is
+     * promoted only where it differs, bit for bit, from the view this
+     * integrator last wrote into it - which happens wherever the user, a
+     * pre_timestep_modifications callback or REBOUND's merge edited a
+     * coordinate - and then only that component: every other keeps its
+     * wide value (round 6, R7, item 15; until 1.0 one changed component
+     * re-promoted every body's x and v, so a merge or one write between
+     * steps truncated the whole state to binary64 at a wide format).
+     * Without a valid view - the first step, a new binding, a count
+     * change at accurate = 0, a discarded step - every component is
+     * promoted, as REBOUND's step re-reads every particle. At CFT_FP64
+     * the two paths are the same bits, so the equivalence gate cannot
+     * tell them apart; at CFT_FP128 and above, re-reading a view that
+     * nobody touched would truncate the run to binary64 once a step,
+     * which is exactly the mistake this guard exists to avoid. */
     for (size_t i = 0; i < N; i++){
         tmp_x[3*i] = r->particles[i].x; tmp_x[3*i+1] = r->particles[i].y; tmp_x[3*i+2] = r->particles[i].z;
         tmp_v[3*i] = r->particles[i].vx; tmp_v[3*i+1] = r->particles[i].vy; tmp_v[3*i+2] = r->particles[i].vz;
     }
-    if (!view_valid || !same_bits(tmp_x, view_x, N3) || !same_bits(tmp_v, view_v, N3))
+    if (!view_valid)
         ias15_engine_put_xv_f64(tmp_x, tmp_v);
+    else if (!same_bits(tmp_x, view_x, N3) || !same_bits(tmp_v, view_v, N3))
+        ias15_engine_put_xv_changed_f64(tmp_x, view_x, tmp_v, view_v);
 
     /* --- the clock and the step ---------------------------------------
      * r->dt is REBOUND's, and the driver rewrites it to land exactly on
@@ -1041,7 +1261,7 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
     r->dt_last_done = dt_done;
     view_t = r->t; view_dt = r->dt; view_dt_last = r->dt_last_done;
     view_valid = 1;
-    publish_state(st);
+    publish(st);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1068,12 +1288,22 @@ static void *cft_ias15_create(void){
     st->provenance = CFT_PROV_NONE;  /* this run is its own origin */
     snprintf(st->cft_abi, sizeof st->cft_abi, "%u.%u",
              (unsigned)(cft_abi_version() >> 16), (unsigned)(cft_abi_version() & 0xffff));
+    /* No version until this build publishes a wide state - the first step
+     * does, and a promotion - which sets CFT_ARCHIVE_VERSION. So a save
+     * before the first step says 0, and a load of an archive from before
+     * 1.0, which carries none, leaves 0 here: that is how REBOUND's own
+     * load, which runs no code of this library's until the first step,
+     * tells such an archive from one of 1.0's (round 6, R7, item 19). Until
+     * item 19 this was CFT_ARCHIVE_VERSION, and the two could not be told
+     * apart on that path. */
+    st->archive_version = 0;
     return st;
 }
 
 static void cft_ias15_free(void *p){
     struct cft_ias15_state *st = p;
     if (!st) return;
+    count_at_load_drop(st);
     const int was_owner = (engine_owner == st);
     if (engine_owner == st){
         /* The engine's buffers are the process's and stay allocated;
@@ -1089,41 +1319,24 @@ static void cft_ias15_free(void *p){
          * leave lying around for the next simulation to adopt. */
         if (ias15_engine_is_open()) ias15_engine_set_force_hook(NULL, NULL, 0);
     }else{
-        /* Never bound, so any blob it holds is one REBOUND's loader
-         * allocated - see adopt_loaded_state for why that is the only
-         * way a non-owner has one. Freeing them here is what keeps a
-         * probe-and-discard load from leaking the whole wide state. */
-        free(st->x);   free(st->v);
-        free(st->x0);  free(st->v0);  free(st->a0);
-        free(st->csx); free(st->csv); free(st->csa0);
-        for (int m = 0; m < 7; m++){
-            free(st->g[m]);  free(st->b[m]);  free(st->e[m]);
-            free(st->br[m]); free(st->er[m]); free(st->csb[m]);
-        }
-        /* The clock, the steps and the identity, appended 2026-11-02,
-         * are the loader's on the same terms. */
-        free(st->t);  free(st->t_hi); free(st->t_lo);
-        free(st->dt); free(st->dt_last);
-        free(st->identity);
+        /* Never bound, so any buffer it holds is one REBOUND's loader
+         * allocated, or a promotion's (cft_ias15_own_alloc()) - see
+         * adopt_loaded_state for why those are the only ways a non-owner
+         * has one. Releasing them here, each to the heap it came from,
+         * is what keeps a probe-and-discard load from leaking the whole
+         * wide state; the blobs, the alias family, the clock and steps
+         * and the identity alike. An owner's point into the engine and
+         * must not be freed; adopt_loaded_state NULLs each loaded one as
+         * it copies it in, so an owner has none of its own. */
+        cft_ias15_release_all(st);
     }
-    /* The alias family, on the same terms as the blobs above and for
-     * the same reason - an owner's point into the engine and must not
-     * be freed, a non-owner's are the loader's and would otherwise
-     * leak. was_owner, because the branch above has already released
-     * ownership by the time this runs. adopt_loaded_state NULLs each
-     * one as it copies it in, so an owner normally has none at all. */
-    if (!was_owner){
-        for (int f = 0; f < 6; f++)
-            for (int m = 0; m < 7; m++) free(st->alias[f][m]);
-        free(st->alias_csx);
-        free(st->alias_csv);
-    }
+    (void)was_owner;
     free(st);
 }
 
-/* Adding or removing a particle invalidates the view: the next step
- * resizes the engine and re-promotes every coordinate from
- * r->particles.
+/* Adding or removing a particle, at accurate = 0, invalidates the view:
+ * the next step resizes the engine and re-promotes every coordinate
+ * from r->particles.
  *
  * What happens to the polynomial is REBOUND's, in both directions.
  * Past the high-water mark reb_integrator_ias15_alloc() reallocates
@@ -1137,10 +1350,52 @@ static void cft_ias15_free(void *p){
  * At a wide format accurate = 0 still costs the survivors their wide
  * coordinates, because after the shift the only thing describing them
  * is the binary64 view. Nothing is lost at CFT_FP64, where the view is
- * the state. Above it, set state->accurate = 1, which shifts the wide
- * state itself - a removal only; an add there still re-promotes. */
+ * the state. Above it, set state->accurate = 1: a removal shifts the
+ * wide state itself, and an add (round 6, R7, item 15) gives the new
+ * body a slot of its own - zeros, and the promotion of what was added -
+ * and leaves every other body, the clock and both steps as they were.
+ *
+ * ONLY FOR THE ENGINE'S OWNER (round 6, R7; VR3 found it). The view
+ * and the engine are the process's, and these hooks fire for every
+ * simulation using this integrator - including one built, filled and
+ * never stepped while another runs, which until 1.0 invalidated the
+ * running one's view and truncated its x, v and clock to binary64 at its
+ * next step (VR3 MEASURED 40 of 40 steps differing). A simulation that
+ * is not the owner has nothing here to change: its first step binds the
+ * engine, and a new binding starts from an invalid view. If it holds a
+ * loaded wide state, the count its particles had at the load is recorded
+ * for that first step (count_at_load above; items 18 and 19). */
 static void cft_ias15_did_add_particle(struct reb_simulation *r){
-    (void)r;
+    struct cft_ias15_state *st = cft_ias15_get_state(r);
+    if (!st) return;
+    if (engine_owner != st){
+        /* REBOUND has appended it, so the count before it is one less */
+        if (cft_ias15_holds_buffers(st) && r->N >= 1) count_at_load_note(st, r->N - 1);
+        return;
+    }
+    if (st->accurate && engine_ready && r->N >= 1 && r->N <= ias15_engine_capacity()){
+        /* REBOUND appended it: particle.c's reb_simulation_add() writes
+         * r->particles[r->N] and then increments N, then calls this. */
+        const size_t k = r->N - 1;
+        const struct reb_particle *p = &r->particles[k];
+        const double xs[3] = { p->x, p->y, p->z }, vs[3] = { p->vx, p->vy, p->vz };
+        if (ias15_engine_add_body(k, xs, vs) == 0){
+            /* The new body's view is what it was added with, exactly
+             * (binary64 is a subset of the wide format), so the step's
+             * guard sees nothing to promote, there or anywhere. */
+            memcpy(&view_x[3*k], xs, sizeof xs);
+            memcpy(&view_v[3*k], vs, sizeof vs);
+            /* And a checkpoint saved now carries the add (round 6, R7,
+             * item 16): the mark rises here, as the next step's branch
+             * would raise it - REBOUND's N_allocated rises inside its own
+             * add - and the state is published at the new count, so the
+             * next step has no count change left to take. */
+            if (r->N > engine_hiwater_N) engine_hiwater_N = r->N;
+            view_N = r->N;
+            publish(st);
+            return;
+        }
+    }
     view_valid = 0;
 }
 
@@ -1154,10 +1409,30 @@ static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t inde
     if (!r || index >= r->N) return;
 
     struct cft_ias15_state *st = cft_ias15_get_state(r);
-    if (st && st->accurate && engine_owner == st && engine_ready){
+    if (!st) return;
+    if (engine_owner != st){                        /* not the engine's: see above */
+        /* before the removal, so the count is still the load's */
+        if (cft_ias15_holds_buffers(st)) count_at_load_note(st, r->N);
+        return;
+    }
+    if (st->accurate && engine_ready){
         /* Shift the wide state with the particles, so each survivor
          * keeps its own polynomial. Not what REBOUND does. */
         if (ias15_engine_remove_body(index) == 0){
+            /* REBOUND removes the particle when this returns, so the
+             * engine's count is set to the one to come here, and the state
+             * published at it: a checkpoint saved before the next step -
+             * REBOUND's own snapshot at the top of the next iteration,
+             * after a collision merged two bodies, is one - carries the
+             * removal (round 6, R7, item 16). The next step's branch would
+             * have set the same count; it now has nothing to do. The last
+             * body has no count to go to, and keeps the old way. */
+            if (r->N > 1 && ias15_engine_set_bodies(r->N - 1) == 0){
+                view_N = r->N - 1;
+                ias15_engine_get_xv_f64(view_x, view_v);
+                publish(st);
+                return;
+            }
             /* The view has to move with it, or the step compares
              * REBOUND's shifted particles against an unshifted view,
              * decides they changed, and re-promotes the whole vector -
@@ -1219,13 +1494,27 @@ const struct reb_integrator cft_ias15_integrator = {
 /* ------------------------------------------------------------------ */
 /* The registration and the process-wide settings                      */
 /* ------------------------------------------------------------------ */
-static char registered_name[64];
+static int registered;
 
-void cft_ias15_register(const char *name){
-    if (!name) name = "ias15_cft";
-    if (registered_name[0] && strcmp(registered_name, name) == 0) return;   /* already done */
-    reb_integrator_register(cft_ias15_integrator, name);
-    if (!registered_name[0]) snprintf(registered_name, sizeof registered_name, "%s", name);
+/* One name (round 6, R7, item 8). The archive writes its fields under
+ * "integrator.<name>." and every load reads them under
+ * CFT_IAS15_INTEGRATOR_NAME, so a run registered under another name wrote
+ * archives that its own load refused (R7a, MEASURED). And a second name is
+ * a second custom registration, which REBOUND's scan does not survive (the
+ * note in cft_ias15.h). So any other name is refused, before REBOUND is
+ * asked, and nothing is registered. */
+int cft_ias15_register(const char *name){
+    if (!name) name = CFT_IAS15_INTEGRATOR_NAME;
+    if (strcmp(name, CFT_IAS15_INTEGRATOR_NAME) != 0){
+        fprintf(stderr, "cft_ias15_register: refusing \"%.64s\": this integrator registers only as \""
+                CFT_IAS15_INTEGRATOR_NAME "\", the name its archives are written and read under.\n", name);
+        fflush(stderr);
+        return -1;
+    }
+    if (registered) return 0;                                   /* already done */
+    reb_integrator_register(cft_ias15_integrator, CFT_IAS15_INTEGRATOR_NAME);
+    registered = 1;
+    return 0;
 }
 
 struct cft_ias15_state *cft_ias15_get_state(struct reb_simulation *r){

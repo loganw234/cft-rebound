@@ -146,7 +146,9 @@ void   ias15_engine_gravity(void);
  * that each survivor keeps its own polynomial and its own wide tail.
  * This is NOT what REBOUND does - REBOUND shifts its particles and
  * leaves its polynomial arrays alone - so it is only for a caller
- * that has asked for accuracy over equivalence. 0 on success. */
+ * that has asked for accuracy over equivalence. 0 on success. The
+ * vacated top slot keeps what it held (a copy of the old top body); an
+ * add there must clear it, which ias15_engine_add_body() does. */
 int    ias15_engine_remove_body(size_t index);
 
 /* The opposite choice, and REBOUND's: do not move anything, and read
@@ -284,6 +286,24 @@ void   ias15_engine_set_masses_f64(const double *m);      /* n_bodies values */
 
 void   ias15_engine_put_xv_f64(const double *x, const double *v);  /* 3n each */
 void   ias15_engine_get_xv_f64(double *x, double *v);
+
+/* Promote only the components of x and v whose bits differ from the
+ * binary64 view (x_view, v_view) the engine last handed out; every other
+ * component keeps its wide value (round 6, R7, item 15). One promotion a
+ * vector into scratch, then a copy of the elements that changed. At
+ * binary64 the same bits as put_xv_f64(), which it is. 3n each. */
+void   ias15_engine_put_xv_changed_f64(const double *x, const double *x_view,
+                                       const double *v, const double *v_view);
+
+/* Add one body at index: every per-body slot there zeroed, x and v the
+ * promotion of the three values each, and the live count raised to
+ * index + 1 if it is below. Every other body's wide state is untouched.
+ * The partner of ias15_engine_remove_body(), and like it NOT what REBOUND
+ * does (REBOUND re-reads or zeroes every body's polynomial at a count
+ * change), so only for a caller that asked for accuracy over equivalence.
+ * 0 on success; non-zero, nothing changed, for an ensemble or an index at
+ * or past the capacity. */
+int    ias15_engine_add_body(size_t index, const double x[3], const double v[3]);
 void   ias15_engine_get_a_f64(double *a);
 
 void   ias15_engine_put_dt_f64(double dt);
@@ -313,14 +333,6 @@ uint32_t           ias15_engine_flags(void);       /* the OR of every operation'
 unsigned long long ias15_engine_calls(void);
 unsigned long long ias15_engine_max_exceeded(void);
 uint64_t           ias15_engine_constants_digest(void);
-/* What the producer says it ran on, read once at open. The first is
- * cft_build_id(), verbatim. The second fills the device image's SHA-256
- * and returns 0, or returns -1 where the device refused to name it (the
- * software backend and a remote handle always do). */
-const char        *ias15_engine_build_id(void);
-int                ias15_engine_image_digest(unsigned char sha256[32],
-                                             unsigned long long *image_bytes,
-                                             uint32_t *version);
 /* THE IDENTITY, formatted once for both entry points (round 6, R1): the
  * words the standalone record prints after `# identity `, and the
  * drop-in's state->identity, which the archive carries as cft_identity.

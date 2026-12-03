@@ -152,6 +152,18 @@ static cft_format  F;
  * is no stderr to own. */
 static char eng_err[640];
 
+/* A path or a user's word in a sentence, so that the sentence fits
+ * REBOUND's message store whole at any length (round 6, R7): a path's
+ * last characters, which name the file, after "..." when it is longer;
+ * tools/check_refusals.py holds every sentence to the store at its
+ * widest. The text goes into the sentence as "%s%.NNs" with
+ * cut_mark(p, NN) and cut_tail(p, NN). */
+static const char *cut_mark(const char *p, size_t nn){ return p && strlen(p) > nn ? "..." : ""; }
+static const char *cut_tail(const char *p, size_t nn){
+    const size_t l = p ? strlen(p) : 0;
+    return !p ? "" : l > nn ? p + (l - nn) : p;
+}
+
 static int engine_check_format(const char *artifact){
     cft_caps c;
     char have[64] = "";
@@ -159,8 +171,9 @@ static int engine_check_format(const char *artifact){
     memset(&c, 0, sizeof c);
     c.struct_size = sizeof c;
     if (cft_get_caps(dev, &c) != CFT_OK){
-        snprintf(eng_err, sizeof eng_err, "cft_get_caps(%s) failed: %s",
-                 artifact ? artifact : "software backend", cft_last_error());
+        const char *a = artifact ? artifact : "the software backend";
+        snprintf(eng_err, sizeof eng_err, "cft_get_caps() failed on %s%.48s: %.160s",
+                 cut_mark(a, 48), cut_tail(a, 48), cft_last_error());
         return -1;
     }
     if (cft_supports(dev, CFT_FMA, F)) return 0;
@@ -170,15 +183,19 @@ static int engine_check_format(const char *artifact){
             snprintf(have + l, sizeof have - l, "%s%s", l ? " " : "",
                      cft_format_name((cft_format)f));
         }
-    snprintf(eng_err, sizeof eng_err,
-             "%s carries %s (CAPS[3:0] = 0x%x, %u tile%s, contract 0x%08x) and this run asked "
-             "for %s. The image publishes what it implements and libcft refuses the rest "
-             "before a byte is issued, so nothing was computed. Run at a format the image "
-             "carries, or point CFT_REBOUND_ARTIFACT at an image that carries %s "
-             "(docs/BITSTREAM.md).",
-             artifact ? artifact : "the software backend", have[0] ? have : "no format",
-             (unsigned)(c.format_mask & 0xFu), (unsigned)c.tiles, c.tiles == 1 ? "" : "s",
-             (unsigned)c.device_version, cft_format_name(F), cft_format_name(F));
+    /* The image's caps, tiles and contract are --probe's to print; the
+     * sentence says what it carries, what was asked, and what to do, in
+     * REBOUND's message store whole (round 6, R7). "and this run asked
+     * for" stays word for word: hw/cardday-round3.sh greps for it. */
+    {
+        const char *a = artifact ? artifact : "the software backend";
+        snprintf(eng_err, sizeof eng_err,
+                 "%s%.40s carries %.24s and this run asked for %s, so nothing was computed. "
+                 "Run at a format it carries, or on an image that carries %s; `ias15_cft "
+                 "--probe` lists an image's formats.",
+                 cut_mark(a, 40), cut_tail(a, 40), have[0] ? have : "no format",
+                 cft_format_name(F), cft_format_name(F));
+    }
     return -1;
 }
 
@@ -282,7 +299,8 @@ static int engine_routes(const char *artifact){
     memset(&c, 0, sizeof c);
     c.struct_size = sizeof c;
     if (cft_get_caps(dev, &c) != CFT_OK){
-        snprintf(eng_err, sizeof eng_err, "cft_get_caps(%s) failed: %s", dname, cft_last_error());
+        snprintf(eng_err, sizeof eng_err, "cft_get_caps() failed on %s%.48s: %.160s",
+                 cut_mark(dname, 48), cut_tail(dname, 48), cft_last_error());
         return -1;
     }
     /* A variable that looks like one of the door's but is not is refused
@@ -308,9 +326,12 @@ static int engine_routes(const char *artifact){
             for (r = 0; q == 0 && r < N_ROUTES; r++)
                 if (strlen(route_def[r].env) == l && !strncmp(*e, route_def[r].env, l)) known = 1;
             if (!known){
-                snprintf(eng_err, sizeof eng_err, "%.*s is not one of the door's variables, which are %s, "
-                         "plus CFT_REBOUND_HIDE_FEATURES; a name must match exactly, case included",
-                         (int)l, *e, route_list(1));
+                char nm[48];
+                snprintf(nm, sizeof nm, "%.*s", (int)(l < sizeof nm - 1 ? l : sizeof nm - 1), *e);
+                snprintf(eng_err, sizeof eng_err, "%.47s%s is not one of the door's variables: "
+                         "CFT_REBOUND_ROUTE_ and a route in capitals (%s), or CFT_REBOUND_HIDE_FEATURES, "
+                         "exactly, case included",
+                         nm, l > sizeof nm - 1 ? "..." : "", route_list(0));
                 return -1;
             }
         }
@@ -321,8 +342,10 @@ static int engine_routes(const char *artifact){
         for (r = 0; r < N_ROUTES; r++)
             if (strlen(route_def[r].name) == l && !strncmp(p, route_def[r].name, l)) break;
         if (l && r == N_ROUTES){
-            snprintf(eng_err, sizeof eng_err, "CFT_REBOUND_HIDE_FEATURES names \"%.*s\", which is not a "
-                     "route: the routes are %s", (int)l, p, route_list(0));
+            char nm[48];
+            snprintf(nm, sizeof nm, "%.*s", (int)(l < sizeof nm - 1 ? l : sizeof nm - 1), p);
+            snprintf(eng_err, sizeof eng_err, "CFT_REBOUND_HIDE_FEATURES names \"%.47s%s\", which is not a "
+                     "route: the routes are %s", nm, l > sizeof nm - 1 ? "..." : "", route_list(0));
             return -1;
         }
         if (l) hidden |= route_def[r].bit;
@@ -341,15 +364,16 @@ static int engine_routes(const char *artifact){
             route_on[r] = 0; route_by[r] = "forced";
         }else if (!strcmp(want, "on")){
             if (!route_have[r]){
-                snprintf(eng_err, sizeof eng_err, "%s=on asks for the %s route, and %s does not publish %s%s. "
-                         "Refused rather than run by the route it would otherwise take, which gives the "
-                         "same bits but is not what was asked for.", route_def[r].env, route_def[r].name,
-                         dname, route_def[r].bit_name, hid ? " (it is hidden by CFT_REBOUND_HIDE_FEATURES)" : "");
+                snprintf(eng_err, sizeof eng_err, "%s=on asks for the %s route, and %s%.32s does not publish %s%s. "
+                         "Refused, as the other route was not asked for.",
+                         route_def[r].env, route_def[r].name, cut_mark(dname, 32), cut_tail(dname, 32),
+                         route_def[r].bit_name, hid ? " (hidden)" : "");
                 return -1;
             }
             route_on[r] = 1; route_by[r] = "forced";
         }else{
-            snprintf(eng_err, sizeof eng_err, "%s=%s: expected on, off or auto", route_def[r].env, want);
+            snprintf(eng_err, sizeof eng_err, "%s=%.47s%s: expected on, off or auto", route_def[r].env, want,
+                     strlen(want) > 47 ? "..." : "");
             return -1;
         }
     }
@@ -914,7 +938,9 @@ static V KHF[7][7];             /* h_n (j+1)/(j+3), [n-1][lvl], j = 6 - lvl */
 static V KPOSR[8], KVELR[8];    /* 1/((m+2)(m+3)), 1/(m+2); [7] is a0's 1/2 and 1 */
 static V KHALF;
 static int arith_fma = 0;       /* 0: REBOUND's divisions; 1: the FMA form */
+#ifndef IAS15_CFT_LIBRARY
 static int engine_program = 0;  /* 1: predictor, corrector and predict_next_step as sequencer programs */
+#endif
 #ifndef IAS15_CFT_LIBRARY
 static const char *programs_dir = "programs/out";
 #endif
@@ -1963,27 +1989,38 @@ static int corrector_open(const char *artifact){
     st = corrector_load();
     if (st == CFT_OK) return 0;
     prog_normalabs = NULL;
-    if (!corrector_image())
+    if (!corrector_image()){
         snprintf(eng_err, sizeof eng_err, "the reduce_seg route is on (by=%s), and this build carries no normalabs-%s "
                  "image for the corrector's exit test (normalabs_images.h)", route_by[ROUTE_REDUCE_SEG], cft_format_name(F));
-    else
-        snprintf(eng_err, sizeof eng_err, "the reduce_seg route is on (by=%s), and %s refuses the program the corrector's "
-                 "exit test runs there, cft-fp256's normalabs-%s: %s (%s). "
-                 "CFT_REBOUND_ROUTE_REDUCE_SEG=off takes today's route, which needs no program.",
-                 route_by[ROUTE_REDUCE_SEG], artifact ? artifact : "the software backend", cft_format_name(F),
+    }else{
+        const char *a = artifact ? artifact : "the software backend";
+        snprintf(eng_err, sizeof eng_err, "the reduce_seg route is on (by=%s), and %s%.24s refuses the "
+                 "corrector's program normalabs-%s: %.24s (%.40s). CFT_REBOUND_ROUTE_REDUCE_SEG=off "
+                 "needs none.",
+                 route_by[ROUTE_REDUCE_SEG], cut_mark(a, 24), cut_tail(a, 24), cft_format_name(F),
                  cft_strerror(st), cft_last_error());
+    }
     return -1;
 }
 
 /* ------------------------------------------------------------------ */
 /* The same two pieces as sequencer programs (--engine program)         */
 /* ------------------------------------------------------------------ */
+/* The standalone program's alone. The library half loads no programs -
+ * load_programs() and load_one() read them from disk, which it does not
+ * do - so it has no engine_program switch at all, and this whole path is
+ * compiled out of it together with the switch's every use, rather than
+ * left for the compiler to prove unreachable. Left in, gcc 13 with glibc's
+ * fortified memcpy saw predict_positions_program()'s copy from prog_dep,
+ * which only load_programs() allocates, and warned -Wnonnull on every
+ * Linux build of the library (round 6: VR2 read it in CI's log, R4 and R7;
+ * R7 reproduced it here with glibc's nonnull declaration of memcpy). */
+#ifndef IAS15_CFT_LIBRARY
 static cft_program *prog_predict, *prog_predict_ens, *prog_correct[8];
 static V prog_bank, prog_sin, prog_sout, prog_dep;
 static int use_ens_predict;   /* E > 1 with per-system steps: dt rides in the scratch block, not the bank */
 static cft_program *prog_nextstep;   /* predict_next_step, once a step (predict_next_step_vec) */
 
-#ifndef IAS15_CFT_LIBRARY
 static void *read_file(const char *path, size_t *len){
     FILE *f = fopen(path, "rb");
     if (!f) die("cannot open program image %s", path);
@@ -2010,7 +2047,6 @@ static void load_programs(void){
     prog_nextstep = load_one("nextstep");
     prog_bank = valloc(16); prog_sin = valloc(N3 * 22); prog_sout = valloc(N3 * 22); prog_dep = valloc(N3);
 }
-#endif /* !IAS15_CFT_LIBRARY */
 
 static void run_program(cft_program *prog, const V a_, const V bb, const V c, size_t nbank,
                         size_t nsin, size_t nsout, const char *what){
@@ -2030,6 +2066,7 @@ static void run_program(cft_program *prog, const V a_, const V bb, const V c, si
     if (st == CFT_OK && (bus & CFT_STATUS_DEPOSIT_OVERFLOW)) die("%s: deposit overflow", what);
     note(st, fl, what);
 }
+#endif /* !IAS15_CFT_LIBRARY: the program engine's state, its loader and run_program() */
 
 /* The indexed program-run wrapper (ROUND3.md, P1). One run of io->prog
  * over io->n lanes, each of whose four inputs - the streams a, b and c,
@@ -2172,6 +2209,9 @@ static void vprog_ix(int r, const struct prog_io *io, const char *what){
     note(st, fl, what);
 }
 
+/* The program engine's predictor and corrector: the standalone program's
+ * alone, compiled out of the library half with its state above. */
+#ifndef IAS15_CFT_LIBRARY
 static void predict_positions_program(int n){
     for (int l = 0; l < 7; l++) memcpy(E(prog_bank, l), KHF[n - 1][l], ESZ);
     if (!use_ens_predict){
@@ -2219,6 +2259,7 @@ static void correct_program(int n){
     }
     if (n == 7 && !sched_in) pc_error(prog_dep);   /* a replay already knows the answer */
 }
+#endif /* !IAS15_CFT_LIBRARY: the program engine's path */
 
 /* ------------------------------------------------------------------ */
 /* predict_next_step, verbatim in structure, over every lane at once   */
@@ -2243,8 +2284,11 @@ static void correct_program(int n){
  * Each run is counted in the trailer's nextstep_calls, so the gate can
  * hold that the program ran, once per step that predicts: a comparison
  * of the two engines passes just as well if neither runs it. */
+#ifndef IAS15_CFT_LIBRARY
 static unsigned long long ncalls_nextstep;
+#endif
 static void predict_next_step_vec(const V rb, V *_e, V *_b, V *eo, V *bo){
+#ifndef IAS15_CFT_LIBRARY
     if (engine_program){
         size_t nk = 0;
         ncalls_nextstep++;
@@ -2268,6 +2312,7 @@ static void predict_next_step_vec(const V rb, V *_e, V *_b, V *eo, V *bo){
             }
         return;
     }
+#endif
     static V q[8], be[7], s, u;
     if (!s){ for (int i = 1; i < 8; i++) q[i] = valloc(N3); for (int m = 0; m < 7; m++) be[m] = valloc(N3); s = valloc(N3); u = valloc(N3); }
     vcopy(q[1], rb, N3);
@@ -2992,7 +3037,10 @@ static void step_attempt(void){
         if (!any) break;
         npass++;
         for (int n = 1; n < 8; n++){
-            if (engine_program) predict_positions_program(n); else predict_positions(n);
+#ifndef IAS15_CFT_LIBRARY
+            if (engine_program) predict_positions_program(n); else
+#endif
+            predict_positions(n);
 #ifdef IAS15_CFT_LIBRARY
             /* REBOUND predicts the node's velocities only for a
              * velocity-dependent force (or MEGNO, which is refused);
@@ -3005,7 +3053,10 @@ static void step_attempt(void){
             gravity();
 #endif
             vcopy(at, a, N3);
-            if (engine_program) correct_program(n); else correct(n);
+#ifndef IAS15_CFT_LIBRARY
+            if (engine_program) correct_program(n); else
+#endif
+            correct(n);
         }
         /* a system that left the corrector keeps the state it left with */
         for (size_t s = 0; s < E; s++) if (active[s] && !pc_active[s]) restore_system(s);
@@ -4941,17 +4992,10 @@ uint32_t ias15_engine_flags(void){ return flags_union; }
 unsigned long long ias15_engine_calls(void){ return ncalls; }
 uint64_t ias15_engine_constants_digest(void){ return eng_digest; }
 
-/* What the producer says it ran on, for the archive (ROUND3.md, P3).
- * The image is -1 where the device refused to name it, which the
- * software backend and a remote handle always do. */
-const char *ias15_engine_build_id(void){ return eng_build_id ? eng_build_id : "unknown"; }
-int ias15_engine_image_digest(unsigned char sha256[32], unsigned long long *image_bytes, uint32_t *version){
-    if (!eng_have_image) return -1;
-    memcpy(sha256, eng_image.sha256, 32);
-    if (image_bytes) *image_bytes = (unsigned long long)eng_image.image_bytes;
-    if (version) *version = eng_image.version;
-    return 0;
-}
+/* What the producer says it ran on is ias15_engine_identity()'s, below:
+ * the build id and the image's digest went into the one formatter in
+ * round 6 (R1), and the two getters that handed them out one at a time
+ * went in R7, with nothing left calling them. */
 /* Which route each of the door's families took, and how often, so that
  * the library half's gates can see a fallback as the program's trailer
  * does (V0, 2026-10-31). Returns -1 past the last route. */
@@ -4998,7 +5042,9 @@ static uint64_t digest_constants(void){
 int ias15_engine_alloc(size_t n_cap, int max_iter_, int arith_fma_, int cs_aug, int tol_shift, int quiet){
     if (!eng_open || eng_cap) return -1;
     if (n_cap < 1) return -2;
-    max_iter = max_iter_; arith_fma = arith_fma_; cs_augmented = cs_aug; engine_program = 0;
+    /* No engine_program here: the program engine's path is the
+     * standalone program's alone and is compiled out of this half. */
+    max_iter = max_iter_; arith_fma = arith_fma_; cs_augmented = cs_aug;
     /* size everything for n_cap bodies, one system */
     E = 1; N = n_cap; NB = n_cap; N3 = 3 * NB; L = 3 * N;
     PS = N * (N - 1) / 2; P = E * PS;
@@ -5111,6 +5157,18 @@ int ias15_engine_set_bodies(size_t n){
     for (size_t s = 0; s < E; s++)
         for (size_t i = 1; i < N; i++) for (size_t j = 0; j < i; j++){ pair_i[l] = s * N + i; pair_j[l] = s * N + j; l++; }
     build_scatter();                        /* the rows depend on N too */
+    /* DTB is every lane's copy of its system's step (bcast_sys), refreshed
+     * at the end of each step over the lanes that step had. Lanes a larger
+     * count adds held whatever they held, and the next step's predictor
+     * reads them, so the copy is made again over the new count. Every lane
+     * that already existed holds SDT, so this moves none of them; a caller
+     * that puts a new step afterwards, as every binding and every count
+     * change at accurate = 0 does, overwrites it the same way. Until round
+     * 6 nothing grew the count without putting a step after it; an add at
+     * accurate = 1 keeps the step (R7, item 15), and its new body was
+     * predicted with a stale step (MEASURED: its run left the reference at
+     * the first step). */
+    if (DTB && SDT) bcast_sys(DTB, SDT);
     return 0;
 }
 
@@ -5235,6 +5293,61 @@ void ias15_engine_set_masses_f64(const double *m){
 }
 
 void ias15_engine_put_xv_f64(const double *xs, const double *vs){ eng_promote(x, xs, N3); eng_promote(v, vs, N3); }
+
+/* THE COMPONENTS THAT CHANGED, AND NO OTHER (round 6, R7, item 15).
+ * xs and vs are r->particles' coordinates now; x_view and v_view are the
+ * binary64 view this engine last handed out. A component whose bits are
+ * the view's keeps its wide value; one that differs is promoted from what
+ * it now is. Until 1.0 the shim promoted the whole of x and v whenever one
+ * component differed, so one edit between steps - a merge's survivor, a
+ * pre_timestep_modifications callback, a user's write - rebuilt every
+ * body's x and v from binary64 at a wide format (VR3 MEASURED the cost of
+ * a merge: 7.8e-18 relative in a body that took no part, 4.0e-15 after
+ * 512 steps). One promotion a vector, into scratch, and then a copy of the
+ * elements that changed: each libcft call is a launch on a device.
+ * At binary64 the view IS the wide state, so the whole copy is the same
+ * bits and is what is done. */
+static V XVW;
+void ias15_engine_put_xv_changed_f64(const double *xs, const double *x_view,
+                                     const double *vs, const double *v_view){
+    if (F == CFT_FP64){ ias15_engine_put_xv_f64(xs, vs); return; }
+    if (!XVW) XVW = valloc(N3);
+    eng_promote(XVW, xs, N3);
+    for (size_t k = 0; k < N3; k++)
+        if (memcmp(&xs[k], &x_view[k], sizeof(double)) != 0) memcpy(E(x, k), E(XVW, k), ESZ);
+    eng_promote(XVW, vs, N3);
+    for (size_t k = 0; k < N3; k++)
+        if (memcmp(&vs[k], &v_view[k], sizeof(double)) != 0) memcpy(E(v, k), E(XVW, k), ESZ);
+}
+
+/* ADD ONE BODY to the wide state at index, leaving every other body as it
+ * is (round 6, R7, item 15): the opposite of what REBOUND's add does to
+ * IAS15, and so, like ias15_engine_remove_body(), only for a caller that
+ * has asked for accuracy over equivalence (cft_ias15_state.accurate = 1).
+ *
+ * Every per-body vector's slot at index starts at zero - the polynomial,
+ * the compensations, the step's start copies - and x and v are the
+ * promotion of what was added. Below the high-water mark the slot would
+ * otherwise hold what the last removal left there: the old top body's
+ * values, which ias15_engine_remove_body()'s shift duplicates rather than
+ * clears (R7 MEASURED, b4df656: a new body after a removal started with
+ * that body's polynomial, 90 of 90 components). Past the mark REBOUND
+ * zeroes every body (realloc_dp7), and this zeroes the new one only.
+ *
+ * The engine's live count follows REBOUND's at once, so that a removal
+ * before the next step shifts the new body with the rest. Returns 0, or
+ * non-zero (nothing changed) for an ensemble or an index past the
+ * allocation. */
+int ias15_engine_add_body(size_t index, const double xs[3], const double vs[3]){
+    if (E != 1) return 1;              /* an ensemble's pair list is shared */
+    if (!eng_cap || index >= eng_cap) return 2;
+    for (size_t k = 0; k < NSLICE; k++) vzero(E(slice_ptr[k], 3 * index), 3);
+    vzero(E(gcs, 3 * index), 3);
+    eng_promote(E(x, 3 * index), xs, 3);
+    eng_promote(E(v, 3 * index), vs, 3);
+    if (index + 1 > NB) return ias15_engine_set_bodies(index + 1) ? 3 : 0;
+    return 0;
+}
 void ias15_engine_get_xv_f64(double *xs, double *vs){ eng_round(xs, x, N3); eng_round(vs, v, N3); }
 void ias15_engine_get_a_f64(double *as){ eng_round(as, a, N3); }
 void ias15_engine_put_dt_f64(double dt){ eng_promote(SDT, &dt, 1); bcast_sys(DTB, SDT); }
