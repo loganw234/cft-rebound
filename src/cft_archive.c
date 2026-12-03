@@ -676,6 +676,17 @@ static int cft_field_suffix(const char *name, const char *integrator, const char
     return 1;
 }
 
+/* A scalar of this integrator's whose length is not its type's: named,
+ * with both lengths, for the probe and the load to say (round 6, R7, item
+ * 29; VR7's F6). The probe had returned -1 with no sentence, and
+ * cft_archive_load() had said only that the field table could not be read. */
+static char probe_why[256];
+static int probe_size_wrong(const char *name, uint64_t have, size_t want){
+    snprintf(probe_why, sizeof probe_why, "its field %.96s is %" PRIu64 " bytes, where it is "
+             "%zu: the file is damaged", name, have, want);
+    return -1;
+}
+
 static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out){
     struct reb_binarydata_field field;
     char name[REB_STRING_SIZE_MAX];
@@ -706,7 +717,7 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
             out->n_cft_fields++;
             if (strcmp(tag, "format") == 0){
                 int v = 0;
-                if (field.size_data != sizeof v) return -1;
+                if (field.size_data != sizeof v) return probe_size_wrong(name, field.size_data, sizeof v);
                 if (fread(&v, sizeof v, 1, f) != 1) return -1;
                 out->format = v;
                 continue;
@@ -714,7 +725,7 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
             if (strcmp(tag, "n_elem") == 0 || strcmp(tag, "E") == 0
                     || strcmp(tag, "hiwater_n_elem") == 0){
                 size_t v = 0;
-                if (field.size_data != sizeof v) return -1;
+                if (field.size_data != sizeof v) return probe_size_wrong(name, field.size_data, sizeof v);
                 if (fread(&v, sizeof v, 1, f) != 1) return -1;
                 if      (!strcmp(tag, "E"))              out->E = (uint64_t)v;
                 else if (!strcmp(tag, "hiwater_n_elem")){ out->hiwater_n_elem = (uint64_t)v;
@@ -724,34 +735,34 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
             }
             if (strcmp(tag, "provenance") == 0){
                 int v = 0;
-                if (field.size_data != sizeof v) return -1;
+                if (field.size_data != sizeof v) return probe_size_wrong(name, field.size_data, sizeof v);
                 if (fread(&v, sizeof v, 1, f) != 1) return -1;
                 out->provenance = v;
                 continue;
             }
             if (strcmp(tag, "iterations_max_exceeded") == 0){
                 uint64_t v = 0;
-                if (field.size_data != sizeof v) return -1;
+                if (field.size_data != sizeof v) return probe_size_wrong(name, field.size_data, sizeof v);
                 if (fread(&v, sizeof v, 1, f) != 1) return -1;
                 out->iterations_max_exceeded = v;
                 continue;
             }
             if (strcmp(tag, "abi_0") == 0 || strcmp(tag, "abi_1") == 0){
-                if (field.size_data != 8) return -1;
+                if (field.size_data != 8) return probe_size_wrong(name, field.size_data, 8);
                 if (fread(out->abi + (tag[4] == '0' ? 0 : 8), 8, 1, f) != 1) return -1;
                 out->abi[16] = '\0';
                 continue;
             }
             if (strcmp(tag, "constants_digest") == 0){
                 uint64_t v = 0;
-                if (field.size_data != sizeof v) return -1;
+                if (field.size_data != sizeof v) return probe_size_wrong(name, field.size_data, sizeof v);
                 if (fread(&v, sizeof v, 1, f) != 1) return -1;
                 out->constants_digest = v;
                 continue;
             }
             if (strcmp(tag, "archive_version") == 0){
                 uint32_t v = 0;
-                if (field.size_data != sizeof v) return -1;
+                if (field.size_data != sizeof v) return probe_size_wrong(name, field.size_data, sizeof v);
                 if (fread(&v, sizeof v, 1, f) != 1) return -1;
                 out->archive_version = v;
                 out->has_archive_version = 1;
@@ -804,7 +815,8 @@ static int cft_probe_one(FILE *f, uint64_t offset, struct cft_archive_info *out)
                      * the x pointer. The size is the descriptor list's,
                      * read, not typed here. */
                     const size_t want = scalar_size(suffix);
-                    if (want && (uint64_t)field.size_data != (uint64_t)want) return -1;
+                    if (want && (uint64_t)field.size_data != (uint64_t)want)
+                        return probe_size_wrong(name, field.size_data, want);
                     break;
                 }
             }
@@ -1118,6 +1130,7 @@ static int archive_probe(const char *filename, int64_t snapshot,
     out->blob_lengths_agree = 1;
     out->alias_lengths_agree = 1;
     out->clock_lengths_agree = 1;
+    probe_why[0] = '\0';
 
     /* The walk first: REBOUND's index can die on a damaged file (item 17). */
     if (!walked){
@@ -1238,6 +1251,10 @@ static int archive_probe(const char *filename, int64_t snapshot,
     }
     fclose(f);
     reb_simulationarchive_free(sa);
+    /* A field of the wrong length, by name (item 29): said here by the
+     * public probe, and by cft_archive_load() in its own sentence. */
+    if (err && probe_why[0] && !walked)
+        fprintf(stderr, "cft-rebound: refusing \"%s\" snapshot %" PRId64 ": %s.\n", filename, snapshot, probe_why);
     return err;
 }
 
@@ -1638,8 +1655,9 @@ struct reb_simulation *cft_archive_load(const char *filename, int64_t snapshot,
         if (f){ fclose(f); st = CFT_ARCHIVE_BAD; }
         else     st = CFT_ARCHIVE_NO_FILE;
         if (st == CFT_ARCHIVE_BAD)
-            refuse(filename, snapshot, "its field table could not be read",
-                   "The file is not a Simulationarchive, or the snapshot is corrupt.");
+            refuse(filename, snapshot, probe_why[0] ? probe_why : "its field table could not be read",
+                   probe_why[0] ? "The snapshot's fields are not the lengths this build writes."
+                                : "The file is not a Simulationarchive, or the snapshot is corrupt.");
         if (status) *status = st;
         return NULL;
     }

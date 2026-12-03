@@ -206,6 +206,20 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                  s->hiwater_n_elem, (int)CFT_REBOUND_MAX_BODIES, CFT_IAS15_MAX_ELEM);
         return CFT_CHECK_LENGTH;
     }
+    /* The 4 bytes after cft_reread (round 6, R7, item 29; VR7's F6). READ:
+     * REBOUND's own reader copies a scalar field's whole stored length into
+     * the state (binarydata.c, the simple types: fread(pointer,
+     * field.size_data, 1, inf)), so a cft_reread of 5 to 8 bytes writes its
+     * last bytes into reread_pad, which no field names and create() zeroes.
+     * This library's two paths refuse such a field from the file, by name,
+     * before REBOUND reads it; REBOUND's own load meets it only here. One
+     * of 9 bytes or more writes past the struct - REBOUND's, upstream, as
+     * for every scalar (the lead's ruling 3). */
+    if (s->reread_pad){
+        snprintf(why, n, "the archive's cft_reread is longer than its 4 bytes: the 4 after them read "
+                         "%u, not 0. The file is damaged.", (unsigned)s->reread_pad);
+        return CFT_CHECK_VALUE;
+    }
     /* The re-read is 0 or 1 (round 6, R7, item 24). */
     if (s->reread > 1){
         snprintf(why, n, "the archive's cft_reread is %u, which is not 0 or 1: the file is "

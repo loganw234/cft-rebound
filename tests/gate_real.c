@@ -2980,9 +2980,11 @@ static int switch_case(int format, const char *fname){
  *   as a name with no data, and the archive refused as damaged (item 17);
  *   a copy of that save whose cft_reread is 2, refused by name by every
  *   path, and after REBOUND's own load with a removal and an add before the
- *   first step; one whose cft_reread is 8 bytes, refused by name by this
- *   library's two paths and resumed by REBOUND's own as the save it was
- *   copied from (the pad after the member takes the rest, as VR7's C);
+ *   first step; copies whose cft_reread is 8 bytes, refused by name by this
+ *   library's two paths, and by REBOUND's own at the first step when the
+ *   pad word after the member is not 0 (item 29) - one whose pad is 0
+ *   resumes as the save it was copied from; one of 1 byte, named with its
+ *   length by cft_archive_load and the probe (item 29);
  *   the same change, then a step, then a save: it says 0, and the save
  *   resumes by every path as the run;
  *   a run that never had a re-read pending, and a save before the first
@@ -3148,13 +3150,24 @@ static int reread_case(int format, const char *fname){
             snprintf(label, sizeof label, "%s, REBOUND's own load, a removal and an add, and a step, refused", what);
             ok = sentence_ok(fname, label, refused ? keep : NULL, "cft_reread is 2") && ok;
         }
-        /* and one whose cft_reread is 8 bytes, 01000000 01000000 */
-        static const unsigned char v8[8] = { 1, 0, 0, 0, 1, 0, 0, 0 };
-        remove(R);
-        if (!plant_field(P, R, RR_FIELD, v8, 8)){
-            printf("  %-6s FAIL  item 24, a copy of that save whose cft_reread is 8 bytes: not planted\n", fname);
-            ok = 0;
-        }else{
+        /* and copies whose cft_reread is 8 bytes (item 29; VR7's F6).
+         * REBOUND's own reader copies all 8 into cft_reread and the pad
+         * word after it, which no field names: a pad that is not 0 is
+         * refused by name at the first step; a pad of 0 leaves the low
+         * half, which resumes as the save it was copied from. This
+         * library's two paths refuse every 8-byte one from the file. */
+        static const unsigned char v8s[3][8] = { { 1, 0, 0, 0, 1, 0, 0, 0 }, { 0, 0, 0, 0, 1, 0, 0, 0 },
+                                                 { 1, 0, 0, 0, 0, 0, 0, 0 } };
+        static const char *const v8name[3] = { "01000000 01000000", "00000000 01000000 (VR7's F6)",
+                                               "01000000 00000000" };
+        for (int v = 0; v < 3; v++){
+            remove(R);
+            if (!plant_field(P, R, RR_FIELD, v8s[v], 8)){
+                printf("  %-6s FAIL  item 29, a copy of that save whose cft_reread is 8 bytes, %s: not "
+                       "planted\n", fname, v8name[v]);
+                ok = 0;
+                continue;
+            }
             enum cft_archive_status s1 = CFT_ARCHIVE_EXACT, s3 = CFT_ARCHIVE_EXACT;
             struct reb_simulation *b = cft_archive_load(R, 0, format, NULL, &s1);
             const int r1 = !b && (int)s1 < 0;
@@ -3162,19 +3175,60 @@ static int reread_case(int format, const char *fname){
             b = al_load_at(R, 0, 2, format, &s3);
             const int r3 = !b && (int)s3 < 0;
             if (b) reb_simulation_free(b);
-            /* REBOUND's own load: the 8 bytes over cft_reread and the pad
-             * after it, which no field names; held to the save it was
-             * copied from, at the load and CC_HOLD steps on */
-            char said2[3][24];
-            const int n2 = rr_resumes_at(R, 0, format, u, CC_HOLD, said2);
-            (void)n2;
-            const int good = r1 && r3 && !strcmp(said2[1], "yes");
-            printf("  %-6s %s  item 24, a copy of that save whose cft_reread is 8 bytes, 01000000 01000000: "
-                   "refused by %s (%s) and %s (%s); %s resumes it as the save it was copied from, at the "
-                   "load and %d steps on: %s\n", fname, good ? "ok  " : "FAIL", path_name[0],
-                   cft_archive_status_str(s1), path_name[2], cft_archive_status_str(s3), path_name[1],
-                   CC_HOLD, said2[1]);
+            int good = r1 && r3, status = 0, n_err = 0;
+            char said2[3][24], keep[600], own[320];
+            const char *err = NULL, *warn = NULL;
+            double t0 = 0, t1 = 0;
+            if (v < 2){
+                const int stepped = reb_load_step(R, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep);
+                const int named = stepped && status == REB_STATUS_GENERIC_ERROR && t0 == t1 && err
+                                  && strstr(err, "cft_reread is longer than its 4 bytes");
+                snprintf(own, sizeof own, "refuses it at the first step: %.200s", named ? err : "NO");
+                good = good && named;
+            }else{
+                const int n2 = rr_resumes_at(R, 0, format, u, CC_HOLD, said2);
+                (void)n2;
+                snprintf(own, sizeof own, "resumes it as the save it was copied from, at the load and %d steps "
+                         "on: %s", CC_HOLD, said2[1]);
+                good = good && !strcmp(said2[1], "yes");
+            }
+            printf("  %-6s %s  item 29, a copy of that save whose cft_reread is 8 bytes, %s: refused by %s (%s) "
+                   "and %s (%s); %s %s\n", fname, good ? "ok  " : "FAIL", v8name[v], path_name[0],
+                   cft_archive_status_str(s1), path_name[2], cft_archive_status_str(s3), path_name[1], own);
             ok = good && ok;
+        }
+        /* and one whose cft_reread is 1 byte: this library's two paths name
+         * the field and its length, in a child, whose stderr carries them;
+         * REBOUND's own load takes the 1 byte and resumes as the save */
+        {
+            static const unsigned char one[1] = { 1 };
+            static const char *out1 = "gate_real_rr_one.txt";
+            remove(R);
+            if (!plant_field(P, R, RR_FIELD, one, 1)){
+                printf("  %-6s FAIL  item 29, a copy of that save whose cft_reread is 1 byte: not planted\n", fname);
+                ok = 0;
+            }else{
+                char b1[8192], line[1024];
+                remove(out1);
+                const int rc = sw_child("--big-child", R, 0, out1);
+                sw_read(out1, b1, sizeof b1);
+                remove(out1);
+                int said = 0;
+                for (const char *q = b1; (q = strstr(q, "its field " RR_FIELD " is 1 bytes, where it is 4")) != NULL; q++)
+                    said++;
+                const int named = rc == 0 && said == 2 && strstr(b1, "big-child: cft_archive_load refused")
+                                  && strstr(b1, "the probe -1");
+                char said2[3][24];
+                const int n2 = rr_resumes_at(R, 0, format, u, CC_HOLD, said2);
+                (void)n2;
+                const int good = named && !strcmp(said2[1], "yes");
+                printf("  %-6s %s  item 29, a copy of that save whose cft_reread is 1 byte: cft_archive_load and "
+                       "the probe name it and its length, in a child (%d of 2): %s; REBOUND's own load resumes it "
+                       "as the save it was copied from: %s\n", fname, good ? "ok  " : "FAIL", said,
+                       sw_line(b1, "where it is 4", line, sizeof line) ? line : (b1[0] ? b1 : "(no output)"),
+                       said2[1]);
+                ok = good && ok;
+            }
         }
         remove(R);
     }
@@ -4376,7 +4430,8 @@ int main(int argc, char **argv){
     printf("          17. item 24: at accurate 0, a removal and an add that keep the count, a save before "
            "the next step: cft_reread 1, and resumed as the run by every path; the save leaves the run as "
            "it was; the run's own archive, with one appended a step on, resumed as the run at each "
-           "snapshot; a cft_reread of 2 refused by name, one of 8 bytes by this library's paths; a step "
+           "snapshot; a cft_reread of 2 refused by name, 8 bytes by this library's paths and by REBOUND's own "
+           "where the pad is not 0, 1 byte named with its length (item 29); a step "
            "first, and it says 0; 0 in every other save, one before the first step included; an archive "
            "from before it, appended to by this build, loaded at each snapshot\n");
     printf("          18. item 26: at accurate 1, a constants digest one bit off, an add or a removal after "
