@@ -941,8 +941,17 @@ CHECK_EXPORTS := $(PYTHON) tools/check_exports.py --cc "$(CC)" --objects $(PIC_O
 # format them, the header with the integrator's name, and REBOUND's own
 # header for the store's size; it runs nothing. Its inputs are the files
 # it names itself (--list-inputs), and it reads no other.
-IN_REFUSALS := --input tools/check_refusals.py \
-               $(patsubst %,--input %,$(shell $(PYTHON) tools/check_refusals.py --rebound $(REB) --list-inputs))
+#
+# Recursive (=), not simple: the list is asked of Python only where a leg's
+# recipe names it, never when the Makefile is parsed - where every target,
+# make third-party and the sub-makes included, ran it with whatever PYTHON
+# was, and on Windows CI with no PYTHON the python3 it fell back to does not
+# exist (the lead's item 23). A list that comes back empty stops the leg by
+# name rather than keying its stamp on the script alone.
+refusals_in = $(if $(strip $(1)),--input tools/check_refusals.py $(patsubst %,--input %,$(1)),$(error \
+              check_refusals: "$(PYTHON) tools/check_refusals.py --list-inputs" printed nothing, so this \
+              leg's inputs are unknown and its stamp would key on the script alone; refusing to run it))
+IN_REFUSALS = $(call refusals_in,$(shell $(PYTHON) tools/check_refusals.py --rebound $(REB) --list-inputs))
 CHECK_REFUSALS := $(PYTHON) tools/check_refusals.py --rebound $(REB)
 
 # The pins, checked at build time and not only at fetch time: a clone
