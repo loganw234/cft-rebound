@@ -115,8 +115,9 @@ static int    engine_ready;                    /* the engine has been allocated 
  * not to the count it finds: a state whose count differs from its own
  * particles' is the file's (a save between a count change and a step), and
  * a change made after the load is the caller's, which item 16 carries at
- * accurate = 0. Kept out of the state, which REBOUND writes; a state is
- * listed until it is adopted or freed. */
+ * accurate = 0 and which accurate = 1 refuses by name (item 18). Kept out
+ * of the state, which REBOUND writes; a state is listed until it is
+ * adopted or freed. */
 struct load_count { const struct cft_ias15_state *st; size_t n; };
 static struct load_count *at_load;
 static size_t n_at_load, cap_at_load;
@@ -493,30 +494,53 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     }
 
     size_t width = cft_format_size((cft_format)st->format);
+    /* AT ACCURATE = 1, THE COUNT HELD TO THE LOAD'S (round 6, R7; item 18,
+     * the lead's option 2 while decision 16 is open). The hooks publish a
+     * body-count change at accurate = 1, so a state whose count is not its
+     * particles' at the load is a save from before 1.0, which did not:
+     * refused. And a change the caller made after the load, before this
+     * step, reached the hooks while the engine was not this state's, so it
+     * is not carried: refused too, naming the change - the save was right -
+     * even when a removal and an add have brought the count back. The count
+     * at the load is the one the hooks recorded, when there was a change
+     * (count_at_load, above), and the engine's otherwise. */
+    if (st->accurate){
+        size_t n_load = w.n_elem / 3, had;
+        const int changed = count_at_load(st, &had);
+        if (changed) n_load = had;
+        const int file_disagrees = st->n_elem != 3 * n_load;
+        if (file_disagrees){
+            refuse(r, "ias15_cft: the archive's state is %zu bodies and its particles %zu: at accurate "
+                      "= 1, a save between a count change and a step by a build before 1.0. Load one "
+                      "saved after a step.", st->n_elem / 3, n_load);
+            return 0;
+        }
+        if (changed){
+            refuse(r, "ias15_cft: the loaded state holds %zu bodies and the simulation now %zu: at "
+                      "accurate = 1 a count change between a load and its first step is not carried. "
+                      "Step once before changing it, or load at accurate = 0.", st->n_elem / 3, r->N);
+            return 0;
+        }
+    }
     /* A SAVE BETWEEN A BODY-COUNT CHANGE AND THE NEXT STEP (round 6, R7,
-     * item 16). At accurate = 0 the hooks change nothing but the view, so
-     * such a save holds the engine as it stood before the change, at the
-     * count before it, and REBOUND's particles are already at the count
-     * after it. The state is adopted at its OWN count, the view left
-     * invalid as the hooks left it, and the first step takes the count
-     * change as the uninterrupted run takes it - REBOUND's aliased re-read
-     * included, since REBOUND's own IAS15 resumes such a save the same way
-     * (its arrays are written at N_allocated). Every length was checked
-     * above against the archive's own count, and the one check has refused
-     * such a save above binary64 from before 1.0, whose count cannot be
-     * trusted (item 19). At accurate = 1 the hooks publish the changed
-     * state, so a count that differs is a save from before 1.0, which did
-     * not, and is refused. */
+     * item 16), and so only at accurate = 0 from here. The hooks change
+     * nothing there but the view, so such a save holds the engine as it
+     * stood before the change, at the count before it, and REBOUND's
+     * particles are already at the count after it. The state is adopted at
+     * its OWN count, the view left invalid as the hooks left it, and the
+     * first step takes the count change as the uninterrupted run takes it -
+     * REBOUND's aliased re-read included, since REBOUND's own IAS15 resumes
+     * such a save the same way (its arrays are written at N_allocated).
+     * Every length was checked above against the archive's own count, and
+     * the one check has refused such a save above binary64 from before
+     * 1.0, whose count cannot be trusted (item 19). A change the caller
+     * made after the load is taken the same way. */
     int own_count = 0;
     if (st->n_elem != w.n_elem){
         const size_t n_arch = st->n_elem / 3;
-        if (st->accurate || n_arch < 1 || n_arch > ias15_engine_capacity()
-                || ias15_engine_set_bodies(n_arch) != 0){
-            refuse(r, "ias15_cft: the archive's state is %zu bodies and the simulation's %zu: %s",
-                   n_arch, r->N,
-                   st->accurate ? "at accurate = 1, a save between a count change and a step by a "
-                                  "build before 1.0. Load one saved after a step."
-                                : "more than this engine holds. Call cft_ias15_reserve() first.");
+        if (n_arch < 1 || n_arch > ias15_engine_capacity() || ias15_engine_set_bodies(n_arch) != 0){
+            refuse(r, "ias15_cft: the archive's state is %zu bodies and the simulation's %zu: more "
+                      "than this engine holds. Call cft_ias15_reserve() first.", n_arch, r->N);
             return 0;
         }
         ias15_engine_view(&w);        /* the engine's view at the archive's count */
@@ -707,11 +731,14 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * the engine now holds is what makes the guard agree. */
     ias15_engine_get_xv_f64(view_x, view_v);
     view_valid = 1;
-    if (own_count){
+    size_t had;
+    if (own_count || count_at_load(st, &had)){
         /* ...unless the state was saved between a count change and the
-         * next step: then the view is what the hooks left, invalid, at the
-         * count before the change, and the first step's branch takes the
-         * change from there (item 16, above). */
+         * next step, or the caller changed the count after the load (only
+         * at accurate = 0 by here; item 18) - even back to what it was:
+         * then the view is what the hooks left, invalid, at the count
+         * before the change, and the first step's branch takes the change
+         * from there (item 16, above), as the run that made it did. */
         view_N = st->n_elem / 3;
         view_valid = 0;
     }
@@ -1337,7 +1364,7 @@ static void cft_ias15_free(void *p){
  * is not the owner has nothing here to change: its first step binds the
  * engine, and a new binding starts from an invalid view. If it holds a
  * loaded wide state, the count its particles had at the load is recorded
- * for that first step (count_at_load above; item 19). */
+ * for that first step (count_at_load above; items 18 and 19). */
 static void cft_ias15_did_add_particle(struct reb_simulation *r){
     struct cft_ias15_state *st = cft_ias15_get_state(r);
     if (!st) return;

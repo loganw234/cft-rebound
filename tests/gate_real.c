@@ -2399,6 +2399,156 @@ static int pre10_gap_case(int format, const char *fname){
     return ok;
 }
 
+/* ------------------------------------------------------------------ */
+/* A body-count change made after a load and before the first step (round
+ * 6, R7; item 18, the lead's option 2 while decision 16 is open). The
+ * snapshot is right; the change is what accurate = 1 does not carry, and
+ * its first step says so - "a count change between a load and its first
+ * step" - on every path, after a removal, an add, and a removal and an add
+ * that bring the count back. A file whose own count already disagrees at
+ * load (a pre-1.0 save between a change and a step, planted here) keeps
+ * its own sentence: refused at load by the two library paths, and at the
+ * first step by REBOUND's own load, "by a build before 1.0" - also when a
+ * body added after that load makes the counts agree. At accurate = 0 the
+ * change is carried, and the resume is the run with the same change, bit
+ * for bit, by every path. Each sentence's case has its own control: the
+ * hooks recording no count at load, and a file's own disagreement not
+ * held. */
+#define AL_STEPS 6
+static struct reb_simulation *al_load(const char *P, int path, int format, enum cft_archive_status *st){
+    *st = CFT_ARCHIVE_BAD;
+    if (path == 0) return cft_archive_load(P, 0, format, NULL, st);
+    struct reb_simulation *b = reb_simulation_create_from_file((char*)P, 0);
+    if (b && path == 2){
+        struct cft_archive_info info;
+        if (!cft_archive_probe(P, 0, &info)) *st = cft_archive_finish_load(b, &info, format, NULL);
+        if ((int)*st < 0){ reb_simulation_free(b); return NULL; }
+    }else if (b) *st = CFT_ARCHIVE_EXACT;    /* REBOUND's own load says nothing */
+    return b;
+}
+/* add: 0 a removal, 1 an add, 2 a removal and then an add */
+static void al_event(struct reb_simulation *r, int add){
+    if (add != 1) reb_simulation_remove_particle(r, 1);
+    if (add){
+        struct reb_particle p;
+        memset(&p, 0, sizeof p);
+        p.m = 1.0e-7; p.x = 0.0; p.y = 6.0; p.vx = -0.4082482904638631;
+        reb_simulation_add(r, p);
+    }
+}
+static const char *const al_name[3] = { "a removal", "an add", "a removal and an add" };
+static int after_load_case(int format, const char *fname){
+    static const char *P = "gate_real_al.bin", *Q = "gate_real_al_bad.bin";
+    static const char *const path_name[3] = { "cft_archive_load", "REBOUND's own load", "load + finish_load" };
+    int ok = 1;
+    for (int accurate = 0; accurate <= 1; accurate++)
+    for (int add = 0; add <= 2; add++){
+        /* the run: 5 steps, saved, the change, AL_STEPS steps on */
+        struct cc_rec u[AL_STEPS + 1], g;
+        struct reb_simulation *r = cc_build(format, accurate, CC_REMOVE);
+        reb_simulation_steps(r, 5);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        const size_t n0 = r->N;
+        al_event(r, add);
+        const size_t n1 = r->N;
+        cc_take(r, &u[0], 0);
+        for (int k = 1; k <= AL_STEPS; k++){ reb_simulation_steps(r, 1); cc_take(r, &u[k], 1); }
+        reb_simulation_free(r);
+        for (int pth = 0; pth < 3; pth++){
+            enum cft_archive_status st;
+            struct reb_simulation *b = al_load(P, pth, format, &st);
+            char line[600];
+            int good = 0;
+            if (!b || st != CFT_ARCHIVE_EXACT){
+                snprintf(line, sizeof line, "the load said %s", cft_archive_status_str(st));
+            }else{
+                b->save_messages = 1;
+                al_event(b, add);
+                if (accurate){
+                    const double t0 = b->t;
+                    reb_simulation_steps(b, 1);
+                    const char *err = NULL;
+                    for (size_t i = 0; b->messages && i < 4; i++)
+                        if (b->messages[i] && b->messages[i][0] && b->messages[i][0] != 'W'){ err = b->messages[i] + 1; break; }
+                    good = b->status == REB_STATUS_GENERIC_ERROR && b->t == t0 && err
+                           && strstr(err, "a count change between a load and its first step");
+                    snprintf(line, sizeof line, "refused at the first step: %s", err ? err : "(no message)");
+                }else{
+                    int same = 0;
+                    cc_take(b, &g, 0);
+                    same = g.len == u[0].len && !memcmp(g.snap, u[0].snap, g.len);
+                    free(g.snap);
+                    for (int k = 1; k <= AL_STEPS && same; k++){
+                        reb_simulation_steps(b, 1);
+                        cc_take(b, &g, 1);
+                        same = cc_same(&u[k], &g);
+                        free(g.snap);
+                    }
+                    good = same;
+                    snprintf(line, sizeof line, "the change carried, identical to the run with it at the load "
+                             "and %d steps on: %s", AL_STEPS, same ? "yes" : "NO");
+                }
+            }
+            if (b) reb_simulation_free(b);
+            printf("  %-6s %s  after a load, accurate = %d: %s (%zu particles became %zu) before the first "
+                   "step, %s: %s\n", fname, good ? "ok  " : "FAIL", accurate, al_name[add],
+                   n0, n1, path_name[pth], line);
+            ok = good && ok;
+        }
+        for (int k = 0; k <= AL_STEPS; k++) free(u[k].snap);
+    }
+    /* a file whose count already disagrees at load: the pre-1.0 shape */
+    {
+        static const char *Q0 = "gate_real_al_bad0.bin";
+        char vfield[128];
+        snprintf(vfield, sizeof vfield, "integrator." CFT_IAS15_INTEGRATOR_NAME ".cft_archive_version");
+        struct reb_simulation *r = cc_build(format, 1, CC_REMOVE);
+        reb_simulation_steps(r, 5);
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        const size_t n = r->N, w = cft_format_size((cft_format)format);
+        reb_simulation_free(r);
+        const size_t v = 3 * (n + 1);
+        const size_t lo = offsetof(struct cft_ias15_state, blob_bytes);
+        const size_t hi = lo + sizeof(((struct cft_ias15_state *)0)->blob_bytes);
+        const int grown = resize_family(P, Q0, lo, hi, (uint64_t)v * w, "cft_n_elem", v);
+        const int planted = grown == CFT_N_BLOBS && plant_field(Q0, Q, vfield, NULL, -1);
+        printf("  %-6s %s  after a load: an accurate = 1 save with cft_n_elem %zu beside %zu particles, its "
+               "blobs at that count (%d of %d grown), cft_archive_version taken out: the pre-1.0 shape\n",
+               fname, planted ? "..  " : "FAIL", v, n, grown, CFT_N_BLOBS);
+        ok = planted && three_paths_refuse(fname, "after a load, a count that disagrees at load",
+                                           Q, format, "by a build before 1.0") && ok;
+        /* and a body added after REBOUND's own load of it, so that the
+         * counts agree at the first step: still the file's own sentence */
+        if (planted){
+            struct reb_simulation *c = reb_simulation_create_from_file((char*)Q, 0);
+            const char *err = NULL;
+            int n_err = 0, refused = 0;
+            char keep[600] = "";
+            size_t nn = 0;
+            if (c){
+                c->save_messages = 1;
+                al_event(c, 1);
+                nn = c->N;
+                const double t0 = c->t;
+                reb_simulation_steps(c, 1);
+                refused = c->status == REB_STATUS_GENERIC_ERROR && c->t == t0;
+                err = first_error(c, &n_err);
+                if (err){ snprintf(keep, sizeof keep, "%s", err); err = keep; }
+                reb_simulation_free(c);
+            }
+            char label[200];
+            snprintf(label, sizeof label, "after a load, that file, an add after REBOUND's own load (%zu "
+                     "particles became %zu, the file's own count), refused at the first step", n, nn);
+            ok = sentence_ok(fname, label, err, "by a build before 1.0") && refused && nn == n + 1 && ok;
+        }
+        remove(Q0);
+    }
+    remove(P); remove(Q);
+    return ok;
+}
+
 /* VR7's A, B and C (round 6, R7), each by a planted copy of a real archive. */
 static int planted_fields_case(int format, const char *fname){
     static const char *P0 = "gate_real_plant0.bin", *P = "gate_real_plant1.bin";
@@ -3011,6 +3161,8 @@ int main(int argc, char **argv){
     printf("          14. item 19: a save between a body-count change and a step from before 1.0 - "
            "resumed at binary64, refused by name above it, the chain's shape too; 1.0's own resumed "
            "at every format\n");
+    printf("          15. a body-count change after a load, before the first step: refused by name at "
+           "accurate 1, carried at accurate 0; a count that disagrees at load keeps its own sentence\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -3037,6 +3189,7 @@ int main(int argc, char **argv){
         ok = bounds_case(fmts[only], names[only]) && ok;
         ok = mark_case(fmts[only], names[only]) && ok;
         ok = pre10_gap_case(fmts[only], names[only]) && ok;
+        ok = after_load_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");
