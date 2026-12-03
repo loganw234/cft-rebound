@@ -336,10 +336,13 @@ static void expected_identity(char *buf, size_t cap){
 
 /* The archive's identity held to that. With an xclbin in
  * CFT_REBOUND_ARTIFACT the image must instead be named, by a 64-digit
- * SHA-256 - a card-written archive, which is the card day's to run. */
+ * SHA-256 - a card-written archive, which is the card day's to run. A GPU,
+ * hip:N, loads no device image: libcft refuses cft_get_image_id there as the
+ * software backend does, so its archive says image=none and is held to the
+ * same words (round 6, G1; P1's open note, entry 55). */
 static int identity_ok(const char *fname, const struct cft_archive_info *info){
     const char *art = getenv("CFT_REBOUND_ARTIFACT");
-    const int named = art && art[0] && strncmp(art, "cft://", 6) != 0;
+    const int named = art && art[0] && strncmp(art, "cft://", 6) != 0 && strncmp(art, "hip:", 4) != 0;
     char want[CFT_ARCHIVE_IDENTITY_MAX];
     expected_identity(want, sizeof want);
     if (!named){
@@ -810,7 +813,7 @@ static int one_format(int format, const char *fname, double dt, double eps, long
             char want_id[CFT_ARCHIVE_IDENTITY_MAX];
             expected_identity(want_id, sizeof want_id);
             const char *art = getenv("CFT_REBOUND_ARTIFACT");
-            const int id_known = !(art && art[0] && strncmp(art, "cft://", 6) != 0);
+            const int id_known = !(art && art[0] && strncmp(art, "cft://", 6) != 0 && strncmp(art, "hip:", 4) != 0);
             printf("  %-6s appended to the old archive: %lld snapshots, the last with %d/%d "
                    "clock fields and identity \"%s\", loads %s\n", fname,
                    (long long)ai.n_snapshots, ai.n_clock_seen, CFT_N_CLOCK_BLOBS, ai.identity,

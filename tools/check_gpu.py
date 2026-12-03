@@ -11,9 +11,11 @@
 #                             [--expect TEXT] [--legs a,b,...] [--skip a,b,...]
 #                             [--no-legs] [--parts controls,routes,seam]
 #                             [--formats fp64,fp128,fp256] [--keep] [--list]
-#   python tools/check_gpu.py --reach gate_real_fp64,gate_subprocess,check_archive
+#   python tools/check_gpu.py --reach check_archive,check_seams,check_headers
 #   python tools/check_gpu.py --analyse <build>/check_gpu/<pid>/witness/<leg>
 #                             (a kept leg's verdict re-read; runs nothing)
+#   python tools/check_gpu.py --legs LEG --standin 'PROG [WORD ...]'
+#                             (control s: a stand-in in LEG, which must FAIL it)
 #
 # 0. THE DEVICE. ias15_cft --probe opens the artifact with CFT_HIP_INFO=1. A
 #    host with no such device, or a build whose libcft has no GPU backend, is
@@ -26,15 +28,24 @@
 # 1. THE WITNESS. A record's `backend=hip:0` only echoes the artifact string
 #    the run was given (src/ias15_cft.c, main(); V0, entry 54), so it proves
 #    nothing. Each leg runs against a shadow of the build directory, its
-#    top-level files linked, in which ias15_cft and check_dropin (and the gate
-#    programs, for --reach) are a witness: a script that runs the real program
+#    top-level files linked, in which ias15_cft, check_dropin, gate_real and
+#    version_probe (and the other gate programs, watched, for --reach) are a
+#    witness: a script that runs the real program
 #    with the caller's arguments, environment and stdin, passes its output
 #    back as it comes, and keeps it. When the run was on a device
 #    (CFT_REBOUND_ARTIFACT, or --artifact, set) it runs the same arguments
 #    once more on the software backend, its output files redirected, and keeps
-#    that too. So for every process a leg starts, whatever spawns it (a gate,
-#    compare_run.py, extract_particle.py, check_corrector's check_dropin),
-#    this driver holds:
+#    that too. An archive a run writes (gate_real --save and --save-each,
+#    version_probe --archive, gate_real's own files in its working directory)
+#    is kept from both runs and held field by field (compare_archives(): what
+#    any two runs of one build differ in - REBOUND's walltime,
+#    walltime_last_steps, rand_seed and each body's pointers - set aside by
+#    name, and nothing else); and the software run of a --resume reads the
+#    archive the software backend's own run wrote, through the witness's map,
+#    never the device's, or the process FAILs. So for every process a leg
+#    starts, whatever spawns it (a gate, compare_run.py, extract_particle.py,
+#    check_corrector's check_dropin, check_checkpoint's gate_real, the
+#    subprocess API's ias15_cft), this driver holds:
 #    - its device line: at least one, and every one the probe's. A process
 #      that ran the software backend while its leg was pointed at the device
 #      is a STAND-IN and FAILs its leg by name, with its arguments. Counted
@@ -42,6 +53,14 @@
 #      opened any device (it exits non-zero with no record, and the software
 #      backend refuses the same arguments with the same rc, stdout and
 #      stderr; check_corrector's --trace-pc beside --replay-iters is one);
+#      a process whose arguments open no device (NO_DEVICE_ARGV: `ias15_cft
+#      --version`, a version probe with none), held to exactly those
+#      arguments, rc 0, no record, and the software run printing the same;
+#      and a DRIVER, gate_subprocess, which opens no device by design and
+#      starts the ias15_cft processes that do, held to printing no device
+#      line of its own (its children inherit its stderr: its device lines
+#      may be no more than theirs, each read from its own record, or the
+#      leg FAILs, since what a driver computes has no software run);
 #    - its record: the software backend's from the same arguments, every line,
 #      every counter and every output file (--dt-out, --attempts-out,
 #      --record-iters) byte for byte. Set aside: the header's backend= value
@@ -74,6 +93,21 @@
 #    check_records' whole quick leg run with no artifact, which passes by
 #    itself, must FAIL here, every process of it a stand-in; and, under
 #    strace, a process that runs ias15_cft past its witness must be caught.
+#    And the VERDICT READER (control r, run with every check-gpu): every last
+#    line the C gates and check_archive can print, read from their sources,
+#    each read as PASS or FAIL as it says, and a planted "check_dropin
+#    --wide256: 1 FAILURES" read as a failure (round 6, G1: R3's leg's lines
+#    were unknown to it).
+#
+#    Each leg round 6 added (NEW_LEGS) runs its PLANTED DIFFERENCES too, on
+#    what it kept (plant_leg()): at every format its replayed processes ran
+#    at, one process's first and last value-bearing stdout lines and, where
+#    it wrote archives, a byte of its first and of its last wide field, each
+#    planted alone into a copy, each edit landing exactly once, each caught by
+#    name by the same analysis the leg's verdict came from. And each has a
+#    STAND-IN control (--standin, control s): one process of the leg runs the
+#    software backend while the leg points at the device, and the leg must
+#    FAIL naming it (the leg is stopped once that process's record is kept).
 #
 # 2. THE ROUTES (V0, entry 54), at every format. Forced on, `scalar` and
 #    `reduce_seg` run on the device in the software backend's bits: every
@@ -131,11 +165,43 @@
 #    check_replay and check_compare_run; check_zonal and check_reversal;
 #    check_corrector (with --library, check_dropin --light with the exit
 #    test forced on) and check_dropin, the registered integrator's.
+#    Round 6 (G1) adds, each as check-quick runs it: check_version (the
+#    version, and the identity of the program and of a drop-in archive at
+#    each format, on the device); check_record_grammar (fresh records of the
+#    device read by docs/RECORD.md's grammar); gate_subprocess (the
+#    subprocess API: its ias15_cft children on the device, each held to the
+#    software backend, the long line's at binary256 among them);
+#    gate_real_fp64, _fp128 and _fp256 and check_checkpoint (the drop-in's
+#    checkpoints, R7's sequences 9 to 11 among them, every archive held field
+#    by field); check_dropin_wide256 (R3's: the drop-in at binary256); and
+#    check_python, which is 4b.
 #
-# --reach LEGS is not the gate: legs this gate does not hold (gate_real_fp64,
-# gate_subprocess, check_archive, ...) run on the device through the
-# witness, each program reported by whether its processes opened the device.
-# It answers which legs can be pointed at a GPU, and gates nothing.
+# 4b. PYTHON (check_python): the commands of the check-python and
+#    check-python-control recipes, each run on the device and on the software
+#    backend, every Python process of each held by PY_SITE (its header, at
+#    the section): the processes the leg points at the device that compute
+#    print the probe's device line, the processes their parents point
+#    elsewhere compute nothing, each process makes the same count of library
+#    calls on both, and the command's stdout is the software backend's byte
+#    for byte. A command whose processes open no engine (check-python's
+#    tools/check_exports.py) is held to that alone; the leg as a whole must
+#    have processes on the device. Its planted differences go into each
+#    command that ran on the device and printed the software backend's
+#    stdout, even one failing by its own rc alone (py_plantable()). It needs
+#    make HIP=1 python-lib and a rebound module.
+#
+# --skip LEGS (make's GPU_SKIP) leaves legs out, and each prints itself by
+# name: NOT RUN (--skip) where the legs are listed (and in --list), again in
+# the closing summary beside the legs that ran, and after RESULT's verdict,
+# so that a run with legs left out never reads as the whole gate (round 6,
+# the lead's ruling of 12-02 on G1's urgent fit-5060). The legs --legs or
+# --no-legs leave out are named in a note in both places.
+#
+# --reach LEGS is not the gate: legs this gate does not hold (check_archive,
+# check_seams, check_headers, ...) run on the device through the witness,
+# each program reported by whether its processes opened the device, and what
+# the witness would say of them. It answers which legs can be pointed at a
+# GPU, and gates nothing.
 #
 # Every verdict carries the device line captured from the run. Exit 0 PASS,
 # 1 FAIL, 2 REFUSED. Under <build>/check_gpu/<pid>/: each leg's stdout
@@ -153,9 +219,12 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
+import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 here = os.path.dirname(os.path.abspath(__file__))
@@ -163,30 +232,80 @@ root = os.path.dirname(here)
 EXE = ".exe" if os.name == "nt" else ""
 
 # The legs: (the Makefile target whose recipe holds the command, the leg's
-# name there). The order puts the long ones last.
+# name there). The order puts the long ones last. Round 5's eleven, and
+# round 6's (G1): R1's check_version, R7's check_record_grammar, the
+# subprocess API's gate_subprocess, the drop-in's checkpoints (gate_real at
+# each format and check_checkpoint), R3's check_dropin_wide256, and Python,
+# whose commands are check-python's and check-python-control's recipes
+# (check_python below; a leg of its own kind, PY_LEGS).
 GPU_LEGS = [
+    ("check-quick", "check_version"),
     ("check-quick", "check_records"),
+    ("check-quick", "check_record_grammar"),
+    ("check-quick", "gate_subprocess"),
     ("check-quick", "check_equivalence"),
     ("check-quick", "check_program_engine"),
     ("check-quick", "check_ensemble"),
     ("check-quick", "check_ring"),
     ("check-quick", "check_replay"),
+    ("check-quick", "gate_real_fp64"),
+    ("check-quick", "check_checkpoint"),
+    ("python", "check_python"),
     ("check-quick", "check_compare_run"),
     ("check-quick", "check_zonal"),
     ("check-quick", "check_reversal"),
+    ("check-quick", "gate_real_fp128"),
+    ("check-quick", "check_dropin_wide256"),
     ("check-quick", "check_corrector"),
     ("check-light", "check_dropin_light"),
+    ("check-quick", "gate_real_fp256"),
 ]
+# The legs round 6 added. Each also runs its planted differences on what
+# it kept (plant_leg(), below), at every format its records carry.
+NEW_LEGS = ("check_version", "check_record_grammar", "gate_subprocess", "gate_real_fp64", "gate_real_fp128",
+            "gate_real_fp256", "check_checkpoint", "check_python", "check_dropin_wide256")
+# Python's leg: the recipes it runs, each line as the Makefile has it.
+PY_LEGS = {"check_python": ("check-python", "check-python-control")}
 # The programs a leg may start that open the engine, or that --reach asks
 # whether they do: each must show a device line when its environment names
-# the device. The first two are also replayed on the software backend (their
-# records are held); the gate programs are only watched, for --reach.
-# gate_stock links no libcft at all (the Makefile), and is watched so that
-# the survey shows it opening nothing. ias15_ref is REBOUND's own.
+# the device. Those in REPLAYED are also run again on the software backend
+# and held to it: what they print, and every file they write that a flag
+# below names. The rest are only watched, for --reach. gate_stock links no
+# libcft at all (the Makefile), and is watched so that the survey shows it
+# opening nothing. ias15_ref is REBOUND's own, and wave_host, the kernel's
+# host twin, links no libcft.
 WITNESSED = ("ias15_cft", "check_dropin", "gate_real", "gate_subprocess", "gate_restart", "gate_write",
-             "gate_stock", "gate_promote")
-REPLAYED = ("ias15_cft", "check_dropin")
+             "gate_stock", "gate_promote", "version_probe")
+REPLAYED = ("ias15_cft", "check_dropin", "gate_real", "version_probe")
+# A program's flags that name a file it writes, held byte for byte (OUT);
+# an archive it writes, held field by field (ARCH; compare_archives()); a
+# prefix of archives it writes, one a step (PREFIX); and an archive it reads
+# (IN), which the software backend's run reads as the software backend's own
+# run of the same arguments wrote it, never as the device wrote it.
 OUT_FLAGS = ("--dt-out", "--attempts-out", "--record-iters")
+FLAGS = {
+    "ias15_cft": {"out": OUT_FLAGS},
+    "gate_real": {"arch": ("--save",), "prefix": ("--save-each",), "in": ("--resume",)},
+    "version_probe": {"arch": ("--archive",)},
+}
+# A program that writes archives under fixed names in its working directory
+# (tests/gate_real.c: gate_real.bin, gate_real_old.bin, ...): each written
+# during the run is kept from both runs and held field by field too.
+CWD_ARCHIVES = {"gate_real": re.compile(r"^gate_real\w*\.bin$")}
+# A DRIVER opens no device of its own by design, and starts the processes
+# that do: gate_subprocess runs the subprocess API, which runs ias15_cft
+# (each a witnessed process), and opens only the software backend itself,
+# to read hex (tests/gate_subprocess.c). Held to that: its children inherit
+# its stderr, so a driver whose stderr holds more device lines than its
+# children's own records do opened the device itself, and is a device
+# process like any other.
+DRIVERS = ("gate_subprocess",)
+# The arguments with which a program opens no device and computes nothing:
+# `ias15_cft --version` and a version probe with no arguments, which print
+# versions (tools/check_version.py). Such a process is counted apart only
+# with exactly these arguments, rc 0, no device line, no record, and the
+# software backend's run printing the same rc, stdout and stderr.
+NO_DEVICE_ARGV = {"ias15_cft": (("--version",),), "version_probe": ((),)}
 DEVICE_LINE = "cft hip: "
 # The trailer's timings, set aside, each by its name as src/ias15_cft.c
 # prints it today: seconds and steps_per_s in the trailer's printf,
@@ -284,11 +403,16 @@ WRAPPER = r'''#!%(python)s -B
 # not a tool of its own. It runs the real program with the caller's arguments,
 # environment and stdin, passes its output back as it comes, and keeps it; and
 # when the run was on a device, it runs the same arguments once more on the
-# software backend, output files redirected, and keeps that too.
-import json, os, subprocess, sys, threading, time
+# software backend, output files redirected, and keeps that too. An archive
+# the software run is told to read is the one the software backend's own run
+# of the same arguments wrote, found through a map this witness keeps beside
+# its records (map-*), never the device's.
+import hashlib, json, os, re, subprocess, sys, threading, time
 REAL = %(real)r
+PROG = %(prog)r
 SHADOW = %(shadow)r
-OUT_FLAGS = %(out_flags)r
+FLAGS = %(flags)r
+CWD_ARCH = %(cwd_arch)r
 REPLAY = %(replay)r
 
 
@@ -326,6 +450,53 @@ def keep(d, name, data):
         f.write(data)
 
 
+def mapname(d, key):
+    return os.path.join(d, "map-" + hashlib.sha1(key.encode("utf-8", "replace")).hexdigest())
+
+
+def put_map(d, key, path):
+    with open(mapname(d, key) + ".tmp", "w") as f:
+        f.write(path)
+    os.replace(mapname(d, key) + ".tmp", mapname(d, key))
+
+
+def twin(d, path):
+    """The software backend's own file for an archive this leg's device run
+    wrote at path: by the path, or by the prefix of a --save-each it is one
+    of (PREFIX<n>.bin). None when no replay in this leg wrote one."""
+    p = os.path.abspath(path)
+    try:
+        with open(mapname(d, p)) as f:
+            return f.read()
+    except OSError:
+        pass
+    m = re.match(r"^(.*?)(\d+)\.bin$", p)
+    if m:
+        try:
+            with open(mapname(d, "prefix:" + m.group(1))) as f:
+                return f.read() + m.group(2) + ".bin"
+        except OSError:
+            pass
+    return None
+
+
+def cwd_archives(t0):
+    """The archives this program writes under fixed names in its working
+    directory, written since t0."""
+    out = {}
+    if not CWD_ARCH:
+        return out
+    pat = re.compile(CWD_ARCH)
+    for n in sorted(os.listdir(".")):
+        try:
+            if pat.match(n) and os.path.isfile(n) and os.path.getmtime(n) >= t0:
+                with open(n, "rb") as f:
+                    out[n] = f.read()
+        except OSError:
+            pass
+    return out
+
+
 def main():
     argv = sys.argv[1:]
     data = b""
@@ -335,6 +506,40 @@ def main():
     except (OSError, ValueError):
         data = b""
     env = dict(os.environ)
+    try:
+        with open(os.path.join(SHADOW, ".leg")) as f:
+            d = f.read().strip()
+    except OSError:
+        d = ""
+    d = d or os.path.join(SHADOW, "unattributed")
+    os.makedirs(d, exist_ok=True)
+    # A stand-in, for a control only: SHADOW/.standin names a program and,
+    # after it, words its arguments must all hold. The first such process of
+    # the leg claims it, and runs the software backend, the device's name
+    # taken out of its arguments and its environment. Its record says what it
+    # ran on, as any stand-in's would; this marks nothing the driver reads.
+    standin = False
+    try:
+        with open(os.path.join(SHADOW, ".standin")) as f:
+            want = f.read().split()
+    except OSError:
+        want = []
+    if want and want[0] == PROG and all(w in argv for w in want[1:]):
+        try:
+            os.close(os.open(os.path.join(d, "standin.claimed"), os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            standin = True
+        except OSError:
+            pass
+    if standin:
+        bare, i = [], 0
+        while i < len(argv):
+            if argv[i] == "--artifact" and i + 1 < len(argv):
+                i += 2
+                continue
+            bare.append(argv[i])
+            i += 1
+        argv = bare
+        env["CFT_REBOUND_ARTIFACT"] = ""
     art = None
     for i in range(len(argv) - 1):
         if argv[i] == "--artifact":
@@ -344,38 +549,66 @@ def main():
     t0 = time.time()
     rc, out, err = run(argv, env, data, True)
     t1 = time.time()
-    try:
-        with open(os.path.join(SHADOW, ".leg")) as f:
-            d = f.read().strip()
-    except OSError:
-        d = ""
-    d = d or os.path.join(SHADOW, "unattributed")
-    os.makedirs(d, exist_ok=True)
     tag = "inv-%%d-%%d" %% (os.getpid(), time.time_ns())
     rec = {"real": REAL, "argv": argv, "cwd": os.getcwd(), "artifact": art, "hip_info": env.get("CFT_HIP_INFO"),
-           "rc": rc, "seconds": t1 - t0, "stdin_bytes": len(data), "started": t0,
+           "rc": rc, "seconds": t1 - t0, "stdin_bytes": len(data), "started": t0, "standin": standin,
            "door_env": sorted("%%s=%%s" %% (k, v) for k, v in env.items()
                               if k.upper().startswith("CFT_REBOUND_") and k != "CFT_REBOUND_ARTIFACT")}
     keep(d, tag + ".dev.out", out)
     keep(d, tag + ".dev.err", err)
-    outs = [(argv[i], argv[i + 1]) for i in range(len(argv) - 1) if argv[i] in OUT_FLAGS]
+    # what the device's run wrote: each file a flag names, and each archive
+    # of a --save-each prefix, kept as it was when the run ended
     rec["outputs"] = []
-    for flag, path in outs:
-        try:
-            with open(path, "rb") as f:
-                keep(d, tag + ".dev" + flag, f.read())
-            rec["outputs"].append(flag)
-        except OSError:
-            rec["outputs"].append(flag + ":missing")
+    for kind in ("out", "arch"):
+        for i in range(len(argv) - 1):
+            if argv[i] in FLAGS.get(kind, ()):
+                try:
+                    with open(argv[i + 1], "rb") as f:
+                        keep(d, tag + ".dev" + argv[i], f.read())
+                    rec["outputs"].append([kind, argv[i]])
+                except OSError:
+                    rec["outputs"].append([kind, argv[i] + ":missing"])
+    for i in range(len(argv) - 1):
+        if argv[i] in FLAGS.get("prefix", ()):
+            pdir, base = os.path.split(os.path.abspath(argv[i + 1]))
+            got = []
+            for n in sorted(os.listdir(pdir)):
+                m = re.match(re.escape(base) + r"(\d+)\.bin$", n)
+                if m:
+                    with open(os.path.join(pdir, n), "rb") as f:
+                        keep(d, "%%s.dev%%s.%%s" %% (tag, argv[i], m.group(1)), f.read())
+                    got.append(m.group(1))
+            rec["outputs"].append(["prefix", argv[i], got])
+    cw = cwd_archives(t0)
+    for n, b in cw.items():
+        keep(d, tag + ".dev-cwd-" + n, b)
+    rec["cwd_archives"] = sorted(cw)
     if art and REPLAY:
-        sargv, i = [], 0
+        sargv, notes, i = [], [], 0
         while i < len(argv):
             a = argv[i]
             if a == "--artifact" and i + 1 < len(argv):
                 i += 2
                 continue
-            if a in OUT_FLAGS and i + 1 < len(argv):
-                sargv += [a, os.path.join(d, tag + ".sw" + a)]
+            if i + 1 < len(argv) and (a in FLAGS.get("out", ()) or a in FLAGS.get("arch", ())):
+                sp = os.path.join(d, tag + ".sw" + a)
+                if a in FLAGS.get("arch", ()):
+                    put_map(d, os.path.abspath(argv[i + 1]), sp)
+                sargv += [a, sp]
+                i += 2
+                continue
+            if i + 1 < len(argv) and a in FLAGS.get("prefix", ()):
+                sp = os.path.join(d, tag + ".sw" + a + "-")
+                put_map(d, "prefix:" + os.path.abspath(argv[i + 1]), sp)
+                sargv += [a, sp]
+                i += 2
+                continue
+            if i + 1 < len(argv) and a in FLAGS.get("in", ()):
+                t = twin(d, argv[i + 1])
+                if t is None:
+                    notes.append("%%s %%s: no run of this leg on the software backend wrote it" %% (a, argv[i + 1]))
+                    t = argv[i + 1]
+                sargv += [a, t]
                 i += 2
                 continue
             sargv.append(a)
@@ -384,9 +617,13 @@ def main():
         senv["CFT_REBOUND_ARTIFACT"] = ""
         s0 = time.time()
         src, sout, serr = run(sargv, senv, data, False)
-        rec.update({"sw_rc": src, "sw_seconds": time.time() - s0, "sw_argv": sargv})
+        rec.update({"sw_rc": src, "sw_seconds": time.time() - s0, "sw_argv": sargv, "sw_notes": notes})
         keep(d, tag + ".sw.out", sout)
         keep(d, tag + ".sw.err", serr)
+        cw = cwd_archives(s0)
+        for n, b in cw.items():
+            keep(d, tag + ".sw-cwd-" + n, b)
+        rec["sw_cwd_archives"] = sorted(cw)
     with open(os.path.join(d, tag + ".json.tmp"), "w") as f:
         json.dump(rec, f)
     os.replace(os.path.join(d, tag + ".json.tmp"), os.path.join(d, tag + ".json"))
@@ -414,18 +651,30 @@ class Shadow:
             if not os.path.isfile(real):
                 continue                          # not built here (the gates are `make archive`'s)
             path = os.path.join(self.dir, prog + EXE)
+            cwd_arch = CWD_ARCHIVES.get(prog)
             with open(path, "w") as f:
-                f.write(WRAPPER % {"python": sys.executable, "real": real, "shadow": self.dir,
-                                   "out_flags": OUT_FLAGS, "replay": prog in REPLAYED})
+                f.write(WRAPPER % {"python": sys.executable, "real": real, "prog": prog, "shadow": self.dir,
+                                   "flags": FLAGS.get(prog, {}), "cwd_arch": cwd_arch.pattern if cwd_arch else None,
+                                   "replay": prog in REPLAYED})
             os.chmod(path, 0o755)
             st = os.stat(real)
             os.utime(path, (st.st_atime, st.st_mtime))   # a leg that prints a binary's build time prints the real one's
         self.legs = os.path.join(work, "witness")
 
-    def start(self, leg):
+    def start(self, leg, standin=None):
+        """A leg's witness directory, empty; and, for a stand-in control
+        only, the program (and words of its arguments) whose first process
+        runs the software backend."""
         d = os.path.join(self.legs, leg)
         shutil.rmtree(d, ignore_errors=True)
         os.makedirs(d)
+        sp = os.path.join(self.dir, ".standin")
+        if standin:
+            with open(sp + ".tmp", "w") as f:
+                f.write(standin + "\n")
+            os.replace(sp + ".tmp", sp)
+        elif os.path.exists(sp):
+            os.remove(sp)
         with open(os.path.join(self.dir, ".leg.tmp"), "w") as f:
             f.write(d + "\n")
         os.replace(os.path.join(self.dir, ".leg.tmp"), os.path.join(self.dir, ".leg"))
@@ -439,6 +688,119 @@ def read(path, binary=False):
     except OSError:
         return None
     return b if binary else b.decode("utf-8", "replace")
+
+
+# ---------------------------------------------------------------- archives
+#
+# An archive the device's run wrote is held to the one the software backend's
+# run of the same arguments wrote, field by field, in REBOUND's own format
+# (third_party/rebound/src/binarydata.h and simulationarchive.h): a 64-byte
+# header; then each snapshot's fields, each {uint64 size of the name, uint64
+# size of the data, the name, the data}, to the one named "end"; then a blob
+# footer of three int32. The first snapshot is whole and each later one a
+# diff. Set aside, by name, what any two runs of one build differ in (entry
+# 59, measured; tools/check_archive.py's docstring): walltime,
+# walltime_last_steps and rand_seed, and in particles each body's pointer
+# members, read from the pinned rebound.h. Nothing that names the device is
+# set aside: on hip:N libcft refuses cft_get_image_id, as the software
+# backend does, so cft_identity says image=none on both (src/ias15_cft.c,
+# engine_identity(); READ), and a difference there is a difference.
+ARCHIVE_SET_ASIDE = ("walltime", "walltime_last_steps", "rand_seed")
+CFT_WIDTH = {1: 8, 2: 16, 3: 32}      # cft_format, libcft's numbering, to an element's bytes
+
+
+def archive_fields(b):
+    """[(snapshot, name, data)] in file order; snapshot -1 is the header and a
+    name in <> says the file broke off there."""
+    out = [(-1, "header", b[:64])]
+    i, snap = 64, 0
+    while i < len(b):
+        if i + 16 > len(b):
+            out.append((snap, "<a field's head cut short>", b[i:]))
+            break
+        size_name, size_data = struct.unpack_from("<QQ", b, i)
+        if i + 16 + size_name + size_data > len(b):
+            out.append((snap, "<a field cut short>", b[i:]))
+            break
+        name = b[i + 16:i + 16 + size_name].split(b"\0")[0].decode("ascii", "replace")
+        out.append((snap, name, b[i + 16 + size_name:i + 16 + size_name + size_data]))
+        i += 16 + size_name + size_data
+        if name == "end":
+            out.append((snap, "blob footer", b[i:i + 12]))
+            i += 12
+            snap += 1
+    return out
+
+
+PARTICLE = []
+
+
+def particle_layout():
+    """(size, [(offset, bytes)] of the pointer members) of struct
+    reb_particle, from the pinned rebound.h: doubles and pointers, 8 bytes
+    each on x86-64, REB_PAD() empty on a 64-bit build. Refused (None) if the
+    struct holds anything else."""
+    if PARTICLE:
+        return PARTICLE[0]
+    text = (read(os.path.join(root, "third_party", "rebound", "src", "rebound.h")) or "").replace("\r\n", "\n")
+    m = re.search(r"^struct reb_particle \{\n(.*?)^\};", text, re.M | re.S)
+    lay = None
+    if m:
+        off, ptrs, ok = 0, [], True
+        for line in m.group(1).splitlines():
+            line = re.sub(r"//.*|/\*.*?\*/", "", line).strip()
+            if not line or line.startswith("REB_PAD"):
+                continue
+            mm = re.match(r"^(const\s+)?([\w ]+?)\s*(\*?)\s*(\w+);$", line)
+            if not mm:
+                ok = False
+                break
+            if mm.group(3):
+                ptrs.append((off, 8))
+            elif mm.group(2) != "double":
+                ok = False
+                break
+            off += 8
+        lay = (off, ptrs) if ok and off else None
+    PARTICLE.append(lay)
+    return lay
+
+
+def compare_archives(a, b):
+    """None when two archives are the same but for what is set aside; else
+    where they first differ, by snapshot and field name (and, in a wide field,
+    by element), with both values."""
+    if a is None or b is None:
+        return "%s archive is missing" % ("the device's" if a is None else "the software backend's")
+    fa, fb = archive_fields(a), archive_fields(b)
+    width = 0
+    for snap, name, data in fa:
+        if name.endswith(".cft_format") and len(data) >= 4:
+            width = CFT_WIDTH.get(struct.unpack_from("<i", data)[0], 0)
+    lay = particle_layout()
+    for k, ((sa, na, da), (sb, nb, db)) in enumerate(zip(fa, fb)):
+        if (sa, na) != (sb, nb):
+            return "field %d: the device's archive has %s in snapshot %d, the software backend's %s in snapshot %d" % (
+                k, na, sa, nb, sb)
+        if na in ARCHIVE_SET_ASIDE:
+            continue
+        if na == "particles" and lay and len(da) == len(db) and len(da) % lay[0] == 0:
+            da, db = bytearray(da), bytearray(db)
+            for p in range(0, len(da), lay[0]):
+                for off, n in lay[1]:
+                    da[p + off:p + off + n] = db[p + off:p + off + n] = b"\0" * n
+            da, db = bytes(da), bytes(db)
+        if da != db:
+            if len(da) != len(db):
+                return "snapshot %d, field %s: %d bytes on the device, %d in software" % (sa, na, len(da), len(db))
+            j = next(i for i in range(len(da)) if da[i] != db[i])
+            el = (" (element %d of %d bytes)" % (j // width, width)) if width and ".cft_" in na and len(da) % width == 0 \
+                else ""
+            return "snapshot %d, field %s, byte %d of %d%s: device %02x, software %02x" % (
+                sa, na, j, len(da), el, da[j], db[j])
+    if len(fa) != len(fb):
+        return "the device's archive has %d fields, the software backend's %d" % (len(fa), len(fb))
+    return None
 
 
 ART = ["hip:0"]          # the artifact under test, set in main()
@@ -537,6 +899,48 @@ def refused_early(r, d, dev_out, dev_err):
     return dev_out == sw_out and norm_stderr(dev_err) == norm_stderr(sw_err) and bool(norm_stderr(dev_err))
 
 
+def opened_none(prog, r, d, dev_out, dev_err):
+    """A process with no device line that opened no device by its own
+    arguments (NO_DEVICE_ARGV): exactly those arguments, rc 0, no record,
+    and the software backend's run of them printing the same rc, stdout and
+    stderr."""
+    if tuple(r["argv"]) not in NO_DEVICE_ARGV.get(prog, ()) or r["rc"] != 0 or "# steps_done=" in dev_out:
+        return False
+    if r.get("sw_rc") != 0:
+        return False
+    sw_out = read(os.path.join(d, r["tag"] + ".sw.out")) or ""
+    sw_err = read(os.path.join(d, r["tag"] + ".sw.err")) or ""
+    return dev_out == sw_out and norm_stderr(dev_err) == norm_stderr(sw_err)
+
+
+def archives_of(d, r):
+    """[(label, device's bytes, software's bytes)]: every archive a process
+    wrote that a flag names, each of a --save-each prefix by its step, and
+    each under a fixed name in its working directory."""
+    out = []
+    tag = r["tag"]
+    for o in r.get("outputs", []):
+        if o[0] == "arch" and not o[1].endswith(":missing"):
+            out.append(("its %s archive" % o[1], read(os.path.join(d, tag + ".dev" + o[1]), True),
+                        read(os.path.join(d, tag + ".sw" + o[1]), True)))
+        elif o[0] == "prefix":
+            got = o[2]
+            sw = sorted(re.match(r".*-(\d+)\.bin$", n).group(1) for n in os.listdir(d)
+                        if n.startswith(tag + ".sw" + o[1] + "-") and re.match(r".*-(\d+)\.bin$", n))
+            if sorted(got) != sw:
+                out.append(("its %s archives" % o[1], b"device steps %s" % ",".join(got).encode(),
+                            b"software steps %s" % ",".join(sw).encode()))
+                continue
+            for n in got:
+                out.append(("its %s archive %s" % (o[1], n), read(os.path.join(d, "%s.dev%s.%s" % (tag, o[1], n)), True),
+                            read(os.path.join(d, "%s.sw%s-%s.bin" % (tag, o[1], n)), True)))
+    dev_cwd, sw_cwd = r.get("cwd_archives", []), r.get("sw_cwd_archives", [])
+    for n in sorted(set(dev_cwd) | set(sw_cwd)):
+        out.append(("its working directory's %s" % n, read(os.path.join(d, tag + ".dev-cwd-" + n), True)
+                    if n in dev_cwd else None, read(os.path.join(d, tag + ".sw-cwd-" + n), True) if n in sw_cwd else None))
+    return out
+
+
 def analyse(d, probe_line, unpublished):
     """Every process a leg started, from what the witness kept."""
     invs = []
@@ -549,7 +953,8 @@ def analyse(d, probe_line, unpublished):
     invs.sort(key=lambda r: r.get("started", 0))
     res = {"n": len(invs), "by_prog": {}, "device": 0, "software": [], "no_line": [], "bad_line": [],
            "lines": set(), "identical": 0, "routed": 0, "differ": [], "stderr": [], "phys": [], "dropin": [],
-           "per_prog": {}, "unreplayed": 0, "refused": []}
+           "per_prog": {}, "unreplayed": 0, "refused": [], "drivers": [], "driver_own": [], "opened_none": [],
+           "archives": 0, "gates": [], "device_refused": []}
     for r in invs:
         prog = os.path.basename(r["real"])
         res["by_prog"][prog] = res["by_prog"].get(prog, 0) + 1
@@ -559,8 +964,34 @@ def analyse(d, probe_line, unpublished):
         if not r["artifact"]:
             res["software"].append(what)
             continue
-        res["device"] += 1
         lines = [l for l in dev_err.splitlines() if l.startswith(DEVICE_LINE)]
+        if prog in DRIVERS:
+            # A driver's children inherit its stderr, so their device lines
+            # are in what it printed: its own are what is left once its
+            # children's, each read from its own record, are counted out.
+            # Its children are the witnessed processes that started while it
+            # ran (a leg runs one driver at a time).
+            t0, t1 = r.get("started", 0), r.get("started", 0) + r.get("seconds", 0)
+            kids = [q for q in invs if q is not r and t0 <= q.get("started", 0) <= t1]
+            theirs = sum(len([l for l in (read(os.path.join(d, q["tag"] + ".dev.err")) or "").splitlines()
+                              if l.startswith(DEVICE_LINE)]) for q in kids)
+            said = "%s (rc %d; %d device line(s) in its stderr, its %d children's %d)" % (
+                what, r["rc"], len(lines), len(kids), theirs)
+            res["per_prog"].setdefault(prog, [0, 0, 0])
+            res["per_prog"][prog][0] += 1
+            res["per_prog"][prog][2] += r["rc"] != 0
+            # More lines than its children printed: it opened a device itself
+            # (or a child ran past its witness), and what a driver computes
+            # has no software run to be held to. It FAILs (witness_verdict).
+            res["drivers" if len(lines) <= theirs else "driver_own"].append(said)
+            continue
+        if not lines and opened_none(prog, r, d, dev_out, dev_err):
+            # some arguments open no device (NO_DEVICE_ARGV)
+            res["opened_none"].append(what)
+            res["per_prog"].setdefault(prog, [0, 0, 0])
+            res["per_prog"][prog][0] += 1
+            continue
+        res["device"] += 1
         res["lines"].update(lines)
         if not lines and refused_early(r, d, dev_out, dev_err):
             # refused by its own arguments before it opened any device (on
@@ -582,6 +1013,12 @@ def analyse(d, probe_line, unpublished):
             continue
         sw_out = read(os.path.join(d, r["tag"] + ".sw.out")) or ""
         sw_err = read(os.path.join(d, r["tag"] + ".sw.err")) or ""
+        forced = [g for g in unpublished if "CFT_REBOUND_ROUTE_%s=on" % g.upper() in r.get("door_env", [])]
+        if forced and r["rc"] != 0 and r.get("sw_rc") == 0 and lines and "does not publish" in dev_err:
+            # refused by the device, by name, for a route it does not publish
+            # and the software backend does (the routes part's rule, 2.)
+            res["device_refused"].append("%s (%s on, rc %d)" % (what, ", ".join(forced), r["rc"]))
+            continue
         a, ra = norm_stdout(dev_out, unpublished, "dev")
         b, rb = norm_stdout(sw_out, unpublished, "sw")
         why = []
@@ -592,15 +1029,22 @@ def analyse(d, probe_line, unpublished):
             i, x, y = fd
             col, (vx, vy) = name_column(x, y)
             why.append("stdout line %d, %s: device %s, software %s" % (i + 1, col, short(vx, 80), short(vy, 80)))
-        for flag in r.get("outputs", []):
-            if flag.endswith(":missing"):
+        for o in r.get("outputs", []):
+            if o[0] != "out" or o[1].endswith(":missing"):
                 continue
-            x = read(os.path.join(d, r["tag"] + ".dev" + flag), True)
-            y = read(os.path.join(d, r["tag"] + ".sw" + flag), True)
+            x = read(os.path.join(d, r["tag"] + ".dev" + o[1]), True)
+            y = read(os.path.join(d, r["tag"] + ".sw" + o[1]), True)
             if x != y:
                 fx = first_diff((x or b"").decode("utf-8", "replace").splitlines(),
                                 (y or b"").decode("utf-8", "replace").splitlines())
-                why.append("its %s file, line %s" % (flag, fx[0] + 1 if fx else "?"))
+                why.append("its %s file, line %s" % (o[1], fx[0] + 1 if fx else "?"))
+        for label, x, y in archives_of(d, r):
+            res["archives"] += 1
+            diff = compare_archives(x, y)
+            if diff:
+                why.append("%s: %s" % (label, diff))
+        for note in r.get("sw_notes", []):
+            why.append("its software run could not read the software backend's own archive: %s" % note)
         if why:
             res["differ"].append("%s: %s" % (what, "; ".join(why)))
         else:
@@ -614,10 +1058,36 @@ def analyse(d, probe_line, unpublished):
         if ph:
             res["phys"].append(ph)
         if prog.startswith("check_dropin"):
+            # its own last line (--light's "every case passed", --wide's and
+            # --wide256's "passed"), and the counts its cases print beside
+            # their comparisons: bodies before and after, steps held
+            last = re.findall(r"^(check_dropin(?: --wide(?:256)?)?: .*)$", dev_out, re.M)
             res["dropin"].append((len(re.findall(r"^\s*ok\b", dev_out, re.M)),
                                   len(re.findall(r"^\s*FAIL\b", dev_out, re.M)),
-                                  "every case passed" in dev_out))
+                                  last[-1] if last else "no last line",
+                                  re.findall(r"\b\d+ particles? became \d+(?: and then \d+)?", dev_out),
+                                  re.findall(r"\b(\d+) of (\d+) steps", dev_out)))
+        if prog in ("gate_real", "version_probe"):
+            res["gates"].append(gate_physics(prog, r["argv"], dev_out))
     return res
+
+
+def gate_physics(prog, argv, out):
+    """What a gate program's run computed, from what it printed: a
+    gate_real phase's dump (its last t, and the wide state's digest), a
+    self-contained gate_real's PASS lines and digests, a version probe's
+    run (its steps and t)."""
+    if prog == "version_probe":
+        m = re.search(r"^run (.*)$", out, re.M)
+        return "version_probe %s" % (m.group(1) if m else "(no run: %s)" % " ".join(argv))
+    digests = re.findall(r"\b([0-9a-f]{16})\b", out)
+    ts = re.findall(r"^t\s+(\S+)$", out, re.M)
+    passes = len(re.findall(r"\bPASS\b", out))
+    fmt = next((a[2:] for a in argv if a in ("--fp64", "--fp128", "--fp256")), "fp64")
+    phase = next((a[2:] for a in argv if a in ("--straight", "--save", "--resume", "--save-each")), "self-contained")
+    return "gate_real %s %s: %d PASS, %d wide digest(s)%s%s" % (
+        fmt, phase, passes, len(digests), " (last %s)" % digests[-1] if digests else "",
+        ", t reached %s" % ts[-1] if ts else "")
 
 
 def physics_text(res):
@@ -634,9 +1104,16 @@ def physics_text(res):
                      % (len(ph), sum(p["steps"] for p in ph), sum(p["rejected"] for p in ph),
                         passes / att if att else 0.0, max(p["max_passes"] for p in ph), sum(p["capped"] for p in ph),
                         flags, sum(p["calls"] for p in ph), sum(p["wall"] for p in ph)))
-    for ok, fail, every in res["dropin"]:
-        parts.append("check_dropin: %d ok, %d FAIL, %s" % (ok, fail, "every case passed" if every else
-                                                            "NOT every case passed"))
+    for ok, fail, last, became, steps in res["dropin"]:
+        parts.append("check_dropin: %d ok, %d FAIL, its last line %r%s%s" % (
+            ok, fail, last, "; bodies: %s" % ", ".join(became) if became else "",
+            "; held at %s steps" % ", ".join("%s of %s" % s for s in steps) if steps else ""))
+    gates = res.get("gates", [])
+    if gates:
+        shown = gates if len(gates) <= 4 else gates[:2] + ["... %d more ..." % (len(gates) - 3)] + gates[-1:]
+        parts.append("%d gate process(es): %s" % (len(gates), "; ".join(shown)))
+    if res.get("archives"):
+        parts.append("%d archive(s) held field by field" % res["archives"])
     return "; ".join(parts) or "no record"
 
 
@@ -658,6 +1135,11 @@ def witness_verdict(label, res, need_device=True):
     if res["bad_line"]:
         ok = False
         detail.append("%d device line(s) not the probe's: %s" % (len(res["bad_line"]), short(res["bad_line"][0], 300)))
+    if res.get("driver_own"):
+        ok = False
+        detail.append("%d driver(s) printed device lines beyond their children's, so opened a device themselves (or a "
+                      "child ran past its witness), and a driver has no software run to be held to: %s"
+                      % (len(res["driver_own"]), short(res["driver_own"][0], 240)))
     if res["differ"]:
         ok = False
         detail.append("%d of %d device record(s) NOT the software backend's: %s"
@@ -671,8 +1153,18 @@ def witness_verdict(label, res, need_device=True):
             % (label, res["device"] - len(res["no_line"]) - len(refused), res["n"], progs or "none",
                ", and %d refused by their own arguments before opening it, as the software backend refuses them"
                % len(refused) if refused else "", res["identical"],
-               res["device"] - res["unreplayed"],
+               res["device"] - res["unreplayed"] - len(res.get("device_refused", [])),
                ", %d route line(s) by=absent against opt_in" % res["routed"] if res["routed"] else ""))
+    drivers, none, dref = res.get("drivers", []), res.get("opened_none", []), res.get("device_refused", [])
+    if dref:
+        text += ("; %d refused by the device by name, each forced onto a route it does not publish, which the "
+                 "software backend's run of it took (%s)" % (len(dref), short(dref[0], 160)))
+    if drivers:
+        text += "; %d driver(s) that open no device by design and printed no device line of their own (%s)" % (
+            len(drivers), "; ".join(sorted({x.split()[0] + " " + x[x.index("("):] for x in drivers})))
+    if none:
+        text += "; %d that opened none by their own arguments, as the software backend's run of them prints (%s)" % (
+            len(none), ", ".join(sorted(set(none))))
     for x in refused[:2]:
         detail.append("refused before the device: %s" % short(x, 300))
     for s in res["stderr"][:2]:
@@ -683,21 +1175,46 @@ def witness_verdict(label, res, need_device=True):
 STRACE = shutil.which("strace") if os.name != "nt" else None
 
 
-def run_witnessed(shadow, leg, cmd, env, log, errlog=None):
+def run_witnessed(shadow, leg, cmd, env, log, errlog=None, standin=None):
     """A leg's command, its stdout to log and its stderr with it unless
     errlog names a file of its own. Where strace is installed the command
     runs under it, every execve of every process recorded (seccomp-bpf, so
     nothing else stops), so that a process that ran a witnessed program
-    without its witness cannot pass unseen (bypassed(), below)."""
-    d = shadow.start(leg)
+    without its witness cannot pass unseen (bypassed(), below).
+
+    With standin (a control only), the first process of that program runs
+    the software backend (Shadow.start()), and once its record is kept the
+    rest of the leg is stopped: the verdict is the witness's, and the GPU
+    time the leg's other processes would take buys nothing more."""
+    d = shadow.start(leg, standin)
     t0 = time.time()
-    if STRACE:
+    if STRACE and not standin:
         cmd = [STRACE, "-f", "-qq", "--seccomp-bpf", "-e", "trace=execve", "-e", "signal=none",
                "-o", os.path.join(d, "execve.strace")] + cmd
     with open(log, "w") as f, open(errlog or os.devnull, "w") as g:
-        p = subprocess.run(cmd, stdout=f, stderr=g if errlog else subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                           env=env, cwd=root)
-    return p.returncode, time.time() - t0, d
+        p = subprocess.Popen(cmd, stdout=f, stderr=g if errlog else subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                             env=env, cwd=root, start_new_session=bool(standin))
+        while standin:
+            try:
+                rc = p.wait(timeout=2)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+            if os.path.exists(os.path.join(d, "standin.claimed")) and any(
+                    json.load(open(os.path.join(d, n))).get("standin") for n in os.listdir(d) if n.endswith(".json")):
+                os.killpg(p.pid, signal.SIGTERM)
+                try:
+                    p.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL)
+                    p.wait()
+                with open(log, "a") as h:
+                    h.write("\ncheck_gpu: the stand-in's record is kept; the rest of this leg was stopped\n")
+                break
+        rc = p.wait()
+    if standin:
+        os.remove(os.path.join(shadow.dir, ".standin"))
+    return rc, time.time() - t0, d
 
 
 def bypassed(d, shadow):
@@ -1185,8 +1702,27 @@ def seam_form(shadow, work, art, probe_line, unpublished, env_dev, env_sw, real,
 
 # ---------------------------------------------------------------- 4. the legs
 
+def recipe_lines(text, target):
+    """A target's recipe, each command whole: its tab-led lines, a line that
+    ends in a backslash joined to the next."""
+    m = re.search(r"^%s:[^\n]*\n((?:\t[^\n]*\n)+)" % re.escape(target), text, re.M)
+    if not m:
+        return None
+    out, cur = [], ""
+    for line in m.group(1).splitlines():
+        line = line[1:]
+        cur = (cur + " " + line.strip()) if cur else line
+        if cur.endswith("\\"):
+            cur = cur[:-1].rstrip()
+            continue
+        out.append(cur)
+        cur = ""
+    return out
+
+
 def makefile_legs():
-    """{(tier, leg): command} from the Makefile's quick tiers."""
+    """{(tier, leg): command} from the Makefile's quick tiers; and for each
+    Python leg, ("python", leg): every command of the recipes it runs."""
     with open(os.path.join(root, "Makefile")) as f:
         text = f.read()
     legs = {}
@@ -1198,7 +1734,532 @@ def makefile_legs():
             g = re.match(r"\t\$\(GATE_CACHE\) --leg (\S+) --mode \S+ .*? -- (.*)$", line)
             if g:
                 legs[(tier, g.group(1))] = g.group(2)
+    for leg, targets in PY_LEGS.items():
+        cmds = []
+        for t in targets:
+            got = recipe_lines(text, t)
+            if not got:
+                raise Refused("the Makefile has no %s recipe for the leg %s" % (t, leg))
+            cmds += [(t, c) for c in got]
+        legs[("python", leg)] = cmds
     return legs
+
+
+def shlib_name():
+    """The Python shared library's name, as the Makefile's SHLIB names it."""
+    if os.name == "nt":
+        return "libcft_ias15.dll"
+    return "libcft_ias15.dylib" if platform.system() == "Darwin" else "libcft_ias15.so"
+
+
+def expand_py(cmd, build):
+    """A Python recipe's command, its words: $(PYTHON) this interpreter, and
+    '$(SHLIB_PATH)' the build's own shared library (not the shadow's: Python
+    loads it in-process)."""
+    words = []
+    for w in cmd.split():
+        w = w.strip("'\"")
+        w = w.replace("$(PYTHON)", sys.executable).replace("$(SHLIB_PATH)", os.path.join(build, shlib_name()))
+        if "$(" in w:
+            raise Refused("the Python leg's command has a variable this driver does not expand: %s" % cmd)
+        words.append(w)
+    return words
+
+
+# ---------------------------------------------------------------- 4b. Python
+#
+# Python's engine is the shared library inside the interpreter, so there is
+# no program to put a witness in place of. Each recipe command runs twice,
+# with the device's environment and with the software backend's, and every
+# Python process either run starts - the command's own, and the processes it
+# starts, a format's checkpoint and the engine's refusals each in a process
+# of its own (python/example_equivalence.py) - goes through PY_SITE, put
+# first on PYTHONPATH as sitecustomize. It records the process's arguments
+# and what its environment pointed it at; takes fd 2 into a file of its own,
+# so that its libcft's device line is its own and no parent that re-emits a
+# child's stderr can show the child's line as its own (the device lines are
+# kept there, and the rest handed on at exit); and at exit reads the engine's
+# count of library calls, cft_ias15_library_calls(), from the library the
+# process loaded. So each process is held: a process the leg pointed at the
+# device that computed (calls above 0) printed the probe's device line; a
+# process pointed elsewhere computed nothing (the engine's refusals, which
+# their parent points at a missing artifact or at none: counted apart, by
+# name); a process that computed while pointed elsewhere is a STAND-IN. The
+# two runs: the same processes, each with the same count of calls, the
+# command's stdout byte for byte, its rc. Python's -I ignores PYTHONPATH,
+# and none of these runs uses it.
+PY_SITE = r'''# check_gpu's witness for a Python process: tools/check_gpu.py writes this
+# file as sitecustomize.py into its work directory, first on PYTHONPATH. It
+# shadows the interpreter's own sitecustomize, if it has one.
+import os as _os
+if _os.environ.get("CHECK_GPU_PYWITNESS") and _os.path.isdir(_os.environ["CHECK_GPU_PYWITNESS"]):
+    def _witness(d):
+        import atexit, json, sys, time
+        tag = "py-%d-%d" % (_os.getpid(), time.time_ns())
+        argv = list(getattr(sys, "orig_argv", None) or sys.argv)
+        # a stand-in, for a control only: the first process whose arguments
+        # hold this text runs the software backend
+        standin = False
+        want = _os.environ.get("CHECK_GPU_PYSTANDIN", "")
+        if want and want in " ".join(argv):
+            try:
+                _os.close(_os.open(_os.path.join(d, "standin.claimed"), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY))
+                standin = True
+                _os.environ["CFT_REBOUND_ARTIFACT"] = ""
+            except OSError:
+                pass
+        rec = {"pid": _os.getpid(), "ppid": _os.getppid(), "argv": argv, "cwd": _os.getcwd(),
+               "artifact": _os.environ.get("CFT_REBOUND_ARTIFACT", ""), "hip_info": _os.environ.get("CFT_HIP_INFO"),
+               "standin": standin, "started": time.time()}
+
+        def put(name, obj):
+            with open(_os.path.join(d, name + ".tmp"), "w") as f:
+                json.dump(obj, f)
+            _os.replace(_os.path.join(d, name + ".tmp"), _os.path.join(d, name))
+        put(tag + ".start.json", rec)
+        errp = _os.path.join(d, tag + ".err")
+        orig = _os.dup(2)
+        fd = _os.open(errp, _os.O_WRONLY | _os.O_CREAT | _os.O_TRUNC, 0o644)
+        _os.dup2(fd, 2)
+        _os.close(fd)
+
+        def end():
+            for s in (sys.stdout, sys.stderr):
+                try:
+                    s.flush()
+                except Exception:
+                    pass
+            calls, lib = 0, None                # no library loaded: no engine, no calls
+            try:
+                import ctypes
+                if _os.name == "nt":            # a desktop dry run: the loaded DLL by its name
+                    ctypes.windll.kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+                    h = ctypes.windll.kernel32.GetModuleHandleW("libcft_ias15.dll")
+                    dll = ctypes.CDLL("libcft_ias15.dll", handle=h) if h else None
+                    lib = "libcft_ias15.dll" if h else None
+                else:
+                    with open("/proc/self/maps") as m:
+                        paths = sorted({l.split(None, 5)[5].strip() for l in m if len(l.split(None, 5)) == 6})
+                    lib = next((p for p in paths if _os.path.basename(p).startswith("libcft_ias15")), None)
+                    dll = ctypes.CDLL(lib) if lib else None
+                if dll is not None:
+                    f = dll.cft_ias15_library_calls
+                    f.restype = ctypes.c_ulonglong
+                    calls = int(f())
+            except Exception as e:
+                calls = "unread: %s" % e
+            rec["library"] = lib
+            _os.dup2(orig, 2)
+            _os.close(orig)
+            with open(errp, "rb") as f:
+                kept = b"".join(l for l in f.read().splitlines(True) if not l.startswith(b"cft hip: "))
+            while kept:
+                kept = kept[_os.write(2, kept):]
+            rec.update({"ended": time.time(), "calls": calls})
+            put(tag + ".json", rec)
+        atexit.register(end)
+    _witness(_os.environ["CHECK_GPU_PYWITNESS"])
+    del _witness
+'''
+
+
+def py_records(d):
+    """Every Python process one run started, in the order they started."""
+    starts, ends = {}, {}
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        if n.endswith(".start.json"):
+            starts[n[:-len(".start.json")]] = json.load(open(os.path.join(d, n)))
+        elif n.endswith(".json"):
+            ends[n[:-len(".json")]] = json.load(open(os.path.join(d, n)))
+    out = []
+    for tag, s in starts.items():
+        e = ends.get(tag)
+        err = read(os.path.join(d, tag + ".err")) or ""
+        out.append(dict(s, tag=tag, ended=e is not None, calls=(e or {}).get("calls"),
+                        lines=[l for l in err.splitlines() if l.startswith(DEVICE_LINE)],
+                        what=" ".join(os.path.basename(a) if i == 0 else a for i, a in enumerate(s["argv"]))))
+    return sorted(out, key=lambda r: r["started"])
+
+
+def py_run(cmd, env, d, pysite, standin=None):
+    """One run of a Python recipe command through PY_SITE: rc, stdout,
+    stderr, seconds."""
+    os.makedirs(d, exist_ok=True)
+    env = dict(env, CHECK_GPU_PYWITNESS=d,
+               PYTHONPATH=os.pathsep.join([pysite] + [p for p in [env.get("PYTHONPATH")] if p]))
+    env.pop("CHECK_GPU_PYSTANDIN", None)
+    if standin:
+        env["CHECK_GPU_PYSTANDIN"] = standin
+    t0 = time.time()
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=env,
+                       cwd=root)
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace"), time.time() - t0
+
+
+def py_analyse(art, probe_line, dev, sw):
+    """One command's two runs, each (rc, stdout, stderr, records): (ok, text,
+    detail, facts)."""
+    rc, out, err, recs = dev
+    src, sout, serr, srecs = sw
+    detail, ok = [], True
+    on, apart, none, stand, noline, badline, crashed, unread = [], [], [], [], [], [], [], []
+    leg = {r["pid"] for r in recs if r["artifact"] == art}
+    for r in recs:
+        if not r["ended"]:
+            crashed.append(r["what"])
+            continue
+        if not isinstance(r["calls"], int):
+            unread.append("%s: %s" % (r["what"], r["calls"]))
+            continue
+        if r["artifact"] == art:
+            if r["calls"] > 0 and not r["lines"]:
+                noline.append(r["what"])
+            elif r["lines"] and any(l != probe_line for l in r["lines"]):
+                badline.append("%s: %s" % (r["what"], next(l for l in r["lines"] if l != probe_line)))
+            elif r["calls"] > 0 or r["lines"]:
+                on.append(r)
+            else:
+                none.append(r["what"])
+        elif r["calls"] > 0:
+            stand.append("%s (CFT_REBOUND_ARTIFACT=%r, %d library calls)" % (r["what"], r["artifact"], r["calls"]))
+        elif r["ppid"] in leg:
+            apart.append("%s (CFT_REBOUND_ARTIFACT=%r)" % (r["what"], short(r["artifact"], 40)))
+        else:
+            stand.append("%s (CFT_REBOUND_ARTIFACT=%r, started by no process of the leg pointed at the device)"
+                         % (r["what"], r["artifact"]))
+    for bad, text in ((crashed, "ended without its exit record (killed, or it crashed)"),
+                      (unread, "whose library calls could not be read"),
+                      (stand, "STAND-IN(S): computed while pointed at no device or another"),
+                      (noline, "computed on the device's environment and printed no device line"),
+                      (badline, "printed a device line that is not the probe's")):
+        if bad:
+            ok = False
+            detail.append("%d process(es) %s: %s" % (len(bad), text, short(bad[0], 300)))
+    # (a command whose processes open no engine, check_exports' among them,
+    # has none on the device; the leg as a whole must have some: python_leg())
+    # the same processes in software, each with the same count of calls
+    key = lambda r: tuple(r["argv"][1:])                     # the interpreter's own path aside
+    dc, sc = {}, {}
+    for r in recs:
+        dc.setdefault(key(r), []).append(r["calls"])
+    for r in srecs:
+        sc.setdefault(key(r), []).append(r["calls"])
+    if sorted(dc) != sorted(sc) or any(len(dc[k]) != len(sc[k]) for k in dc):
+        ok = False
+        detail.append("the two runs started different Python processes: %s"
+                      % short("; ".join("%s x%d/%d" % (" ".join(k), len(dc.get(k, [])), len(sc.get(k, [])))
+                                        for k in sorted(set(dc) | set(sc))
+                                        if len(dc.get(k, [])) != len(sc.get(k, []))), 400))
+    else:
+        moved = ["%s: %s on the device, %s in software" % (" ".join(k), dc[k], sc[k]) for k in dc if dc[k] != sc[k]]
+        if moved:
+            ok = False
+            detail.append("%d process(es) made another count of library calls than the software backend's run of "
+                          "them: %s" % (len(moved), short(moved[0], 300)))
+    if rc != 0 or src != 0:
+        ok = False
+        detail.append("rc %d on the device, %d in software" % (rc, src))
+    fd = first_diff(out.splitlines(), sout.splitlines())
+    if fd:
+        ok = False
+        detail.append("stdout line %d: device %r, software %r" % (fd[0] + 1, short(fd[1], 160), short(fd[2], 160)))
+    fe = first_diff(norm_stderr(err), norm_stderr(serr))
+    if fe:
+        detail.append("note: stderr differs, line %d: device %r, software %r" % (fe[0] + 1, short(fe[1], 120),
+                                                                                 short(fe[2], 120)))
+    calls = sum(r["calls"] for r in on if isinstance(r["calls"], int))
+    text = ("%d Python process(es): %d on the device, a device line each and every line the probe's, %d library "
+            "calls among them; %d pointed elsewhere by the process that started them, which computed nothing%s%s; "
+            "the software backend's run the same %d process(es), call for call; stdout %s, %d lines"
+            % (len(recs), len(on), calls, len(apart), (" (%s)" % "; ".join(apart)) if apart else "",
+               "; %d that opened no engine (%s)" % (len(none), "; ".join(none)) if none else "", len(srecs),
+               "byte for byte the software backend's" if not fd else "NOT the software backend's",
+               len(out.splitlines())))
+    return ok, text, detail, {"calls": calls, "on": len(on)}
+
+
+def py_values(out):
+    """The value-bearing lines of a Python command's stdout, each with the
+    format it was computed at: the field table at the command's --format
+    (fp64 unless given), and each checkpoint line at the format it names."""
+    lines = out.splitlines()
+    fmt = "fp64"
+    got = []
+    for i, l in enumerate(lines):
+        m = re.match(r"^  configured through the library: (fp\d+)", l)
+        if m:
+            fmt = m.group(1)
+        hx = re.search(r"-?0x[0-9a-f]+(?:\.[0-9a-f]+)?p[-+]\d+", l)
+        if not hx:
+            continue
+        c = re.match(r"^\s*(?:ok  |FAIL) (fp\d+), ", l)
+        if c:
+            got.append((i, c.group(1)))
+        elif re.match(r"^(t|p\d+\.(?:x|y|z|vx|vy|vz))\s", l):
+            got.append((i, fmt))
+    return got
+
+
+def plant_hex(line, last=True):
+    """The line with one hex digit of its last (or first) hex value's
+    mantissa turned, and that value before and after; None when it has none."""
+    ms = list(re.finditer(r"(-?0x[0-9a-f]+(?:\.[0-9a-f]+)?)(p[-+]\d+)", line))
+    if not ms:
+        return None
+    m = ms[-1] if last else ms[0]
+    mant = m.group(1)
+    new = mant[:-1] + "%x" % (int(mant[-1], 16) ^ 1)
+    return line[:m.start(1)] + new + line[m.end(1):], m.group(0), new + m.group(2)
+
+
+def python_leg(leg, cmds, build, work, art, probe_line, env_dev, env_sw, standin=None):
+    """Python's leg: each command of its recipes, held as PY_SITE says; and,
+    from what the device's runs printed, the planted differences: at every
+    format a command's stdout carries values for, one hex digit on its first
+    and on its last value line, each in a copy, each caught by name."""
+    pysite = os.path.join(work, "pywitness")
+    os.makedirs(pysite, exist_ok=True)
+    with open(os.path.join(pysite, "sitecustomize.py"), "w") as f:
+        f.write(PY_SITE)
+    base = os.path.join(work, "witness", leg)
+    shutil.rmtree(base, ignore_errors=True)
+    t0 = time.time()
+    oks, texts, details, plants, total = True, [], [], [], {"calls": 0, "on": 0}
+    log = open(os.path.join(work, leg + ".log"), "w")
+    for k, (target, cmd) in enumerate(cmds):
+        words = expand_py(cmd, build)
+        dd, ds = os.path.join(base, "%d-dev" % k), os.path.join(base, "%d-sw" % k)
+        dev = py_run(words, env_dev, dd, pysite, standin)
+        sw = py_run(words, env_sw, ds, pysite)
+        for side, r in (("device", dev), ("software", sw)):
+            log.write("=== %s, %s run (rc %d, %.0f s): %s\n%s\n--- stderr\n%s\n" % (target, side, r[0], r[3],
+                                                                                 " ".join(words), r[1], r[2]))
+            # kept beside its processes' records, for --analyse
+            with open(os.path.join(base, "%d-%s.json" % (k, side[:3] if side == "device" else "sw")), "w") as f:
+                json.dump({"target": target, "words": words, "rc": r[0], "out": r[1], "err": r[2],
+                           "seconds": r[3]}, f)
+        dv, sv = dev[:3] + (py_records(dd),), sw[:3] + (py_records(ds),)
+        ok, text, detail, facts = py_analyse(art, probe_line, dv, sv)
+        oks &= ok
+        # the physics beside the bits: what the command itself concluded
+        said = [l.strip() for l in dev[1].splitlines() if re.match(r"^(IDENTICAL|DIFFERS|REFUSAL OK)", l.strip())]
+        resumes = len(re.findall(r"^\s*ok\s+fp\d+, [^:]*: saved at t = ", dev[1], re.M))
+        texts.append("%s (%s): %s; it said: %s; %d checkpoint resume(s) as they must be" % (
+            target, " ".join(w for w in words[1:2]), text, " / ".join(s[:90] for s in said) or "nothing", resumes))
+        details += ["%s: %s" % (target, x) for x in detail]
+        total["calls"] += facts["calls"]
+        total["on"] += facts["on"]
+        if py_plantable(ok, detail, facts) and not standin:
+            plants.append((target, dv, sv))
+    log.close()
+    if total["on"] == 0:
+        oks = False
+        details.append("no Python process of the leg ran on the device")
+    return oks, texts, details, plants, total, time.time() - t0
+
+
+def proc_format(prog, argv):
+    """The format a witnessed process ran at, from its arguments."""
+    if prog == "gate_real":
+        return next((a[2:] for a in argv if a in ("--fp64", "--fp128", "--fp256")), "fp64")
+    if prog == "check_dropin":
+        return "fp256" if "--wide256" in argv else "fp128" if "--wide" in argv else "fp64"
+    return next((argv[i + 1] for i in range(len(argv) - 1) if argv[i] == "--format"), "fp64")
+
+
+TOKEN = re.compile(r"(-?0x[0-9a-f]+(?:\.[0-9a-f]+)?)p[-+]\d+|\b([0-9a-f]{16})\b|(?<![\w.])(\d+)(?![\w.])")
+
+
+def plant_line(line):
+    """The line with one digit of its last value turned - a hex float's
+    mantissa, a 16-digit digest, or a decimal count, in that order of
+    preference - and the token before and after; None when it has none."""
+    ms = list(TOKEN.finditer(line))
+    for g in (1, 2, 3):
+        hit = [m for m in ms if m.group(g)]
+        if hit:
+            m = hit[-1]
+            s, e = m.start(g), m.end(g)
+            tok = line[s:e]
+            new = tok[:-1] + ("%x" % (int(tok[-1], 16) ^ 1) if g < 3 else str((int(tok[-1]) + 1) % 10))
+            return line[:s] + new + line[e:], tok, new
+    return None
+
+
+def plant_leg(leg, d, probe_line, unpublished):
+    """The planted differences of a leg (round 6, G1): at every format its
+    replayed processes ran at, one process's first and last value-bearing
+    lines of stdout, and, where it wrote archives, a byte in the first and in
+    the last of its wide fields, each planted alone into a copy of that
+    process's kept output. Each must be caught by name - its stdout line, or
+    the archive's field - by the same analyse() the leg's verdict came from,
+    and each edit must land exactly once."""
+    recs = []
+    for n in sorted(os.listdir(d)):
+        if n.endswith(".json"):
+            r = json.load(open(os.path.join(d, n)))
+            r["tag"] = n[:-5]
+            if r.get("artifact") and "sw_rc" in r and r["rc"] == 0:
+                recs.append(r)
+    recs.sort(key=lambda r: r["started"])
+    by = {}
+    for r in recs:
+        by.setdefault(proc_format(os.path.basename(r["real"]), r["argv"]), []).append(r)
+    caught, missed, where = 0, [], []
+    tmp = tempfile.mkdtemp(prefix="plant_", dir=os.path.dirname(d))
+    try:
+        for fmt in sorted(by):
+            done_lines = done_arch = False
+            for r in by[fmt]:
+                if done_lines and done_arch:
+                    break
+                prog = os.path.basename(r["real"])
+                out = (read(os.path.join(d, r["tag"] + ".dev.out")) or "").splitlines()
+                rows = [i for i, l in enumerate(out) if not l.startswith("#") and plant_line(l)]
+                arch = [] if done_arch else [a for a in archives_of(d, r) if a[1] and a[2]]
+                if (done_lines or len(rows) < 1) and not arch:
+                    continue
+
+                def trial(edit, want):
+                    shutil.rmtree(tmp, ignore_errors=True)
+                    os.makedirs(tmp)
+                    for n in os.listdir(d):
+                        if n.startswith(r["tag"] + "."):
+                            shutil.copy(os.path.join(d, n), os.path.join(tmp, n))
+                    edit()
+                    res = analyse(tmp, probe_line, unpublished)
+                    return len(res["differ"]) == 1 and want in res["differ"][0], res["differ"][:1]
+                if not done_lines and rows:
+                    for i in sorted({rows[0], rows[-1]}):
+                        got = plant_line(out[i])
+                        new = out[:i] + [got[0]] + out[i + 1:]
+                        if sum(1 for a, b in zip(out, new) if a != b) != 1:
+                            missed.append("%s %s line %d: the plant did not land exactly once" % (fmt, prog, i + 1))
+                            continue
+
+                        def edit(new=new):
+                            with open(os.path.join(tmp, r["tag"] + ".dev.out"), "w", newline="\n") as f:
+                                f.write("\n".join(new) + "\n")
+                        ok, said = trial(edit, "stdout line %d," % (i + 1))
+                        if ok:
+                            caught += 1
+                            where.append("%s: %s stdout line %d (%s to %s)" % (fmt, prog, i + 1, got[1], got[2]))
+                        else:
+                            missed.append("%s: %s stdout line %d (%s to %s): %s" % (fmt, prog, i + 1, got[1], got[2],
+                                                                                   said or "NOT caught"))
+                    done_lines = True
+                if arch:
+                    label, x, _ = arch[0]
+                    # the wide state's own arrays, by what the archive says of
+                    # itself: each cft_ field of cft_n_elem elements of the
+                    # format's width (not the scalars, not the high-water family)
+                    af = archive_fields(x)
+                    ne = [struct.unpack_from("<Q", dt)[0] for s, nm, dt in af if nm.endswith(".cft_n_elem") and len(dt) == 8]
+                    wd = [CFT_WIDTH.get(struct.unpack_from("<i", dt)[0], 0) for s, nm, dt in af
+                          if nm.endswith(".cft_format") and len(dt) >= 4]
+                    whole = ne[-1] * wd[-1] if ne and wd else -1
+                    fields = [(k, s, nm, dt) for k, (s, nm, dt) in enumerate(af) if ".cft_" in nm and len(dt) == whole]
+                    if not fields:
+                        continue
+                    name = archive_file(r, label)
+                    for k, s, nm, dt in {fields[0][0]: fields[0], fields[-1][0]: fields[-1]}.values():
+                        pos = field_offset(x, k) + len(dt) - 1
+                        planted = bytearray(x)
+                        planted[pos] ^= 1
+                        if sum(1 for a, b in zip(planted, x) if a != b) != 1:
+                            missed.append("%s %s %s: the plant did not land exactly once" % (fmt, label, nm))
+                            continue
+
+                        def edit(planted=planted):
+                            with open(os.path.join(tmp, name), "wb") as f:
+                                f.write(bytes(planted))
+                        ok, said = trial(edit, "field %s, byte %d" % (nm, len(dt) - 1))
+                        if ok:
+                            caught += 1
+                            where.append("%s: %s, snapshot %d, field %s, its last byte" % (fmt, label, s, nm))
+                        else:
+                            missed.append("%s: %s, field %s: %s" % (fmt, label, nm, said or "NOT caught"))
+                    done_arch = True
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    planted = sorted({w.split(":")[0] for w in where})
+    bare = [f for f in sorted(by) if f not in planted]
+    verdict(caught > 0 and not missed,
+            "%s: the planted differences, each alone in a copy of what the leg kept: %d of %d caught by name, at %s "
+            "(%s)%s" % (leg, caught, caught + len(missed), ", ".join(planted) or "no format", "; ".join(where) or "none",
+                        "; at %s its replayed processes printed no value to plant" % ", ".join(bare) if bare else ""),
+            missed)
+
+
+def archive_file(r, label):
+    """The kept file of the device's archive a label of archives_of() names."""
+    m = re.match(r"^its working directory's (\S+)$", label)
+    if m:
+        return r["tag"] + ".dev-cwd-" + m.group(1)
+    m = re.match(r"^its (\S+) archive (\d+)$", label)
+    if m:
+        return "%s.dev%s.%s" % (r["tag"], m.group(1), m.group(2))
+    return r["tag"] + ".dev" + re.match(r"^its (\S+) archive$", label).group(1)
+
+
+def field_offset(b, k):
+    """Where the data of archive_fields(b)[k] begins in b."""
+    i, n = 64, 1
+    while i < len(b):
+        size_name, size_data = struct.unpack_from("<QQ", b, i)
+        name = b[i + 16:i + 16 + size_name].split(b"\0")[0]
+        if n == k:
+            return i + 16 + size_name
+        i += 16 + size_name + size_data
+        n += 1
+        if name == b"end":
+            if n == k:
+                return i
+            i += 12
+            n += 1
+    raise ValueError("no field %d" % k)
+
+
+def py_plantable(ok, detail, facts):
+    """Whether a command's planted differences mean something: some process
+    of it ran on the device, and its stdout is the software backend's byte
+    for byte, so that a plant is the only line that differs. A command that
+    fails for another cause alone is planted too, since the plant must still
+    be named by its line: check-python on a HIP build at a6f7b2f, whose rc
+    is 1 on both backends for a phrase its refusal case wants (round 6)."""
+    return ok or (facts["on"] > 0 and not any(x.startswith("stdout line ") for x in detail))
+
+
+def python_plants(art, probe_line, plants):
+    """The planted differences of the Python leg: at every format a
+    command printed values for, its first and its last value line, each
+    planted alone in a copy of the device run's stdout, each of which
+    py_analyse() - the leg's own verdict - must FAIL naming its line. plants:
+    [(target, the device run, the software run)], each run (rc, stdout,
+    stderr, records)."""
+    caught, missed, formats, where = 0, [], set(), []
+    for target, dv, sv in plants:
+        chosen = {}
+        for i, fmt in py_values(dv[1]):
+            chosen.setdefault(fmt, []).append(i)
+        for fmt, rows in sorted(chosen.items()):
+            for i in sorted({rows[0], rows[-1]}):
+                lines = dv[1].splitlines()
+                got = plant_hex(lines[i])
+                planted = lines[:i] + [got[0]] + lines[i + 1:]
+                # the edit lands exactly once: one line differs, by one value
+                if sum(1 for a, b in zip(lines, planted) if a != b) != 1 or len(planted) != len(lines):
+                    missed.append("%s %s line %d: the plant did not land exactly once" % (target, fmt, i + 1))
+                    continue
+                ok, _, detail, _ = py_analyse(art, probe_line, (dv[0], "\n".join(planted) + "\n", dv[2], dv[3]), sv)
+                if not ok and any(x.startswith("stdout line %d:" % (i + 1)) for x in detail):
+                    caught += 1
+                    formats.add(fmt)
+                    where.append("%s %s line %d (%s to %s)" % (target, fmt, i + 1, got[1], got[2]))
+                else:
+                    missed.append("%s %s line %d (%s to %s): NOT caught (%s)" % (target, fmt, i + 1, got[1], got[2],
+                                                                               "passed" if ok else detail[:1]))
+    return caught, missed, sorted(formats), where
 
 
 def expand(cmd, shadow_dir):
@@ -1219,12 +2280,52 @@ def leg_result(text):
         return m[-1] == "PASS", oks, fails, re.findall(r"^RESULT: .*$", text, re.M)[-1]
     if "check_dropin: every case passed" in text:
         return True, oks, fails, "check_dropin: every case passed"
-    # the C gates' and check_archive's own last words
-    g = re.findall(r"^(check_dropin: \d+ FAILURES|check_dropin --wide: (?:passed|\d+ FAILURES)|gate_real: (?:PASS|FAIL)"
-                   r"|gate_subprocess: (?:PASS|\d+ FAILURES)|check_archive: (?:all archive gates pass|FAIL.*))$", text, re.M)
+    # the C gates' and check_archive's own last words; check_dropin --wide256
+    # is R3's (round 6), and its line went unread until G1 (R3 and VR3, READ)
+    g = re.findall(r"^(check_dropin: \d+ FAILURES|check_dropin --wide(?:256)?: (?:passed|\d+ FAILURES)"
+                   r"|gate_real: (?:PASS|FAIL)|gate_subprocess: (?:PASS|\d+ FAILURES)"
+                   r"|check_archive: (?:all archive gates pass|FAIL.*))$", text, re.M)
     if g:
         return g[-1].endswith(("PASS", "passed", "pass")), oks, fails, g[-1]
     return False, oks, fails, "no RESULT line"
+
+
+def reader_control():
+    """The verdict reader against every last line the C gates and
+    check_archive can print, read from their sources rather than typed: each
+    pass line must read PASS and each failure line FAIL. And the brief's own
+    plant (round 6, G1), "check_dropin --wide256: 1 FAILURES", must read as a
+    failure: the line R3's leg prints when it fails, which this reader did not
+    know until round 6 (R3 and VR3, READ), so that the leg's pass line read as
+    "no RESULT line"."""
+    lines = []
+    for src in ("tools/check_dropin.c", "tests/gate_subprocess.c"):
+        text = read(os.path.join(root, src)) or ""
+        for fmt in re.findall(r'printf\("((?:check_dropin|gate_subprocess)[^"\n]*?: [^"\n]*?)\\n"', text):
+            if "%d" in fmt and "FAILURES" in fmt:
+                lines.append((fmt.replace("%d", "1"), False))
+            elif "%" not in fmt and re.search(r": (passed|every case passed|PASS)$", fmt):
+                lines.append((fmt, True))
+    gr = read(os.path.join(root, "tests", "gate_real.c")) or ""
+    if re.search(r'printf\("gate_real: %s\\n", ok \? "PASS" : "FAIL"\)', gr):
+        lines += [("gate_real: PASS", True), ("gate_real: FAIL", False)]
+    ca = read(os.path.join(root, "tools", "check_archive.py")) or ""
+    lines += [(m, not m.endswith("- ")) for m in re.findall(r'print\("(check_archive: [^"]*)"', ca)]
+    lines = list(dict.fromkeys((l + "x" if l.endswith("- ") else l, ok) for l, ok in lines))
+    lines.append(("check_dropin --wide256: 1 FAILURES", False))
+    wrong = []
+    for line, want in lines:
+        got, _, _, said = leg_result(line + "\n")
+        if got != want or said != line:
+            wrong.append("%r read %s (%s), where it must read %s" % (line, "PASS" if got else "FAIL", said,
+                                                                     "PASS" if want else "FAIL"))
+    forms = sorted({re.sub(r"\b1\b", "N", l) for l, _ in lines})
+    verdict(not wrong and len(lines) > 8 and any(l == "check_dropin --wide256: passed" for l, _ in lines),
+            "the verdict reader (control r): %d last lines the gates can print, read from their sources, each read as "
+            "it must be - %d pass and %d failure lines, among them the planted \"check_dropin --wide256: 1 FAILURES\", "
+            "read as a failure, and \"check_dropin --wide256: passed\", read as a pass (%s)"
+            % (len(lines), sum(1 for _, ok in lines if ok), sum(1 for _, ok in lines if not ok), "; ".join(forms)),
+            wrong)
 
 
 def reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev):
@@ -1237,7 +2338,14 @@ def reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev):
         if not key:
             print("  %s: NOT RUN, no such leg in the Makefile's check-quick or check-light" % leg)
             continue
-        cmd = expand(legs[key], shadow.dir)
+        if key[0] == "python":
+            print("  %s: NOT RUN, a Python leg has no program for the witness to stand in for; it is a leg" % leg)
+            continue
+        try:
+            cmd = expand(legs[key], shadow.dir)
+        except Refused as e:
+            print("  %s: NOT RUN through the witness: %s" % (leg, e))
+            continue
         if cmd[0].startswith(shadow.dir) and not os.path.exists(cmd[0]):
             print("  %s: NOT RUN, %s is not built here (make HIP=1 archive)" % (leg, os.path.basename(cmd[0])))
             continue
@@ -1252,6 +2360,11 @@ def reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev):
                         for p, (n, k, e) in sorted(res["per_prog"].items())) or "no witnessed process"
         print("  reach %s: rc %d, %s, %d ok, %d FAIL, %dm%02ds; %s"
               % (leg, rc, result, oks, len(fails), int(secs) // 60, int(secs) % 60, per))
+        wok, wtext, wdetail = witness_verdict("       the witness would say", res)
+        print(wtext + ("" if wok else " - and it would FAIL the leg"))
+        for x in wdetail[:3]:
+            print("         %s" % short(x, 300))
+        print("       physics: %s" % physics_text(res))
         for f in fails[:4]:
             print("       leg FAIL: %s" % short(f, 300))
         for s in res["software"][:2]:
@@ -1269,6 +2382,7 @@ def reanalyse(d):
     leg = os.path.basename(d.rstrip("/"))
     work = os.path.dirname(os.path.dirname(d.rstrip("/")))
     counts, unpublished = {}, set()
+    pyruns = sorted(n for n in os.listdir(d) if re.match(r"^\d+-(dev|sw)\.json$", n))
     for name in os.listdir(d):
         if name.endswith(".dev.err"):
             for l in (read(os.path.join(d, name)) or "").splitlines():
@@ -1276,10 +2390,37 @@ def reanalyse(d):
                     counts[l] = counts.get(l, 0) + 1
         elif name.endswith(".dev.out"):
             unpublished.update(re.findall(r"^# route (\w+)=\w+ by=absent ", read(os.path.join(d, name)) or "", re.M))
+        elif re.match(r"^\d+-dev$", name):
+            for n in os.listdir(os.path.join(d, name)):
+                if n.endswith(".err"):
+                    for l in (read(os.path.join(d, name, n)) or "").splitlines():
+                        if l.startswith(DEVICE_LINE):
+                            counts[l] = counts.get(l, 0) + 1
     probe_line = max(counts, key=counts.get) if counts else ""
     print("check_gpu --analyse %s: leg %s, the device line its processes share (%d of %d lines): %s; routes absent "
           "on it: %s" % (d, leg, counts.get(probe_line, 0), sum(counts.values()), probe_line or "NONE",
                          ", ".join(sorted(unpublished)) or "none"))
+    if pyruns:
+        # a Python leg (4b): each command's two runs, and its plants
+        art = probe_line[len(DEVICE_LINE):].split(" = ")[0] if probe_line else ART[0]
+        plants, ok, on = [], True, 0
+        for k in sorted({int(n.split("-")[0]) for n in pyruns}):
+            dv = json.load(open(os.path.join(d, "%d-dev.json" % k)))
+            sv = json.load(open(os.path.join(d, "%d-sw.json" % k)))
+            dr = (dv["rc"], dv["out"], dv["err"], py_records(os.path.join(d, "%d-dev" % k)))
+            sr = (sv["rc"], sv["out"], sv["err"], py_records(os.path.join(d, "%d-sw" % k)))
+            good, text, detail, facts = py_analyse(art, probe_line, dr, sr)
+            ok &= good
+            on += facts["on"]
+            verdict(good, "%s, re-read, %s (%s): %s" % (leg, dv["target"], " ".join(dv["words"][1:2]), text), detail)
+            if py_plantable(good, detail, facts):
+                plants.append((dv["target"], dr, sr))
+        verdict(on > 0, "%s, re-read: %d Python process(es) of the leg on the device" % (leg, on))
+        caught, missed, fmts, where = python_plants(art, probe_line, plants)
+        verdict(caught > 0 and not missed, "%s, re-read: the planted differences, %d of %d caught by name, at %s (%s)"
+                % (leg, caught, caught + len(missed), ", ".join(fmts) or "no format", "; ".join(where)), missed)
+        print("RESULT: %s" % ("FAIL" if FAILS else "PASS"))
+        return 1 if FAILS else 0
     text = read(os.path.join(work, leg + ".log")) or ""
     passed, oks, fails, result = leg_result(text)
     res = analyse(d, probe_line, sorted(unpublished))
@@ -1287,8 +2428,10 @@ def reanalyse(d):
     ok = passed and not fails and wok
     verdict(ok, "%s, re-read: %s, %d ok, %d FAIL; %s" % (leg, result, oks, len(fails), wtext),
             ["leg FAIL: %s" % short(f, 300) for f in fails[:5]] + wdetail + ["physics: %s" % physics_text(res)])
-    print("RESULT: %s" % ("PASS" if ok else "FAIL"))
-    return 0 if ok else 1
+    if ok and leg in NEW_LEGS:
+        plant_leg(leg, d, probe_line, sorted(unpublished))
+    print("RESULT: %s" % ("FAIL" if FAILS else "PASS"))
+    return 1 if FAILS else 0
 
 
 def main():
@@ -1312,7 +2455,14 @@ def main():
                     "reported by whether it opened the device; a survey, never a verdict")
     ap.add_argument("--analyse", default="", help="re-read a kept witness directory, <work>/witness/<leg>, and "
                     "print that leg's verdict again from what it kept; runs nothing and opens no device")
+    ap.add_argument("--standin", default="", help="a control, with --legs: 'PROG [WORD ...]', the first process of "
+                    "PROG whose arguments hold every WORD runs the software backend while the leg points at the "
+                    "device, and the leg must FAIL naming it ('python TEXT' for the Python leg: the first Python "
+                    "process whose arguments hold TEXT). The leg stops once that process's record is kept")
     args = ap.parse_args()
+    if args.standin and not args.legs:
+        print("REFUSED: --standin is a control of the legs --legs names")
+        return 2
     if args.analyse:
         return reanalyse(os.path.abspath(args.analyse))
     build = os.path.abspath(args.build)
@@ -1332,8 +2482,21 @@ def main():
         if unknown:
             raise Refused("no such leg: %s; the legs are %s" % (", ".join(unknown), ", ".join(names)))
         chosen = [(t, l) for t, l in GPU_LEGS if (not want or l in want) and l not in skip and not args.no_legs]
+        # Every leg left out prints itself by name (CLAUDE.md: "every skip
+        # prints itself by name"): each --skip leg where the legs are listed
+        # and in the closing summary beside the legs that ran, and RESULT
+        # says how many; the legs --legs or --no-legs leave out, in a note.
+        unasked = [l for t, l in GPU_LEGS if l not in skip and ((want and l not in want) or args.no_legs)]
+        why_unasked = "--no-legs" if args.no_legs else "--legs names a subset"
         if args.list:
-            for tier, leg in chosen:
+            for tier, leg in GPU_LEGS:
+                if leg in skip or leg in unasked:
+                    print("  %s (%s): NOT RUN (%s)" % (leg, tier, "--skip" if leg in skip else why_unasked))
+                    continue
+                if tier == "python":
+                    for target, cmd in legs[(tier, leg)]:
+                        print("  %s (%s): %s" % (leg, target, " ".join(expand_py(cmd, build))))
+                    continue
                 print("  %s (%s): %s" % (leg, tier, " ".join(expand(legs[(tier, leg)], "<shadow>"))))
             return 0
         print("  host %s, %s %s; Python %s" % (socket.gethostname(), platform.system(), platform.release(),
@@ -1402,6 +2565,9 @@ def main():
     print("  work: %s; every witnessed program's kept output is under %s" % (work, shadow.legs))
 
     t_start = time.time()
+    # the verdict reader, held to every last line the gates can print
+    # (control r); it opens nothing, and runs before any leg is read by it
+    reader_control()
     if args.reach:
         return reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev)
     if args.parts is None:
@@ -1423,10 +2589,57 @@ def main():
         print("  note: NOT RUN: %s (%s)" % (", ".join(skipped), "--parts" if args.parts is not None
                                              else "--legs names a subset"))
 
-    if chosen:
-        print("4. the legs, each in its quick form, as the Makefile runs it, on %s through the witness" % art)
+    if chosen or skip:
+        print("4. the legs, each in its quick form, as the Makefile runs it, on %s through the witness%s"
+              % (art, "; CONTROL s: each with a STAND-IN, %r, which must FAIL it by name" % args.standin
+                 if args.standin else ""))
+    if unasked:
+        print("  note: NOT RUN (%s): %d leg(s), %s" % (why_unasked, len(unasked), ", ".join(unasked)))
     summary = []
-    for tier, leg in chosen:
+    for tier, leg in [(t, l) for t, l in GPU_LEGS if (t, l) in chosen or l in skip]:
+        if leg in skip:
+            print("  %s: NOT RUN (--skip)" % leg)
+            summary.append((leg, None, 0))
+            continue
+        if tier == "python":
+            print("  ... %s: %s, from %s" % (leg, "; ".join(" ".join(expand_py(c, build)[1:])
+                                                            for _, c in legs[(tier, leg)]), time.strftime("%H:%M:%S")))
+            sys.stdout.flush()
+            so = os.path.join(build, shlib_name())
+            pre = subprocess.run([sys.executable, "-c", "import rebound; print(rebound.__version__, rebound.__file__)"],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env_sw)
+            if not os.path.isfile(so) or pre.returncode:
+                verdict(False, "%s: %s" % (leg, "%s is not built: make HIP=1 python-lib" % so if not os.path.isfile(so)
+                                           else "no rebound module this interpreter imports: %s"
+                                           % short(pre.stderr, 200)))
+                summary.append((leg, False, 0))
+                continue
+            pstand = args.standin[len("python "):] if args.standin.startswith("python ") else None
+            if args.standin and not pstand:
+                verdict(False, "%s: --standin for the Python leg is 'python TEXT'" % leg)
+                continue
+            ok, texts, details, plants, total, secs = python_leg(leg, legs[(tier, leg)], build, work, art, probe_line,
+                                                                 env_dev, env_sw, pstand)
+            if pstand:
+                caught = not ok and any("STAND-IN" in x for x in details)
+                verdict(caught, "control s, %s: the first Python process whose arguments hold %r run on the software "
+                                "backend while the leg pointed at the device: %s" % (
+                                    leg, pstand, "caught by name" if caught else "NOT CAUGHT"),
+                        [x for x in details if "STAND-IN" in x][:2] or details[:3])
+                summary.append((leg, caught, secs))
+                continue
+            verdict(ok, "%s (the recipes check-python and check-python-control; rebound %s): %dm%02ds; %s"
+                    % (leg, pre.stdout.split()[0], int(secs) // 60, int(secs) % 60, " | ".join(texts)),
+                    details + ["device: %s" % probe_line])
+            summary.append((leg, ok, secs))
+            if ok or plants:
+                caught, missed, fmts, where = python_plants(art, probe_line, plants)
+                verdict(caught > 0 and not missed,
+                        "%s: the planted differences, a hex digit of a value line, each alone in a copy of a command's "
+                        "stdout on the device, each FAILing the leg's own verdict by its line: %d of %d caught, at %s "
+                        "(%s)" % (leg, caught, caught + len(missed), ", ".join(fmts) or "no format", "; ".join(where)),
+                        missed)
+            continue
         cmd = expand(legs[(tier, leg)], shadow.dir)
         log = os.path.join(work, leg + ".log")
         print("  ... %s: %s (log %s), from %s" % (leg, " ".join(cmd[1:] if cmd[0] == sys.executable else cmd), log,
@@ -1434,11 +2647,21 @@ def main():
         sys.stdout.flush()
         # stderr apart: two streams into one file can cut a line, and a line
         # cut is a verdict line not counted (measured: 169 ok of check_dropin's 170)
-        rc, secs, d = run_witnessed(shadow, leg, cmd, env_dev, log, log + ".err")
+        rc, secs, d = run_witnessed(shadow, leg, cmd, env_dev, log, log + ".err", args.standin or None)
         text = read(log) or ""
         passed, oks, fails, result = leg_result(text)
         res = analyse(d, probe_line, unpublished)
         wok, wtext, wdetail = witness_verdict("witness", res)
+        if args.standin:
+            prog = args.standin.split()[0]
+            caught = not wok and len(res["software"]) == 1 and res["software"][0].split()[0] == prog
+            verdict(caught, "control s, %s: the first %s process whose arguments hold %r run on the software backend "
+                            "while the leg pointed at the device: %s; %s" % (
+                                leg, prog, " ".join(args.standin.split()[1:]),
+                                "caught by name" if caught else "NOT CAUGHT", wtext),
+                    [x for x in wdetail if "STAND-IN" in x] or wdetail[:3])
+            summary.append((leg, caught, secs))
+            continue
         bp = bypassed(d, shadow)
         if bp is None:
             wtext += "; execs not traced (no strace on this host)"
@@ -1456,13 +2679,21 @@ def main():
                  + ["physics: %s" % physics_text(res)]
                  + ["device: %s" % l for l in sorted(res["lines"])]))
         summary.append((leg, ok, secs))
+        if ok and leg in NEW_LEGS:
+            plant_leg(leg, d, probe_line, unpublished)
 
     print()
-    print("check_gpu: %d ok, %d FAIL, in %dm%02ds on %s" % (OKS[0], len(FAILS), int(time.time() - t_start) // 60,
-                                                          int(time.time() - t_start) % 60, art))
+    print("check_gpu: %d ok, %d FAIL, in %dm%02ds on %s%s" % (
+        OKS[0], len(FAILS), int(time.time() - t_start) // 60, int(time.time() - t_start) % 60, art,
+        "; %d leg(s) NOT RUN (--skip): %s" % (len(skip), ", ".join(skip)) if skip else ""))
     print("  device: %s" % probe_line)
     for leg, ok, secs in summary:
+        if ok is None:
+            print("  %-22s NOT RUN (--skip)" % leg)
+            continue
         print("  %-22s %s  %dm%02ds" % (leg, "PASS" if ok else "FAIL", int(secs) // 60, int(secs) % 60))
+    if unasked:
+        print("  NOT RUN (%s): %s" % (why_unasked, ", ".join(unasked)))
     if FAILS:
         print("  kept: %s" % work)
         for f in FAILS:
@@ -1474,7 +2705,13 @@ def main():
         shutil.rmtree(shadow.legs, ignore_errors=True)
         shutil.rmtree(shadow.dir, ignore_errors=True)
         print("  the legs' logs kept: %s" % work)
-    print("RESULT: %s" % ("FAIL" if FAILS else "PASS"))
+    # RESULT's first word is the verdict of what ran, as before; what did not
+    # run follows it, so a run with legs left out never reads as the whole
+    # gate. Read by nothing in this tree (leg_result() reads the legs' own
+    # RESULT lines, and make the exit status).
+    left = (["%d leg(s) NOT RUN (--skip): %s" % (len(skip), ", ".join(skip))] if skip else []) + \
+        (["%d NOT RUN (%s)" % (len(unasked), why_unasked)] if unasked else [])
+    print("RESULT: %s%s" % ("FAIL" if FAILS else "PASS", ", with " + "; ".join(left) if left else ""))
     return 1 if FAILS else 0
 
 
