@@ -3207,6 +3207,186 @@ static int switch_child_main(const char *mode, const char *P, long k){
     return 0;
 }
 
+/* ------------------------------------------------------------------ */
+/* Item 26 (round 6, R7; VR7's risk 4). At accurate = 1 the add and remove
+ * hooks adopt a loaded state early (item 18's option 1), and a refusal that
+ * only adoption raises - a constants digest one bit off - landed there,
+ * inside reb_simulation_add() and _remove_particle(), with the status set.
+ * Now nothing is said or set at the hook, the state stays as the load left
+ * it, and the first step refuses as the same file does with no change.
+ * Held at the format, by every load path, for an add and a removal; and
+ * once more in a child process that reserved nothing, as a user's, whose
+ * first step must still give the digest's sentence and not the engine's
+ * capacity. */
+
+/* --hook-make PATH K: in a process that reserved nothing, a run at
+ * accurate = 1 at format K (0, 1, 2) of seven bodies, three steps, three
+ * removed, two steps, saved: four bodies under a mark of seven, more than
+ * the gate's own engine holds. */
+static int hook_make_main(const char *P, long k){
+    static const int fm[3] = { CFT_FP64, CFT_FP128, CFT_FP256 };
+    struct reb_simulation *r = build(fm[k >= 0 && k < 3 ? k : 0], 0.01);
+    cft_ias15_get_state(r)->accurate = 1;
+    static const double vc[3] = { 0.37796447300922725, 0.33333333333333333, 0.30151134457776363 };
+    for (int i = 0; i < 3; i++){            /* circular at x = 7, 9 and 11 */
+        struct reb_particle p;
+        memset(&p, 0, sizeof p);
+        p.m = 1.0e-7; p.x = 7.0 + 2.0 * i; p.vy = vc[i];
+        reb_simulation_add(r, p);
+    }
+    reb_simulation_steps(r, 3);
+    for (int i = 0; i < 3; i++) reb_simulation_remove_particle(r, r->N - 1);
+    reb_simulation_steps(r, 2);
+    const struct cft_ias15_state *s = cft_ias15_get_state(r);
+    printf("hook-make: %d bodies, the mark %zu, status %d\n", (int)r->N, s ? s->hiwater_n_elem / 3 : 0,
+           (int)r->status);
+    remove(P);
+    reb_simulation_save_to_file(r, P);
+    reb_simulation_free(r);
+    return 0;
+}
+
+/* --hook-child PATH K: REBOUND's own load of PATH, an add (K = 1) or a
+ * removal (K = 0) before the first step, then the step; what each left,
+ * on stdout. main() runs it before it reserves anything. */
+static int hook_child_main(const char *P, long k){
+    struct reb_simulation *b = reb_simulation_create_from_file((char*)P, 0);
+    if (!b){ printf("hook-child: no simulation\n"); return 0; }
+    b->save_messages = 1;
+    al_event(b, k ? 1 : 0);
+    int n_err = 0;
+    (void)first_error(b, &n_err);
+    printf("hook-child: after the change status %d and %d error(s)\n", (int)b->status, n_err);
+    reb_simulation_steps(b, 1);
+    const char *e = first_error(b, &n_err);
+    printf("hook-child: the first step status %d: %s\n", (int)b->status, e ? e : "(no message)");
+    reb_simulation_free(b);
+    return 0;
+}
+
+static int hook_refusal_case(int format, const char *fname){
+    static const char *P = "gate_real_hook.bin";
+    static const char *const path_name[3] = { "cft_archive_load", "REBOUND's own load", "load + finish_load" };
+    static const char *const what[3] = { "no change", "an add", "a removal" };
+    int ok = 1;
+    {
+        struct reb_simulation *r = build(format, 0.01);
+        cft_ias15_get_state(r)->accurate = 1;
+        reb_simulation_steps(r, 3);
+        cft_ias15_get_state(r)->constants_digest ^= 1;
+        remove(P);
+        reb_simulation_save_to_file(r, P);
+        reb_simulation_free(r);
+    }
+    for (int pth = 0; pth < 3; pth++){
+        char base[600] = "";
+        for (int ch = 0; ch < 3; ch++){
+            enum cft_archive_status st;
+            struct reb_simulation *b = al_load(P, pth, format, &st);
+            if (!b){
+                printf("  %-6s FAIL  item 26, %s, %s: no simulation (%s)\n", fname, path_name[pth], what[ch],
+                       cft_archive_status_str(st));
+                ok = 0;
+                continue;
+            }
+            b->save_messages = 1;
+            if (ch) al_event(b, ch == 1 ? 1 : 0);
+            int n_err = 0;
+            (void)first_error(b, &n_err);
+            const int status_after = (int)b->status;
+            const struct cft_ias15_state *s = cft_ias15_get_state(b);
+            const int held = s && s->x && s->n_elem == 3 * NBODY;
+            const double t0 = b->t;
+            reb_simulation_steps(b, 1);
+            int n2 = 0;
+            const char *e = first_error(b, &n2);
+            char said[600];
+            snprintf(said, sizeof said, "%s", e ? e : "(no message)");
+            const int refused = b->status == REB_STATUS_GENERIC_ERROR && b->t == t0
+                                && strstr(said, "Gauss-Radau constants") != NULL;
+            reb_simulation_free(b);
+            if (!ch) snprintf(base, sizeof base, "%s", said);
+            const int good = refused && held && status_after != REB_STATUS_GENERIC_ERROR && n_err == 0
+                             && !strcmp(said, base);
+            printf("  %-6s %s  item 26, accurate = 1, a constants digest one bit off, %s, %s: after it status "
+                   "%d and %d error(s), the state %s; the first step refused%s: %.120s\n", fname,
+                   good ? "ok  " : "FAIL", path_name[pth], what[ch], status_after, n_err,
+                   held ? "as the load left it" : "NOT as the load left it",
+                   ch ? (strcmp(said, base) ? " - NOT as with no change" : " as with no change") : "",
+                   said);
+            ok = good && ok;
+        }
+    }
+    {
+        static const char *out = "gate_real_hook_child.txt";
+        char buf[4096], line1[1024], line2[1024];
+        remove(out);
+        const int rc = sw_child("--hook-child", P, 1, out);
+        sw_read(out, buf, sizeof buf);
+        sw_line(buf, "hook-child: after the change", line1, sizeof line1);
+        sw_line(buf, "hook-child: the first step", line2, sizeof line2);
+        const int good = rc == 0 && strstr(line1, "status 1 ") == NULL && strstr(line1, " and 0 error(s)")
+                         && strstr(line2, "the first step status 1: ias15_cft: the archive's Gauss-Radau constants");
+        printf("  %-6s %s  item 26, the same file in a child that reserved nothing, REBOUND's own load and an "
+               "add: %s; %.200s\n", fname, good ? "ok  " : "FAIL", line1[0] ? line1 : "(nothing said)",
+               line2[0] ? line2 : "(nothing said)");
+        ok = good && ok;
+        remove(out);
+    }
+    /* A refusal adoption raises only after it has moved the state into the
+     * engine - a mark past the engine this process holds - is asked before
+     * the hook adopts, so the hook leaves the state whole and the first
+     * step says what it says with no change. The file is made in a child,
+     * which reserved nothing: four bodies under a mark of seven. */
+    {
+        static const char *M = "gate_real_hook_mark.bin", *out = "gate_real_hook_make.txt";
+        char buf[2048], line[1024], base[600] = "";
+        const long k = format == CFT_FP128 ? 1 : format == CFT_FP256 ? 2 : 0;
+        remove(out);
+        const int rc = sw_child("--hook-make", M, k, out);
+        sw_read(out, buf, sizeof buf);
+        sw_line(buf, "hook-make:", line, sizeof line);
+        const int made = rc == 0 && strstr(line, "hook-make: 4 bodies, the mark 7, status") != NULL;
+        if (!made){
+            printf("  %-6s FAIL  item 26, the file under a mark of 7 was not made: %s\n", fname,
+                   line[0] ? line : "(nothing said)");
+            ok = 0;
+        }
+        for (int ch = 0; made && ch < 2; ch++){
+            struct reb_simulation *b = reb_simulation_create_from_file((char*)M, 0);
+            if (!b){ printf("  %-6s FAIL  item 26, the mark file: no simulation\n", fname); ok = 0; break; }
+            b->save_messages = 1;
+            if (ch) al_event(b, 1);
+            int n_err = 0;
+            (void)first_error(b, &n_err);
+            const int status_after = (int)b->status;
+            const struct cft_ias15_state *s = cft_ias15_get_state(b);
+            const int held = s && s->x && s->n_elem == 12;
+            reb_simulation_steps(b, 1);
+            int n2 = 0;
+            const char *e = first_error(b, &n2);
+            char said[600];
+            snprintf(said, sizeof said, "%s", e ? e : "(no message)");
+            const int refused = b->status == REB_STATUS_GENERIC_ERROR && strstr(said, "high-water mark is 7");
+            reb_simulation_free(b);
+            if (!ch) snprintf(base, sizeof base, "%s", said);
+            const int good = refused && held && status_after != REB_STATUS_GENERIC_ERROR && n_err == 0
+                             && !strcmp(said, base);
+            printf("  %-6s %s  item 26, accurate = 1, four bodies under a mark of 7 in an engine of %zu, "
+                   "REBOUND's own load, %s: after it status %d and %d error(s), the state %s; the first step "
+                   "refused%s: %.110s\n", fname, good ? "ok  " : "FAIL", ias15_engine_capacity(),
+                   ch ? "an add" : "no change", status_after, n_err,
+                   held ? "as the load left it" : "NOT as the load left it",
+                   ch ? (strcmp(said, base) ? " - NOT as with no change" : " as with no change") : "", said);
+            ok = good && ok;
+        }
+        remove(M);
+        remove(out);
+    }
+    remove(P);
+    return ok;
+}
+
 /* VR7's A, B and C (round 6, R7), each by a planted copy of a real archive. */
 static int planted_fields_case(int format, const char *fname){
     static const char *P0 = "gate_real_plant0.bin", *P = "gate_real_plant1.bin";
@@ -3773,6 +3953,12 @@ int main(int argc, char **argv){
     if (only < 0) only = 0;
 
     cft_ias15_register(CFT_IAS15_INTEGRATOR_NAME);
+    /* A child of sequence 18 (item 26), before anything is reserved, as a
+     * user's process: one load, a change and a step, said on stdout. */
+    for (int i = 1; i + 2 < argc; i++){
+        if (!strcmp(argv[i], "--hook-child")) return hook_child_main(argv[i + 1], atol(argv[i + 2]));
+        if (!strcmp(argv[i], "--hook-make"))  return hook_make_main(argv[i + 1], atol(argv[i + 2]));
+    }
     /* Sequence 2 resumes a THREE-body archive and then grows back to
      * four, and several of the engine's scratch vectors - the
      * coefficient shadow among them - are sized once at their first
@@ -3836,6 +4022,10 @@ int main(int argc, char **argv){
            "snapshot; a cft_reread of 2 refused by name, one of 8 bytes by this library's paths; a step "
            "first, and it says 0; 0 in every other save, one before the first step included; an archive "
            "from before it, appended to by this build, loaded at each snapshot\n");
+    printf("          18. item 26: at accurate 1, a constants digest one bit off, an add or a removal after "
+           "the load: nothing said or set at the hook, the state as the load left it, and the first step "
+           "refusing as with no change - by every path, and in a child that reserved nothing; a mark past "
+           "the engine, likewise\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
@@ -3865,6 +4055,7 @@ int main(int argc, char **argv){
         ok = after_load_case(fmts[only], names[only]) && ok;
         ok = switch_case(fmts[only], names[only]) && ok;
         ok = reread_case(fmts[only], names[only]) && ok;
+        ok = hook_refusal_case(fmts[only], names[only]) && ok;
     }
     ok = one_format_maxiter(fmts[only], names[only], 0.01) && ok;
     printf("gate_real: %s\n", ok ? "PASS" : "FAIL");

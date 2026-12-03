@@ -50,7 +50,20 @@
  * which stops reb_simulation_steps() and reb_simulation_integrate()
  * at the top of their loops. The user's process is not killed and the
  * simulation is left exactly as it was: nothing was computed. */
+/* A REFUSAL MET AT A HOOK IS CARRIED TO THE FIRST STEP (round 6, R7, item
+ * 26; VR7's risk 4). adopt_early() binds and adopts a loaded state inside
+ * REBOUND's add and remove hooks, and a refusal that only adoption can
+ * raise - a constants digest one bit off, a device that will not open -
+ * landed there, inside reb_simulation_add() or _remove_particle(), with
+ * the status set (MEASURED at c0a0fda: every load path, an add and a
+ * removal alike). While hook_quiet is set, refuse() says nothing and sets
+ * nothing: adopt_early() declines, the state stays as the load left it,
+ * and the first step binds again and raises the refusal there, as it
+ * would have with no change made. */
+static int hook_quiet;
+
 static void refuse(struct reb_simulation *r, const char *fmt, ...){
+    if (hook_quiet) return;          /* item 26: the first step raises it */
     /* Wide enough for the longest message this integrator formats plus
      * the "ias15_cft: " prefix. The collision row is over 400 and the
      * force-write refusal below is over 750, so this is not slack. */
@@ -508,6 +521,22 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
             return 0;
         }
     }
+    /* THE MARK AGAINST THIS ENGINE, asked before anything is moved (round 6,
+     * R7, item 26). It was asked only after the wide fields had gone into
+     * the engine and left the state, so a refusal here left a state that no
+     * later step could adopt; and at an add or remove hook (adopt_early())
+     * it would have come after the count change's own refusal. With
+     * drop_alias, below, the negative control asked once. */
+    const size_t hi3_load = CFT_IAS15_HAS_MARK(st) ? st->hiwater_n_elem : 0;   /* 3 * N_allocated */
+    const int drop_alias = hi3_load == 0 ||
+                           test_hook("CFT_REBOUND_NO_ALIAS", "drops the high-water mark and its arrays");
+    if (!drop_alias && hi3_load / 3 > ias15_engine_capacity()){
+        refuse(r, "ias15_cft: the archive's high-water mark is %zu particles, and this "
+                  "engine holds %zu; the arrays REBOUND re-reads at a count change need "
+                  "the mark. Call cft_ias15_reserve(%zu) before the first step.",
+               hi3_load / 3, ias15_engine_capacity(), hi3_load / 3);
+        return 0;
+    }
     /* A libcft ABI other than this build's is said once, and the state
      * takes this build's: what the next snapshot says produced it. */
     {
@@ -611,14 +640,14 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
      * ROADMAP.md, "What the collision work leaves open, across a
      * checkpoint". */
     {
-        const size_t hi3 = CFT_IAS15_HAS_MARK(st) ? st->hiwater_n_elem : 0;   /* 3 * N_allocated */
+        const size_t hi3 = hi3_load;
         const size_t mark = hi3 / 3;
         /* The negative control for exactly this half of the restore.
          * With it set the wide state is still adopted in full and only
          * the mark and the high-water arrays are dropped, so a
-         * comparison that still matches is one that never tested them. */
-        const int drop = hi3 == 0 ||
-                         test_hook("CFT_REBOUND_NO_ALIAS", "drops the high-water mark and its arrays");
+         * comparison that still matches is one that never tested them.
+         * Asked once, above, where the mark is first held to the engine. */
+        const int drop = drop_alias;
         struct ias15_engine_alias_view av;
         memset(&av, 0, sizeof av);
         if (!drop){
@@ -820,6 +849,10 @@ static int bind_engine_at(struct reb_simulation *r, struct cft_ias15_state *st, 
     }
     if (!engine_ready){
         size_t cap = reserve_N > n_bodies ? reserve_N : n_bodies;
+        /* A hook binds at the load's count, and the first step runs at
+         * r->N, after the change: room for that too, as the first step's
+         * own bind would have made had the hook not come first (item 26). */
+        if ((size_t)r->N > cap) cap = (size_t)r->N;
         /* And for a loaded state's own count and mark, when its own fields
          * agree (the one check, without the digest no engine can give
          * yet): a state saved between a body-count change and the next step
@@ -925,7 +958,12 @@ static int adopt_early(struct reb_simulation *r, struct cft_ias15_state *st, siz
     if (support_refusal(r, st, &c)) return 0;
     if (!n_load || st->n_elem != 3 * n_load) return 0;
     if (cft_ias15_check_loaded(st, 0, 3 * n_load, why, sizeof why) != CFT_CHECK_OK) return 0;
-    return bind_engine_at(r, st, n_load);
+    /* Whatever adoption refuses - and it refuses before it moves the state,
+     * the mark included (item 26) - is said at the first step, not here. */
+    hook_quiet = 1;
+    const int bound = bind_engine_at(r, st, n_load);
+    hook_quiet = 0;
+    return bound;
 }
 
 /* ------------------------------------------------------------------ */
