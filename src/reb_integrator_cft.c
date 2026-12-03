@@ -214,10 +214,10 @@ static void count_at_load_drop(const struct cft_ias15_state *st){
  * callback runs before a save, so it is kept current where the view
  * changes: set by the hooks, cleared by publish() at the end of a step. */
 static void reread_mark(struct cft_ias15_state *st, int pending){
-    /* A loaded value other than 0 or 1 is the file's damage, left as it
-     * came for the one check to refuse at the first step. */
-    if (st->reread > 1) return;
-    st->reread = pending ? 1u : 0u;
+    /* A loaded value past 2 is the file's damage, left as it came for the
+     * one check to refuse at the first step. */
+    if (st->reread > 2) return;
+    st->reread = cft_ias15_reread_mark(st, pending);
 }
 
 /* REBOUND's ias15->N_allocated, in particles rather than in 3N.
@@ -453,7 +453,7 @@ static void publish_state(struct cft_ias15_state *st){
 static void publish(struct cft_ias15_state *st){
     publish_state(st);
     cft_ias15_set_lengths(st);
-    st->reread = view_valid ? 0u : 1u;   /* item 24 */
+    st->reread = cft_ias15_reread_mark(st, !view_valid);   /* items 24 and 32 */
 }
 
 /* REBOUND's ias15->iterations_max_exceeded, and its warning.
@@ -852,13 +852,15 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     ias15_engine_get_xv_f64(view_x, view_v);
     view_valid = 1;
     size_t had;
-    if (own_count || count_at_load(st, &had) || st->reread == 1){
+    if (own_count || count_at_load(st, &had) || st->reread != 0){
         /* ...unless the state was saved between a count change and the
          * next step, or the caller changed the count after the load (only
          * at accurate = 0 by here; item 18) - even back to what it was -
          * or the archive says a re-read was pending when it was saved
          * (cft_reread, item 24: a removal and an add that left the count
-         * where it was): then the view is what the hooks left, invalid, at
+         * where it was; a 2, a change saved at accurate = 1 that the state
+         * did not take, reaches here only at accurate = 0, where it is the
+         * same re-read - item 32): then the view is what the hooks left, invalid, at
          * the count before the change, and the first step's branch takes
          * the change from there (item 16, above), as the run that made it
          * did. */
@@ -1035,7 +1037,7 @@ static int adopt_early(struct reb_simulation *r, struct cft_ias15_state *st, siz
  * name (item 28; the lead's ruling: the hooks mark it at both settings). */
 static void hook_not_carried(struct cft_ias15_state *st, size_t n_load, int why_not){
     count_at_load_note(st, n_load, why_not);
-    reread_mark(st, 1);   /* a re-read at accurate = 0; at 1, a change not carried */
+    reread_mark(st, 1);   /* 1, a re-read at accurate = 0; 2 at 1, a change not carried (item 32) */
 }
 
 /* ------------------------------------------------------------------ */

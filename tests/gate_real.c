@@ -3121,19 +3121,53 @@ static int reread_case(int format, const char *fname){
         ok = good && ok;
     }
     {
-        /* a copy of that save whose cft_reread is 2: the file's damage,
+        /* Item 32 (the lead's ruling; VR7's fifth look): that save, made at
+         * accurate = 0 with a re-read pending, loaded by every path and set
+         * to accurate = 1 before its first step. 2ce1492 refused it saying
+         * a change the state did not take at accurate = 1; it was saved at
+         * 0, so the sentence names the switch. Refused, the clock still. */
+        int n_named = 0;
+        char said32[3][24], last32[600] = "(none)";
+        for (int pth = 0; pth < 3; pth++){
+            enum cft_archive_status st;
+            struct reb_simulation *b = al_load_at(P, 0, pth, format, &st);
+            const int loaded = b != NULL;
+            int named = 0;
+            if (b){
+                int n_err = 0;
+                b->save_messages = 1;
+                cft_ias15_get_state(b)->accurate = 1;
+                const double t0 = b->t;
+                reb_simulation_steps(b, 1);
+                const char *e = first_error(b, &n_err);
+                named = b->status == REB_STATUS_GENERIC_ERROR && b->t == t0 && e
+                        && strstr(e, "was saved at accurate = 0 with a re-read pending")
+                        && strstr(e, "step once at accurate = 0 before switching");
+                if (e) snprintf(last32, sizeof last32, "%s", e);
+                reb_simulation_free(b);
+            }
+            snprintf(said32[pth], sizeof said32[pth], "%s", named ? "yes" : loaded ? "NO" : "no load");
+            n_named += named;
+        }
+        printf("  %-6s %s  item 32, that save set to accurate = 1 before its first step: refused, the switch "
+               "named, by %s %s, %s %s, %s %s: %s\n", fname, n_named == 3 ? "ok  " : "FAIL",
+               path_name[0], said32[0], path_name[1], said32[1], path_name[2], said32[2], last32);
+        ok = n_named == 3 && ok;
+    }
+    {
+        /* a copy of that save whose cft_reread is 3: the file's damage,
          * refused by name by every path - and after REBOUND's own load with
          * a removal and an add before the first step, whose hooks see the
          * loaded value before the one check does */
         static const char *R = "gate_real_rr_bad.bin";
-        static const unsigned char two[4] = { 2, 0, 0, 0 };
-        const char *what = "item 24, a copy of that save whose cft_reread is 2";
+        static const unsigned char two[4] = { 3, 0, 0, 0 };   /* 2 is item 28's mark at accurate = 1 (item 32) */
+        const char *what = "item 24, a copy of that save whose cft_reread is 3";
         remove(R);
         if (!plant_field(P, R, RR_FIELD, two, 4)){
             printf("  %-6s FAIL  %s: not planted\n", fname, what);
             ok = 0;
         }else{
-            ok = three_paths_refuse(fname, what, R, format, "cft_reread is 2") && ok;
+            ok = three_paths_refuse(fname, what, R, format, "cft_reread is 3") && ok;
             struct reb_simulation *b = reb_simulation_create_from_file((char*)R, 0);
             char keep[600] = "(REBOUND's own load returned no simulation)";
             int refused = 0;
@@ -3149,7 +3183,7 @@ static int reread_case(int format, const char *fname){
             }
             char label[160];
             snprintf(label, sizeof label, "%s, REBOUND's own load, a removal and an add, and a step, refused", what);
-            ok = sentence_ok(fname, label, refused ? keep : NULL, "cft_reread is 2") && ok;
+            ok = sentence_ok(fname, label, refused ? keep : NULL, "cft_reread is 3") && ok;
         }
         /* and copies whose cft_reread is 8 bytes (item 29; VR7's F6).
          * REBOUND's own reader copies all 8 into cft_reread and the pad
@@ -3753,7 +3787,7 @@ static int env_case(int format, const char *fname){
         const int stepped = reb_load_step(Q, &status, &err, &n_err, &warn, &t0, &t1, keep, sizeof keep);
         const int own_named = stepped && status == REB_STATUS_GENERIC_ERROR && t0 == t1 && err
                               && strstr(err, "a save made after a count change that the state did not take");
-        const int good_b = byte == 1 && refused_named && own_named;
+        const int good_b = byte == 2 && refused_named && own_named;   /* 2 at accurate = 1 (item 32) */
         printf("  %-6s %s  item 28(b), that save (made between the hook and the refused step): cft_reread "
                "%d; refused by name where the environment is right, by cft_archive_load and load + "
                "finish_load %s, by REBOUND's own load and a step %s\n", fname, good_b ? "ok  " : "FAIL",
@@ -4942,7 +4976,9 @@ int main(int argc, char **argv){
     printf("          17. item 24: at accurate 0, a removal and an add that keep the count, a save before "
            "the next step: cft_reread 1, and resumed as the run by every path; the save leaves the run as "
            "it was; the run's own archive, with one appended a step on, resumed as the run at each "
-           "snapshot; a cft_reread of 2 refused by name, 8 bytes by this library's paths and by REBOUND's own "
+           "snapshot; that save set to accurate 1 before its first step refused by every path, the switch "
+           "named (item 32); a cft_reread of 3 refused by name, 8 bytes by this library's paths and by "
+           "REBOUND's own "
            "where the pad is not 0, 1 byte named with its length (item 29); a step "
            "first, and it says 0; 0 in every other save, one before the first step included; an archive "
            "from before it, appended to by this build, loaded at each snapshot\n");
@@ -4956,7 +4992,7 @@ int main(int argc, char **argv){
            "where the whole snapshots end, a copy cut there loaded\n");
     printf("          20. item 28: at accurate 1, a removal and an add after a load that the hook cannot carry "
            "(a misspelt route variable, in a child): the step names the engine, not another simulation; a "
-           "save made between says cft_reread 1 and is refused by name by every path; carried, it says 0\n");
+           "save made between says cft_reread 2 (item 32) and is refused by name by every path; carried, it says 0\n");
     printf("          21. item 30: the automatic archive's guard, with its test hook's limit of 1 MiB, in a child: "
            "the step or add whose saves could pass it refused by name, the archive stopped, intact and within "
            "it, every save within the guard's bound, the last snapshot the run's and resumed as it - a save every "
