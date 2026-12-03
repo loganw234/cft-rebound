@@ -383,6 +383,95 @@ def open_refusals_case(library):
     return ok
 
 
+# The automatic archive's guard, from Python (round 6, R7, item 30): REBOUND's
+# own sim.save_to_file(path, interval=...), a save every step, until the guard
+# refuses - in a process started with the test hook already set, since the
+# library reads it from its own C runtime's environment.
+ARCHIVE_GUARD_PROBE = r"""
+import os, sys
+sys.path.insert(0, sys.argv[1])
+import rebound, cft_rebound
+lib = cft_rebound.load(sys.argv[2])
+path = sys.argv[3]
+if os.path.exists(path):
+    os.remove(path)
+sim = rebound.Simulation()
+sim.integrator = "ias15_cft"
+cft_rebound.configure(lib, sim, format="fp64", epsilon=0.0)
+sim.dt = 0.05
+sim.add(m=1.0)
+sim.add(m=1e-3, x=1.0, vy=1.0)
+sim.add(m=1e-3, x=-2.0, vy=-0.7071067811865476)
+sim.save_to_file(path, interval=0.01)
+steps, said = 0, None
+while steps < 5000:
+    try:
+        sim.steps(1)
+    except RuntimeError as e:
+        said = str(e)
+        break
+    steps += 1
+stopped = (sim.simulationarchive_auto_interval == 0.0 and sim.simulationarchive_auto_walltime == 0.0
+           and sim.simulationarchive_auto_step == 0)
+sa = rebound.Simulationarchive(path)
+n, loaded = len(sa), 0
+for i in range(n):
+    try:
+        loaded += sa[i] is not None
+    except Exception:
+        pass
+last = sa[n - 1]
+same = last.t == sim.t and all((p.x, p.y, p.z, p.vx, p.vy, p.vz) == (q.x, q.y, q.z, q.vx, q.vy, q.vz)
+                               for p, q in zip(last.particles, sim.particles))
+print("GUARD|%s|%d|%d|%d|%d|%s|%s|%s" % ("refused" if said else "NOT refused", steps, os.path.getsize(path),
+      n, loaded, "stopped" if stopped else "still set", "is" if same else "is NOT", said or ""))
+"""
+
+
+def archive_guard_case(library):
+    """The automatic archive's guard, from Python (round 6, R7, item 30).
+
+    REBOUND's own ``sim.save_to_file(path, interval=...)`` saves through
+    REBOUND's heartbeat, which this library's guard watches. With the test
+    hook ``CFT_REBOUND_ARCHIVE_LIMIT=1`` (a limit of 1 MiB on every platform)
+    set before the library loads, in a process of its own: the step whose
+    saves could pass the limit raises a ``RuntimeError`` naming the archive
+    and the limit; the archive is no larger than the limit and its
+    schedules are stopped; every snapshot loads by REBOUND's own load, and
+    the last is the state the run was refused in; and the hook said so on
+    stderr, once.
+    """
+    import subprocess
+    import tempfile
+    print("\nthe automatic archive's guard, from Python, in a process of its own with "
+          "CFT_REBOUND_ARCHIVE_LIMIT=1 (a limit of 1 MiB):")
+    path = os.path.join(tempfile.gettempdir(), "cft_rebound_guard_%d.bin" % os.getpid())
+    e = dict(os.environ)
+    e["CFT_REBOUND_ARCHIVE_LIMIT"] = "1"
+    p = subprocess.run([sys.executable, "-c", ARCHIVE_GUARD_PROBE, HERE, library, path], env=e,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    line = next((l for l in p.stdout.splitlines() if l.startswith("GUARD|")), "")
+    f = line.split("|", 8)
+    if len(f) != 9:
+        print("  FAIL: the probe said %r; its stderr ends %r" % (line, p.stderr.strip()[-300:]))
+        return False
+    _, how, steps, size, n, loaded, sched, last, said = f
+    steps, size, n, loaded = int(steps), int(size), int(n), int(loaded)
+    hook = p.stderr.count("cft-rebound: CFT_REBOUND_ARCHIVE_LIMIT is set:")
+    named = all(w in said for w in ("automatic archive", "past 1048576", "It is stopped"))
+    good = (how == "refused" and named and 0 < size <= 1048576 and sched == "stopped" and n > 0
+            and loaded == n and last == "is" and hook == 1)
+    print("  %s %s after %d steps%s; the archive %d bytes, its schedules %s; %d of %d snapshots load "
+          "by REBOUND's own load, and the last %s the state refused; the hook said so %d time%s"
+          % ("ok  " if good else "FAIL", how if named or how != "refused" else "refused, NOT by name", steps,
+             "" if not said else ": " + said, size, sched, loaded, n, last, hook, "" if hook == 1 else "s"))
+    return good
+
+
 def refusal_case(lib, G, bodies):
     """The drop-in's refusal, from Python (round 6, R3).
 
@@ -588,6 +677,8 @@ def main():
     api_ok = python_api_case(lib, args.library)
     # And the engine's refusals at its open, whole (round 6, R7).
     api_ok = open_refusals_case(args.library) and api_ok
+    # And the automatic archive's guard (round 6, R7, item 30).
+    guard_ok = archive_guard_case(args.library)
 
     # Then the checkpoint, from Python (round 6, R7): this script again,
     # once a format, each in a process of its own (the engine's format is
@@ -626,11 +717,11 @@ def main():
         checkpoint_ok = checkpoint_ok and rc == 0
 
     def finish(rc):
-        if refusal_ok and checkpoint_ok and api_ok:
+        if refusal_ok and checkpoint_ok and api_ok and guard_ok:
             return rc
         print("\nThe %s case above FAILED, so this run fails whatever the "
               "comparison says." % ("refusal" if not refusal_ok else "checkpoint" if not checkpoint_ok
-                                     else "Python API"))
+                                     else "Python API" if not api_ok else "archive guard"))
         return 1
 
     print("\nREBOUND's own ias15:")
