@@ -113,9 +113,10 @@ tools/check_ensemble.py, tools/compare_run.py and tools/check_wave.py.
 - The attempts record (`# cft-rebound attempts v1`) and the corrector
   schedule (`# cft-rebound corrector schedule v1`) are formats of their
   own, written beside a record by `--attempts-out` and `--record-iters`.
-- Four committed files under results/raw/ have zero bytes:
-  kepler_fixed_dt0.00625 at fp128 and fp256, and kepler_fixed_dt0.0125
-  at fp64 and fp128, from 01c8bf0, with logs that are empty too.
-  tools/sweep.py opens a job's record and log before its run starts, so
-  these are jobs that never wrote a line. The grammar checker names
-  them and does not read them, and no gate reads them.
+- A file of zero bytes is not a record. The grammar checker names any
+  committed one and does not read it. Four such files under
+  results/raw/, kepler_fixed_dt0.00625 at fp128 and fp256 and
+  kepler_fixed_dt0.0125 at fp64 and fp128, were sweep jobs of 01c8bf0
+  that never wrote a line (tools/sweep.py opens a job's record before
+  its run starts). No gate read them, and they were deleted for 1.0.
+  Their logs, empty too, are kept, as are the other empty sweep logs.
