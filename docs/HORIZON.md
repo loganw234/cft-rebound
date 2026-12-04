@@ -219,7 +219,7 @@ Most places, and it is worth being plain about it:
   IAS15 takes 5 to 9 us a step; the port at binary128 on the software
   backend takes 25 ms; and one card tile runs binary256 Kepler ensembles
   at 88 system-steps a second for 64 systems and 204 for 512 (COMPUTED
-  from VALIDATION entry 45's run times). docs/HARDWARE.md's 1,300 a tile
+  from VALIDATION entry 45's run times). docs/history/HARDWARE.md's 1,300 a tile
   is a projection for a resident design not built.
 
 ## The niche
@@ -266,4 +266,4 @@ the orbit - the method's own asymmetry, the arithmetic invisible under
 it - while binary64 returns to 1.24e-13, all of it arithmetic; on the
 outer solar system 1.16e-31 and 1.15e-31 against 7.9e-16. A bit-exact
 return needs a symmetric or a lattice scheme, which is why JANUS is
-ranked where it is in docs/INTEGRATORS.md.
+ranked where it is in docs/history/INTEGRATORS.md.

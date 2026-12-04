@@ -3,7 +3,7 @@
 The design of `ias15_cft`'s ensemble mode, the decision about step
 sharing and what it costs, and the gate that says it is right. The
 measurements are in docs/VALIDATION.md (the ensemble entry) and the
-hardware projection in docs/HARDWARE.md.
+hardware projection in docs/history/HARDWARE.md.
 
 ## Why
 
@@ -139,7 +139,7 @@ now simply the case where all E steps are equal.
   control on top of the ~3,700 to 9,400 vector calls of the step
   itself. That is under 1 percent of the software backend's time at
   E = 1,000 and it is the first thing to vectorise if it ever shows;
-  on the tile the honest fix is a `CFT_MIN` reduction (docs/HARDWARE.md).
+  on the tile the honest fix is a `CFT_MIN` reduction (docs/history/HARDWARE.md).
 - Memory is 52 per-lane vectors plus about 300 broadcast constants,
   each `max(3NE, E N(N-1)/2)` elements wide, plus the E snapshots:
   about 60 MB at E = 1,000, N = 2, binary256; 600 MB at E = 10,000.
