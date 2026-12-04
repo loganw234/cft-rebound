@@ -225,10 +225,8 @@ In a new process, `cft_rebound.load()` and then
 `rebound.Simulation("run.bin")`. Run here with Python 3.12.15 and the
 5.1.1 wheel: the resumed run ended on the bits of one run straight to
 t = 200. A `sim.copy()` is a second simulation, so the one-engine rule
-above applies to it: measured here at binary128, the copy was refused
-while the original lived, and once the original was freed it ran on and
-ended on the bits of a run never copied. docs/PYTHON.md has the loader,
-the Windows rule and the rest.
+above applies to it. docs/PYTHON.md has what that does from Python, the
+loader, the Windows rule and the rest.
 
 ### The standalone program
 
