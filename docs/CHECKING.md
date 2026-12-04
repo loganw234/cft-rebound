@@ -18,7 +18,7 @@ a packager can rely on of an install.
 |---|---|---|
 | `make check` | every gate at every format; it **never skips** | 32 legs, 4 h 20 min on the project's Windows desktop beside other work, at `4f53e4d` (2026-12-04) |
 | `make check-quick` | the same gates with cheaper arguments, skipping a leg whose inputs are what they were when it last passed | cold on GitHub's runners, 1 h 20 min on Windows and 1 h 54 min on Linux a job, at 32 legs (2026-12-03, one run each) |
-| `make check-light` | every case, with most step counts scaled to a tenth | 78 min on the desktop at 26 legs (2026-12-01, shared) |
+| `make check-light` | every case, with most step counts scaled to a tenth | 32 legs, 2 h 9 min from clean, build included, on the desktop beside other work, at `882b963` (2026-12-04, one run) |
 
 `make check` is the target whose meaning must not change, so it always
 executes everything, and a release is held to it. `check-light` is a

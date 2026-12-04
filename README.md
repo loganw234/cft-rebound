@@ -409,7 +409,8 @@ a leg whose executed inputs are byte for byte those of its last pass,
 saying so. CI runs it from a cold cache for every push, CPU only, and
 fails by name unless every leg ran: 1 h 20 min on Windows and 1 h 54 min
 on Linux at 32 legs (2026-12-03, one run each). `make check-light`
-scales most step counts to a tenth: 78 min at 26 legs (2026-12-01).
+scales most step counts to a tenth: 2 h 9 min from clean, build
+included, at 32 legs on the shared desktop (2026-12-04, one run).
 `make check-python` and its control are in no tier, and CI runs them;
 `make HIP=1 check-gpu` runs on a GPU host only. docs/CHECKING.md says
 what each holds, and what `check_headers` holds of an install, for a
