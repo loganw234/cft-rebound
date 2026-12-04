@@ -84,9 +84,15 @@
 # totals' - each found apart from the planting (the copy must differ from the
 # clean record at exactly the planned places, or the control is refused);
 # compare must FAIL exactly the planted members, each by its line and column,
-# with its planted count, and leave every other member IDENTICAL. Then MUTANTS
-# of this file's comparison, each one edit that must land exactly once or the
-# mutant is refused: each must fail the planted copy or the count rule.
+# with its planted count, and leave every other member IDENTICAL. Then THE
+# COLUMN SWEEP, a second copy with every value a line holds planted once, each
+# in a member of its own (a rung has more members than a line has values): a
+# plant holds only the column it sits in (CLAUDE.md), so every column has one;
+# compare must FAIL exactly those members, each by its sample, step and column.
+# Then MUTANTS of this file's comparison, each one edit that must land exactly
+# once or the mutant is refused: each must fail the count rule, the planted
+# copy or the sweep - one counts a middle column it never compares, which only
+# the sweep can see.
 
 import argparse
 import concurrent.futures
@@ -822,6 +828,21 @@ def cmd_controls(args):
     verdict(ok, "the planted copy: compare FAILs exactly the 5 planted members, each by its first planted line and column "
             "(or its counter) and its planted count, and the totals' steps_rejected; the other %d members IDENTICAL%s"
             % (E - 5, "" if ok else ": NOT SO: " + why))
+    # THE COLUMN SWEEP: every value a line holds planted once, each in a
+    # member of its own, so a comparison that counts a column it never
+    # compares FAILs here, wherever the column is
+    sweep = os.path.join(args.work, "sweep.rec")
+    swept = make_sweep(args.clean, sweep)
+    if swept is None:
+        verdict(False, "the column sweep: the record has %d members, fewer than a line's %d values" % (E, r.width(0)))
+    else:
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "compare", args.other, sweep],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        ok, why = judge_sweep(p.stdout, p.returncode, E, swept)
+        verdict(ok, "the column sweep: every one of a line's %d values planted once, each in a member of its own (members "
+                "0 to %d, on their first, middle and last lines in turn), measured apart from the planting: compare FAILs "
+                "exactly those members, each by its line and column, and holds the other %d IDENTICAL%s"
+                % (len(swept), len(swept) - 1, E - len(swept), "" if ok else ": NOT SO: " + why))
     # the mutants: one edit each, landing exactly once, or refused
     src = open(os.path.abspath(__file__)).read()
     mutants = [
@@ -835,6 +856,8 @@ def cmd_controls(args):
          "        cdiff = []\n"),
         ("counts each value it does not compare", "            nvals += 1\n            if va[j] != vb[j]:\n",
          "            nvals += 1\n            if j > 10 and va[j] != vb[j]:\n"),
+        ("counts one middle column it never compares", "            nvals += 1\n            if va[j] != vb[j]:\n",
+         "            nvals += 1\n            if j != 200 and va[j] != vb[j]:\n"),
     ]
     for label, old, new in mutants:
         n = src.count(old)
@@ -845,20 +868,83 @@ def cmd_controls(args):
         with open(mpath, "w", newline="\n") as f:
             f.write(src.replace(old, new))
         try:
-            outs = []
-            for pair in ((args.other, args.clean), (args.other, planted)):
+            outs, rcs = [], []
+            for pair in ((args.other, args.clean), (args.other, planted)) + (((args.other, sweep),) if swept else ()):
                 q = subprocess.run([sys.executable, mpath, "compare"] + list(pair), stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True)
                 outs.append(q.stdout)
+                rcs.append(q.returncode)
         finally:
             os.remove(mpath)
         clean_fail = re.search(r"^  FAIL (.{0,100})", outs[0], re.M)
-        pok, pwhy = judge_planted(outs[1], q.returncode, E)
-        verdict(bool(clean_fail) or not pok,
-                "mutant (%s): caught: on the clean pair %s; on the planted copy %s"
+        pok, pwhy = judge_planted(outs[1], rcs[1], E)
+        sok, swhy = judge_sweep(outs[2], rcs[2], E, swept) if swept else (True, "")
+        verdict(bool(clean_fail) or not pok or not sok,
+                "mutant (%s): caught: on the clean pair %s; on the planted copy %s; on the sweep %s"
                 % (label, "FAIL (%s)" % clean_fail.group(1) if clean_fail else "it passes",
-                   "it is not the plan: " + pwhy[:200] if not pok else "it is the plan, so NOT caught there"))
+                   "it is not the plan: " + pwhy[:160] if not pok else "it is the plan",
+                   "it is not the plan: " + swhy[:160] if not sok else "it is the plan"))
     return 1 if FAILS else 0
+
+
+def make_sweep(clean, path):
+    """THE COLUMN SWEEP's copy: member i planted at the i-th value position of
+    its line (every value a line holds, the '|' aside), on its first, middle
+    or last sample line in turn; measured apart from the planting. Returns
+    [(member, line number, value index, column name)], or None when the record
+    has fewer members than a line has values."""
+    r = Rec(clean)
+    s0 = 0
+    pos = [j for j in range(r.width(s0) + 1) if r.colname(s0, j) != "the pair's '|'"]
+    if r.E < len(pos):
+        return None
+    lines = list(r.lines)
+    plan = []
+    for i, j in enumerate(pos):
+        ln, toks = r.samples[i][i % len(r.samples[i])]
+        t = list(toks)
+        t[r.lead + j] = check_wave.flip(t[r.lead + j])
+        lines[ln - 1] = " ".join(t)
+        plan.append((i, ln, j, r.colname(i, j), toks[r.lead - 2], toks[r.lead - 1]))
+    with open(path, "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    got = set()
+    for n, (x, y) in enumerate(zip(r.lines, lines), 1):
+        if x != y:
+            tx, ty = x.split(), y.split()
+            for k, (u, v) in enumerate(zip(tx, ty)):
+                if u != v:
+                    got.add((int(tx[1]) if r.ens else 0, n, k - r.lead))
+    if got != set((s, ln, j) for s, ln, j, _, _, _ in plan):
+        raise Refused("the sweep's copy differs from the clean record at %d places, where the plan has %d"
+                      % (len(got), len(plan)))
+    return plan
+
+
+def judge_sweep(out, rc, E, plan):
+    """Whether compare's output on the sweep's copy is exactly the plan: each
+    planted member FAILs with 1 value, by its planted line's sample and step
+    and its planted column; every other member IDENTICAL. (ok, why not)."""
+    fails = dict((int(m.group(1)), m.group(2)) for m in re.finditer(r"^member (\d+) \([^)]*\): FAIL: (.*)$", out, re.M))
+    idents = set(int(m.group(1)) for m in re.finditer(r"^member (\d+) \([^)]*\): IDENTICAL", out, re.M))
+    bad = []
+    for s, ln, j, col, k, step in plan:
+        f = fails.get(s, "")
+        if not re.search(r"^1 value\(s\) differ; first: line \d+ \(sample %s, step %s\), %s: " % (k, step, re.escape(col)), f):
+            bad.append("member %d (%s on sample %s): %r" % (s, col, k, f[:100] or "IDENTICAL"))
+    planted = set(p[0] for p in plan)
+    extra = sorted(set(fails) - planted)
+    quiet = set(range(E)) - planted
+    why = []
+    if rc != 1:
+        why.append("rc %d, not 1" % rc)
+    if bad:
+        why.append("%d planted member(s) not FAILed as planned, first %s" % (len(bad), "; ".join(bad[:2])))
+    if extra:
+        why.append("unplanned FAILs in members %s" % compress(extra))
+    if not quiet <= idents:
+        why.append("%d unplanted member(s) not IDENTICAL" % len(quiet - idents))
+    return not why, "; ".join(why)
 
 
 def judge_planted(out, rc, E):
