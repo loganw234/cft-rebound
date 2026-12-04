@@ -206,6 +206,11 @@ Around a checkpoint (7d8b1db, 9f71d89, 9f3387b, ddc2698, 3e9bcd7,
   held the engine, is refused at the first step with what stopped it. A
   save made in between says `cft_reread` 2, and every path refuses it:
   "a save made after a count change that the state did not take".
+- **A count change after loading a file its first step will refuse**,
+  such as one whose constants digest is a bit off, raises nothing at
+  the add or the removal: the call says nothing, the state stays as the
+  load left it, and the first step refuses with the sentence the same
+  file gives with no change (be90dcf).
 
 ## Archives written before 1.0
 
