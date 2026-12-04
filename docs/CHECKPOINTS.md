@@ -131,9 +131,9 @@ for its own integrators (decision 15; VR7, MEASURED).
 
 ## On Windows, keep each archive under 2 GiB
 
-REBOUND's archive code addresses a file with a 4-byte `long` and a
-32-bit `stat()` on Windows, where a `long` is 4 bytes (decision 17;
-MEASURED by R7 and the lead; 25c4bc8, 7747f0e):
+On Windows a C `long` is 4 bytes, and REBOUND's archive code addresses a
+file with a `long` and a 32-bit `stat()` (decision 17; MEASURED by R7 and
+the lead; 25c4bc8, 7747f0e):
 - its index of an archive past 2 GiB stops one snapshot short, with
   only its "seems to be corrupted" warning, so its "last" snapshot is an
   earlier one;

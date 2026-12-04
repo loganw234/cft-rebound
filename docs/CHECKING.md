@@ -3,12 +3,14 @@
 
 # Checking it
 
-Every verdict in this repository's suite is bit-identity: no tolerance,
-no timing and no seed. A gate states the answer it expects and fails on
-any bit that differs, and each has a negative control that must fail
-it. This file says what the suites run, what keeps the cache from
-skipping a leg that would fail, what runs on a GPU, and what a packager
-can rely on of an install.
+A gate states the answer it expects and fails when the answer differs,
+and each has a negative control that must fail it. Most verdicts are
+bit-identity. The few held to theory compare within a bound the gate
+states: the zonal term's rates (check_zonal), the ring's frame
+(check_ring and check_ring_seams) and a reversal's printed values
+(check_reversal). This file says what the suites run, what keeps the
+cache from skipping a leg that would fail, what runs on a GPU, and what
+a packager can rely on of an install.
 
 ## The three tiers
 
@@ -41,8 +43,10 @@ files. A source list would have to name every header and every compiler
 flag, and missing one would skip a leg that should have failed, which is
 the one outcome this suite exists to prevent. A binary is the closed
 result of all of it: if `check_dropin` is byte-identical, nothing that
-could change its answer changed. That holds because every verdict here
-is bit-identity, so a rerun of the same bytes cannot answer otherwise.
+could change its answer changed. That holds because no verdict here
+judges by timing or by an unseeded random number, so a rerun of the
+same bytes cannot answer otherwise (tools/gate_cache.py states the
+premise).
 With `CFT_REBOUND_ARTIFACT` in the key, a pass on the software backend
 can never satisfy a run against a device; with the route variables, a
 pass on one route never satisfies another.

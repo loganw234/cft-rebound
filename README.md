@@ -36,9 +36,10 @@ release candidate. CHANGELOG.md lists what 1.0 does and how it got there.
 | platforms | Windows (MSYS2 MINGW64) and Linux. [R4: the full suite on Linux, and macOS] | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
 | GPUs measured | - | RX 7600 (gfx1102, ROCm), RTX 5060 Ti (sm_120, HIP's NVIDIA layer); other HIP devices are expected to work, untested | the same two |
 
-Each gate fails on any bit that differs from its reference: REBOUND's
-own IAS15 at binary64, the software backend's run of the same arguments
-for `hip:N`, and the port for the wave kernel.
+These gates hold the bits to a reference and fail on any that differs:
+REBOUND's own IAS15 at binary64, the port's own records and runs at the
+wide formats, the software backend's run of the same arguments for
+`hip:N`, and the port for the wave kernel.
 
 - **The CPU:** `make check`, 32 legs, passed at main `4f53e4d` on
   2026-12-04 on the project's Windows desktop. CI runs `make

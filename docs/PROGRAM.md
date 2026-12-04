@@ -11,8 +11,8 @@ command lines are part of what 1.0 promises.
 ## ias15_cft
 
     build/ias15_cft --format fp128 --problem data/problems/kepler.txt --dt 0.05 --epsilon 0 \
-                    --steps 2520 --sample 252 --max-iter 24 > record.txt
-    python tools/oracle.py record.txt
+                    --steps 252 --sample 63 --max-iter 24 > kepler_fp128.rec
+    python tools/oracle.py kepler_fp128.rec
     build/ias15_cft --version
 
 A record has one line a sample, with the time, the next and last step,
