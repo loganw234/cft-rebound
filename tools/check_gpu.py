@@ -85,15 +85,20 @@
 #    for a child's own) and runs it once. The software replay's children run
 #    on the software backend; they are counted, and must print no device
 #    line. Each child of the device's run is accounted for: a device line,
-#    the probe's, where it opened the device, or none, where it opened none,
-#    each class named in the leg's verdict line by program and mode; and
+#    the probe's, where it opened the device, or none, only in a mode
+#    CHILD_OPENS_NONE names (gate_real's --big-child, --switch-child and
+#    --switch-rebound, MEASURED on the RX 7600 at every format; any other
+#    child with no device line FAILs by name, round 6, G1's item 12), each
+#    class named in the leg's verdict line by program and mode; and
 #    either way it is held to the child at its place in the replay - its
 #    arguments, rc, stdout, each file a flag names and each archive it wrote
 #    in its working directory, field by field. A child with no twin, or of a
 #    run with no record, FAILs; a device run's child on the software backend
 #    is a STAND-IN; a child of a process on the software backend is named
-#    with it (round 6, G1's item 8: at bd419cf gate_real's 52 children ran
-#    past the witness, which strace caught on the RX 7600 and WSL would not).
+#    with it, a stand-in's children once that stand-in is found above them,
+#    and a child marked as under a stand-in with none above it FAILs (round 6,
+#    G1's item 8: at bd419cf gate_real's 52 children ran past the witness,
+#    which strace caught on the RX 7600 and WSL would not).
 #    The leg's own verdict (rc 0, RESULT: PASS or check_dropin's "every case
 #    passed", no FAIL line) is required as well. So a leg passes on the GPU
 #    only if it passes, every process it started ran on the device, and every
@@ -124,9 +129,13 @@
 #    child is a STAND-IN. Three more rules are held on records written
 #    here, run with every check-gpu: a Python command whose processes made
 #    no library call on the device's environment FAILs, but
-#    tools/check_exports.py's (control i); a driver with one device line
-#    fewer or one more than its children's records FAILs (control j); a
-#    device run's archive recorded as missing FAILs by name (control k).
+#    tools/check_exports.py's, by that path from the tree's root and not
+#    by its end (control i); a driver with one device line fewer or one
+#    more than its children's records FAILs (control j); a device run's
+#    archive recorded as missing FAILs by name (control k); and a gate_real
+#    --hook-child child with no device line FAILs by name, where a
+#    --switch-child passes as one that opened none, and a child marked as
+#    under a stand-in with none above it FAILs (control l).
 #    And the VERDICT READER (control r, run with every check-gpu): every last
 #    line the C gates and check_archive can print, read from their sources,
 #    each read as PASS or FAIL as it says, and a planted "check_dropin
@@ -137,9 +146,11 @@
 #    what it kept (plant_leg()): at every format its replayed processes ran
 #    at, one process's first and last value-bearing stdout lines and, where
 #    it wrote archives, a byte of its first and of its last wide field; the
-#    same in one child it ran through argv[0]; an archive a flag names,
-#    recorded as missing; and in gate_subprocess, one device line taken out
-#    of the driver's stderr. Each is planted alone into a copy of what the
+#    same in one child it ran through argv[0]; one such child's device line
+#    taken out, a --hook-child where there is one, as a child that ran in
+#    software would print; an archive a flag names, recorded as missing; and
+#    in gate_subprocess, one device line taken out of the driver's stderr.
+#    Each is planted alone into a copy of what the
 #    leg kept of the process, its children with it, and each is caught by
 #    name by the same analysis the leg's verdict came from, nothing else in
 #    the copy differing. Each edit is checked on the copy itself to land
@@ -230,9 +241,10 @@
 #    calls on both, and the command's stdout is the software backend's byte
 #    for byte. Every command must have a process on the device but one:
 #    check-python's tools/check_exports.py, which reads the library's
-#    exports and calls none of it (PY_OPENS_NONE; round 6, G1's item 9:
-#    before, any command whose processes made no library call passed with
-#    none there). Its planted differences go into each
+#    exports and calls none of it (PY_OPENS_NONE, its exact path from the
+#    tree's root; round 6, G1's items 9 and 12: before, any command whose
+#    processes made no library call passed with none there). Its planted
+#    differences go into each
 #    command that ran on the device and printed the software backend's
 #    stdout, even one failing by its own rc alone (py_plantable()). It needs
 #    make HIP=1 python-lib and a rebound module.
@@ -335,6 +347,21 @@ REPLAYED = ("ias15_cft", "check_dropin", "gate_real", "version_probe", "reexec_p
 # control h's program (CONTROL_H_C), a parent and two such children.
 CHILD_TREE = "CHECK_GPU_TREE"
 UNDER_STANDIN = "CHECK_GPU_UNDER_STANDIN"
+# The child modes that may open no device, by program, each its mode's flag,
+# which is the child's first argument (round 6, G1's item 12; VG1's finding
+# 2). MEASURED on the RX 7600 at f24442d, at all three formats: gate_real's
+# --big-child, --switch-child and --switch-rebound children print no device
+# line (loads and refusals that never open the engine), and its
+# --env-child, --hook-child and --hook-make children print the probe's. A
+# child of a device run with no device line FAILs by name unless its program
+# and mode are listed here, so that a child that ran on the software backend
+# while pointed at the device cannot pass as one that opened none.
+CHILD_OPENS_NONE = {"gate_real": ("--big-child", "--switch-child", "--switch-rebound")}
+
+
+def child_mode(k):
+    """A child's program and mode: its program's name and its first argument."""
+    return os.path.basename(k["real"]), (k.get("argv") or [""])[0]
 # A program's flags that name a file it writes, held byte for byte (OUT);
 # an archive it writes, held field by field (ARCH; compare_archives()); a
 # prefix of archives it writes, one a step (PREFIX); and an archive it reads
@@ -1057,18 +1084,21 @@ def children(d, tops, kids, probe_line, unpublished, res):
     in the device's run of the witnessed process whose tag is ROOT, ROOT/sw/N
     in that process's software replay (N/M for a child's own children). Each
     child of a device run is accounted for: a device line, the probe's, where
-    it opened the device, or none, where it opened none, named; and either
-    way held to the child at its place in the software replay - its
+    it opened the device, or none, only in a mode CHILD_OPENS_NONE lists (any
+    other child with no device line FAILs by name); and either way held to
+    the child at its place in the software replay - its
     arguments, rc, stdout, each file a flag names and each archive it wrote in
     its working directory, field by field. The replay's children must run on
     the software backend: no artifact and no device line. A device run's
     child on the software backend is a STAND-IN (res["software"]); a child
     of a process on the software backend (a stand-in, or a run whose
-    environment named no artifact) is named with it; a child with no twin at
-    its place, or of a run with no record, is unpaired. Device lines and
+    environment named no artifact) is named with it, once the stand-in is
+    found above it (its top-level process, or a child on its path); a child
+    marked as under a stand-in with none above it FAILs. A child with no twin
+    at its place, or of a run with no record, is unpaired. Device lines and
     archives count into res as a process's do."""
-    c = {"dev": 0, "sw": 0, "opened": [], "none": [], "standin": [], "under": [], "unpaired": [], "differ": [],
-         "sw_device": [], "identical": 0, "said": {}}
+    c = {"dev": 0, "sw": 0, "opened": [], "none": [], "no_line": [], "standin": [], "under": [], "unfounded": [],
+         "unpaired": [], "differ": [], "sw_device": [], "identical": 0, "said": {}}
     top = {r["tag"]: r for r in tops}
     at = {}
     for k in kids:
@@ -1096,7 +1126,18 @@ def children(d, tops, kids, probe_line, unpublished, res):
         parent = top.get(root)
         if parent is None:
             c["unpaired"].append("%s: a child (its place %s) of a run with no record of its own" % (what, place))
-        if k.get("under_standin") or (parent is not None and not parent.get("artifact")):
+        if k.get("under_standin"):
+            # marked by a stand-in's witness for its children: trusted only
+            # where that stand-in is found, its top-level process or a child
+            # on its path (a leg's environment never carries the mark: main())
+            steps = place.split("/")
+            above = [parent] + [at.get((root, "dev", "/".join(steps[:i]))) for i in range(1, len(steps))]
+            if any(q is not None and q.get("standin") for q in above):
+                c["under"].append(what)
+                continue
+            c["unfounded"].append("%s (its place %s): marked as run under a stand-in, and no process above it is one"
+                                  % (what, place))
+        elif parent is not None and not parent.get("artifact"):
             c["under"].append(what)
             continue
         if not k.get("artifact"):
@@ -1107,7 +1148,14 @@ def children(d, tops, kids, probe_line, unpublished, res):
         if bad:
             res["bad_line"].append("%s: %s" % (what, bad[0]))
         res["lines"].update(lines)
-        (c["opened"] if lines else c["none"]).append((what, place))
+        prog, mode = child_mode(k)
+        if lines:
+            c["opened"].append((what, place))
+        elif mode in CHILD_OPENS_NONE.get(prog, ()):
+            c["none"].append((what, place))
+        else:
+            c["no_line"].append("%s (its place %s): no device line, and %s %s is not a mode that opens none "
+                                "(CHILD_OPENS_NONE)" % (what, place, prog, mode or "(no argument)"))
         first = next((l for l in out.splitlines() if l.strip()), "(nothing on stdout)")
         c["said"][first] = c["said"].get(first, 0) + 1
         tw = at.get((root, "sw", place))
@@ -1439,6 +1487,14 @@ def witness_verdict(label, res, need_device=True):
                       "replay: %s" % (len(ch["differ"]), held, short(ch["differ"][0], 600)))
         for extra in ch["differ"][1:4]:
             detail.append("  and %s" % short(extra, 300))
+    if ch.get("no_line"):
+        ok = False
+        detail.append("%d child(ren) of the device's runs printed no device line, each of a mode not listed as one "
+                      "that opens none: %s" % (len(ch["no_line"]), short(ch["no_line"][0], 300)))
+    if ch.get("unfounded"):
+        ok = False
+        detail.append("%d child(ren) marked as run under a stand-in with no stand-in above them: %s"
+                      % (len(ch["unfounded"]), short(ch["unfounded"][0], 300)))
     if ch.get("under"):
         detail.append("%d child(ren) of a process on the software backend, named with it: %s"
                       % (len(ch["under"]), short("; ".join(ch["under"]), 300)))
@@ -1463,7 +1519,8 @@ def witness_verdict(label, res, need_device=True):
             len(none), ", ".join(sorted(set(none))))
     if ch.get("dev") or ch.get("sw"):
         text += ("; %d child(ren) run again through argv[0], each through a witness of its own: %d opened the device, "
-                 "a device line each (%s), %d opened none (%s), and %d of %d identical to their twins at the same "
+                 "a device line each (%s), %d opened none, each in a mode listed as one (%s), and %d of %d "
+                 "identical to their twins at the same "
                  "place in the software replay, whose %d child(ren) ran on the software backend%s"
                  % (ch["dev"], len(ch["opened"]), modes(ch["opened"]) or "none", len(ch["none"]),
                     modes(ch["none"]) or "none", ch["identical"], held, ch["sw"],
@@ -2315,8 +2372,13 @@ PY_OPENS_NONE = ("tools/check_exports.py",)
 
 def py_opens_none(words):
     """Whether a command (its words, the interpreter first) is the one that
-    may open no engine: its script, by its path in the tree."""
-    return len(words) > 1 and words[1].replace("\\", "/").endswith(PY_OPENS_NONE)
+    may open no engine: its script by its exact path from the tree's root,
+    never by the path's end (round 6, G1's item 12: my_tools/check_exports.py
+    had passed)."""
+    if len(words) < 2:
+        return False
+    p = os.path.relpath(words[1], root) if os.path.isabs(words[1]) else words[1]
+    return os.path.normpath(p).replace("\\", "/") in PY_OPENS_NONE
 
 
 def py_analyse(art, probe_line, dev, sw, words):
@@ -2555,7 +2617,7 @@ def plant_leg(leg, d, probe_line, unpublished):
     by = {}
     for r in recs:
         by.setdefault(proc_format(os.path.basename(r["real"]), r["argv"]), []).append(r)
-    caught, missed, where = 0, [], []
+    caught, missed, where, formats = 0, [], [], set()
     tmp = tempfile.mkdtemp(prefix="plant_", dir=os.path.dirname(d))
 
     def copy_run(rs):
@@ -2566,10 +2628,11 @@ def plant_leg(leg, d, probe_line, unpublished):
             if any(n.startswith(t + ".") for t in tags):
                 shutil.copy(os.path.join(d, n), os.path.join(tmp, n))
 
-    def trial(rs, edit, want, key, label):
+    def trial(rs, edit, want, key, label, fmt=None):
         """rs's kept files and their children's copied, one plant made in the
         copy (edit() says why it refused, or None), and analyse() on it: the
-        plant caught by name in res[key] alone."""
+        plant caught by name in res[key] alone. fmt: the format it is
+        planted at (none for the driver's, which runs at no format)."""
         nonlocal caught
         copy_run(rs)
         why = edit()
@@ -2578,11 +2641,13 @@ def plant_leg(leg, d, probe_line, unpublished):
             return
         res = analyse(tmp, probe_line, unpublished)
         c = res["children"]
-        got = {"differ": res["differ"], "child": c["differ"], "driver": res["driver_short"]}
-        others = [x for k, v in got.items() if k != key for x in v] + c["unpaired"] + c["sw_device"]
+        got = {"differ": res["differ"], "child": c["differ"], "driver": res["driver_short"], "noline": c["no_line"]}
+        others = [x for k, v in got.items() if k != key for x in v] + c["unpaired"] + c["sw_device"] + c["unfounded"]
         if len(got[key]) == 1 and want in got[key][0] and not others:
             caught += 1
             where.append(label)
+            if fmt:
+                formats.add(fmt)
         else:
             missed.append("%s: %s" % (label, "; ".join([short(x, 200) for x in got[key][:1]] or ["NOT caught"])
                                       + ("; and besides %s" % short(others[0], 200) if others else "")))
@@ -2597,7 +2662,7 @@ def plant_leg(leg, d, probe_line, unpublished):
             trial(rs, lambda i=i, got=got: land_line(os.path.join(tmp, q["tag"] + ".dev.out"), i, out[i], got[0]),
                   ("(its place %s): stdout line %d," % (q["tree"].split("/", 2)[2], i + 1)) if key == "child"
                   else "stdout line %d," % (i + 1), key,
-                  "%s: %s stdout line %d (%s to %s)" % (fmt, who, i + 1, got[1], got[2]))
+                  "%s: %s stdout line %d (%s to %s)" % (fmt, who, i + 1, got[1], got[2]), fmt)
         return bool(rows)
 
     def arch_plants(fmt, rs, q, key, who, archives):
@@ -2611,7 +2676,7 @@ def plant_leg(leg, d, probe_line, unpublished):
                 pos = field_offset(x, k) + len(dt) - 1
                 trial(rs, lambda name=name, pos=pos: land_byte(os.path.join(tmp, name), pos),
                       "field %s, byte %d" % (nm, len(dt) - 1), key,
-                      "%s: %s %s, snapshot %d, field %s, its last byte" % (fmt, who, label, s, nm))
+                      "%s: %s %s, snapshot %d, field %s, its last byte" % (fmt, who, label, s, nm), fmt)
             return True
         return False
 
@@ -2640,6 +2705,38 @@ def plant_leg(leg, d, probe_line, unpublished):
                             [("its working directory's %s" % n, read(os.path.join(d, q["tag"] + ".dev-cwd-" + n), True),
                               q["tag"] + ".dev-cwd-" + n) for n in q.get("cwd_archives", [])]):
                         done.add("child arch")
+                # a child of a mode that opens the device, its device line
+                # taken out, as one that ran in software would print (item 12):
+                # a --hook-child where there is one
+                lit = [q for q in sorted(kids.get(r["tag"], []), key=lambda q: q.get("started", 0))
+                       if q["tree"].split("/")[1] == "dev" and q["tree"].split("/", 2)[2] in tw and q.get("artifact")
+                       and not q.get("under_standin")
+                       and any(l.startswith(DEVICE_LINE) for l in
+                               (read(os.path.join(d, q["tag"] + ".dev.err")) or "").splitlines())]
+                lit.sort(key=lambda q: child_mode(q)[1] != "--hook-child")
+                if "child line" not in done and lit:
+                    q = lit[0]
+                    place = q["tree"].split("/", 2)[2]
+
+                    def unlit(q=q):
+                        p = os.path.join(tmp, q["tag"] + ".dev.err")
+                        text = read(p)
+                        if text is None:
+                            return "its target, %s.dev.err, is not there" % q["tag"]
+                        lines = text.splitlines()
+                        kept = [l for l in lines if not l.startswith(DEVICE_LINE)]
+                        if len(kept) == len(lines):
+                            return "its target, a device line, is not in %s.dev.err" % q["tag"]
+                        with open(p, "w", newline="\n") as f:
+                            f.write("\n".join(kept) + ("\n" if kept else ""))
+                        after = (read(p) or "").splitlines()
+                        return None if after == kept and not any(l.startswith(DEVICE_LINE) for l in after) \
+                            else "it did not land"
+                    trial([r], unlit, "(its place %s): no device line, and %s %s is not a mode that opens none"
+                          % (place, prog, child_mode(q)[1]), "noline",
+                          "%s: %s's child %s (its place %s), its device line taken out" % (
+                              fmt, prog, child_mode(q)[1], place), fmt)
+                    done.add("child line")
             # a device archive a flag names, recorded as missing (item 10)
             for r in by[fmt]:
                 o = next((o for o in r.get("outputs", []) if o[0] == "arch" and not o[1].endswith(":missing")), None)
@@ -2659,7 +2756,7 @@ def plant_leg(leg, d, probe_line, unpublished):
                     return None if back.count([o[0], o[1] + ":missing"]) == 1 and o not in back else "it did not land"
                 trial([r], gone, "its %s archive: the device's archive is missing" % o[1], "differ",
                       "%s: %s %s, its %s archive recorded as missing" % (fmt, os.path.basename(r["real"]),
-                                                                       " ".join(r["argv"][:2]), o[1]))
+                                                                       " ".join(r["argv"][:2]), o[1]), fmt)
                 break
         # a driver showing one device line fewer than its children (item 10)
         for dr in drivers:
@@ -2699,8 +2796,10 @@ def plant_leg(leg, d, probe_line, unpublished):
                 absent.append(("refused, " + why) if why else "NOT refused: it landed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    planted = sorted({w.split(":")[0] for w in where})
+    planted = sorted(formats)
     bare = [f for f in sorted(by) if f not in planted]
+    if any(w.startswith(tuple("%s " % os.path.basename(dr["real"]) for dr in drivers)) for w in where):
+        planted.append("and the driver's")
     kinds = ["%d in children run through argv[0]" % sum("child" in w for w in where)] if kids else []
     verdict(caught > 0 and not missed and len(absent) == 2 and not any(a.startswith("NOT") for a in absent),
             "%s: the planted differences, each alone in a copy of what the leg kept of a process and its children, "
@@ -2923,7 +3022,12 @@ def rule_controls(probe_line, work):
     (j) a driver whose stderr holds one device line fewer, or one more, than
     its children's records: FAILs; as many: passes.
     (k) an archive a flag names that the device's run recorded as missing:
-    FAILs, by name; the same record with the archive kept: passes."""
+    FAILs, by name; the same record with the archive kept: passes.
+    (l) a gate_real child of the device's run that prints no device line: in
+    a mode CHILD_OPENS_NONE lists (--switch-child), passes as one that opened
+    none; a --hook-child, which opens the device, FAILs by name; and a child
+    marked as run under a stand-in with no stand-in above it FAILs by name
+    (round 6, G1's item 12, VG1's finding 2 and its minor notes)."""
     base = os.path.join(work, "rule_controls")
     shutil.rmtree(base, ignore_errors=True)
     os.makedirs(base)
@@ -2933,13 +3037,17 @@ def rule_controls(probe_line, work):
           "argv": [sys.executable, "script"]}
     dev, sw = (0, "same\n", "", [pr]), (0, "same\n", "", [dict(pr, artifact="")])
     got = {w: py_analyse(art, probe_line, dev, sw, [sys.executable, w, "--library", "x"])
-           for w in ("python/example_equivalence.py", "tools/check_exports.py")}
+           for w in ("python/example_equivalence.py", "tools/check_exports.py", "my_tools/check_exports.py")}
     bad, good = got["python/example_equivalence.py"], got["tools/check_exports.py"]
+    alike = got["my_tools/check_exports.py"]
     named = [x for x in bad[2] if x.startswith("no process of this command ran on the device")]
-    verdict(not bad[0] and bool(named) and good[0],
+    named2 = [x for x in alike[2] if x.startswith("no process of this command ran on the device")]
+    verdict(not bad[0] and bool(named) and good[0] and not alike[0] and bool(named2),
             "control i: a Python command whose one process made no library call on the device's environment: "
-            "python/example_equivalence.py %s; tools/check_exports.py, the one allowed to open no engine, %s"
+            "python/example_equivalence.py %s; my_tools/check_exports.py, the allowed path's end and not the path, "
+            "%s; tools/check_exports.py, the one allowed to open no engine, %s"
             % ("FAILs by name (%s)" % short(named[0], 120) if named and not bad[0] else "NOT CAUGHT",
+               "FAILs by name" if named2 and not alike[0] else "NOT CAUGHT",
                "passes" if good[0] else "FAILs too (%s)" % short("; ".join(good[2]), 160)))
 
     def record(d, tag, prog, argv, started, err, extra=None, out="ok\n"):
@@ -2994,6 +3102,34 @@ def rule_controls(probe_line, work):
             "%s; the same record with its archive kept, %s"
             % ("FAILs by name (%s)" % short(named[0], 160) if named and not seen["missing"][0] else "NOT CAUGHT",
                "passes" if seen["kept"][0] else "FAILs (%s)" % short("; ".join(seen["kept"][1]), 160)))
+    # (l) a gate_real top-level run and one child with its twin, the child's
+    # mode, its device line and its stand-in mark as each case says
+    seen = {}
+    for name, mode, line, mark in (("switch", "--switch-child", False, False), ("hook", "--hook-child", False, False),
+                                   ("hook lit", "--hook-child", True, False), ("marked", "--hook-child", True, True)):
+        d = os.path.join(base, "child-" + name.replace(" ", "-"))
+        os.makedirs(d)
+        record(d, "inv-1-1", "gate_real", ["--fp64"], 100.0, probe_line + "\n",
+               {"sw_rc": 0, "sw_argv": ["--fp64"], "sw_notes": [], "sw_cwd_archives": []})
+        for side, tag in (("dev", "inv-2-2"), ("sw", "inv-3-3")):
+            record(d, tag, "gate_real", [mode, "gate_real_hook.bin", "1"], 110.0 if side == "dev" else 160.0,
+                   probe_line + "\n" if (side == "dev" and line) else "",
+                   {"tree": "inv-1-1/%s/1" % side, "artifact": art if side == "dev" else "",
+                    "under_standin": mark and side == "dev"}, out="child: done\n")
+        res = analyse(d, probe_line, [])
+        seen[name] = (witness_verdict("", res)[0], res["children"])
+    sw_none = [w for w, pl in seen["switch"][1]["none"]]
+    hooked = seen["hook"][1]["no_line"]
+    marked = seen["marked"][1]["unfounded"]
+    verdict(seen["switch"][0] and len(sw_none) == 1 and not seen["hook"][0] and len(hooked) == 1
+            and "--hook-child" in hooked[0] and seen["hook lit"][0] and not seen["marked"][0] and len(marked) == 1,
+            "control l: a gate_real child of the device's run with no device line: a --switch-child, a mode listed "
+            "as opening none, %s; a --hook-child, which opens the device, %s; the same --hook-child with its device "
+            "line, %s; and that one marked as run under a stand-in with none above it, %s"
+            % ("passes as one that opened none" if seen["switch"][0] and sw_none else "FAILs",
+               "FAILs by name (%s)" % short(hooked[0], 140) if hooked and not seen["hook"][0] else "NOT CAUGHT",
+               "passes" if seen["hook lit"][0] else "FAILs",
+               "FAILs by name (%s)" % short(marked[0], 140) if marked and not seen["marked"][0] else "NOT CAUGHT"))
 
 
 def reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev):
@@ -3240,7 +3376,7 @@ def main():
     # the verdict reader, held to every last line the gates can print
     # (control r); it opens nothing, and runs before any leg is read by it
     reader_control()
-    # the witness's own rules, on records written here (controls i, j and k)
+    # the witness's own rules, on records written here (controls i, j, k and l)
     rule_controls(probe_line, work)
     if args.reach:
         return reach(args, legs, shadow, work, art, probe_line, unpublished, env_dev)
