@@ -35,8 +35,12 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <limits.h>
+
+#include <sys/stat.h>
 
 #include "rebound.h"
+#include "binarydata.h"      /* reb_binarydata_simulation_to_stream(): the archive guard's bound */
 #include "cft.h"
 #include "cft_ias15.h"
 #include "cft_ias15_internal.h"
@@ -210,10 +214,10 @@ static void count_at_load_drop(const struct cft_ias15_state *st){
  * callback runs before a save, so it is kept current where the view
  * changes: set by the hooks, cleared by publish() at the end of a step. */
 static void reread_mark(struct cft_ias15_state *st, int pending){
-    /* A loaded value other than 0 or 1 is the file's damage, left as it
-     * came for the one check to refuse at the first step. */
-    if (st->reread > 1) return;
-    st->reread = pending ? 1u : 0u;
+    /* A loaded value past 2 is the file's damage, left as it came for the
+     * one check to refuse at the first step. */
+    if (st->reread > 2) return;
+    st->reread = cft_ias15_reread_mark(st, pending);
 }
 
 /* REBOUND's ias15->N_allocated, in particles rather than in 3N.
@@ -449,7 +453,7 @@ static void publish_state(struct cft_ias15_state *st){
 static void publish(struct cft_ias15_state *st){
     publish_state(st);
     cft_ias15_set_lengths(st);
-    st->reread = view_valid ? 0u : 1u;   /* item 24 */
+    st->reread = cft_ias15_reread_mark(st, !view_valid);   /* items 24 and 32 */
 }
 
 /* REBOUND's ias15->iterations_max_exceeded, and its warning.
@@ -848,13 +852,15 @@ static int adopt_loaded_state(struct reb_simulation *r, struct cft_ias15_state *
     ias15_engine_get_xv_f64(view_x, view_v);
     view_valid = 1;
     size_t had;
-    if (own_count || count_at_load(st, &had) || st->reread == 1){
+    if (own_count || count_at_load(st, &had) || st->reread != 0){
         /* ...unless the state was saved between a count change and the
          * next step, or the caller changed the count after the load (only
          * at accurate = 0 by here; item 18) - even back to what it was -
          * or the archive says a re-read was pending when it was saved
          * (cft_reread, item 24: a removal and an add that left the count
-         * where it was): then the view is what the hooks left, invalid, at
+         * where it was; a 2, a change saved at accurate = 1 that the state
+         * did not take, reaches here only at accurate = 0, where it is the
+         * same re-read - item 32): then the view is what the hooks left, invalid, at
          * the count before the change, and the first step's branch takes
          * the change from there (item 16, above), as the run that made it
          * did. */
@@ -1031,7 +1037,7 @@ static int adopt_early(struct reb_simulation *r, struct cft_ias15_state *st, siz
  * name (item 28; the lead's ruling: the hooks mark it at both settings). */
 static void hook_not_carried(struct cft_ias15_state *st, size_t n_load, int why_not){
     count_at_load_note(st, n_load, why_not);
-    reread_mark(st, 1);   /* a re-read at accurate = 0; at 1, a change not carried */
+    reread_mark(st, 1);   /* 1, a re-read at accurate = 0; 2 at 1, a change not carried (item 32) */
 }
 
 /* ------------------------------------------------------------------ */
@@ -1218,6 +1224,302 @@ static void cft_force_hook(void *user, int n, double h_n, double dt,
 }
 
 /* ------------------------------------------------------------------ */
+/* The automatic archive's guard (round 6, R7, item 30; decision 17)    */
+/* ------------------------------------------------------------------ */
+/* WHERE A LONG IS 4 BYTES (Windows), REBOUND's simulationarchive.c works an
+ * archive with long fseek and ftell and a stat() whose size is 32 bits. Past
+ * 2^31 - 1 bytes its index stops short, so its "last" snapshot is an earlier
+ * one, and its append finds no file (stat fails) and writes a new one over
+ * the archive (MEASURED, R7's urgent-R7-rebound-2gib: a 2.18 GB archive
+ * became a 56 MB file of one snapshot). Logan's decision 17: the drop-in
+ * keeps REBOUND's AUTOMATIC archive below that size.
+ *
+ * WHEN REBOUND SAVES. READ, at the pin (simulation.c:392-459, 500-515):
+ * reb_simulation_integrate() and reb_simulation_steps() run the user's
+ * heartbeat, then { archive heartbeat; step; user's heartbeat } until done,
+ * then synchronize and one more archive heartbeat. The archive heartbeat
+ * (simulationarchive.c:379) saves at most once for each schedule it finds
+ * set: _auto_interval against _next and t, _auto_walltime against _next
+ * and walltime, _auto_step against _next_step and steps_done. So after a
+ * step of this integrator and before its next one, at most 2 m saves are
+ * made, m the schedules set: within a call, the heartbeat before the next
+ * step; at a call's end, the heartbeat after its loop and the next call's
+ * first.
+ *
+ * HOW BIG A SAVE IS. READ, simulationarchive.c:441-610 and binarydata.c's
+ * reb_binarydata_diff(): an append adds the diff against the archive's
+ * FIRST snapshot, an "end" field (16 + 4 bytes) and a blob (12). The diff
+ * writes whole (16 + name + data) each field of the state that differs
+ * from the first snapshot or is not in it, and for each field of the first
+ * snapshot that the state lacks, its header and its name (16 + name). The
+ * state's own stream (reb_binarydata_simulation_to_stream) is a 64-byte
+ * header, the same fields whole, the end field and the blob. So an append
+ * is at most that stream, less 64, plus V: the headers and names of every
+ * field of the first snapshot, which guard_first_headers() reads from the
+ * file by REBOUND's own walk.
+ *
+ * The heartbeat saves the state AFTER the step, and a step makes it larger
+ * with no add: the first step publishes the wide state (before it,
+ * REBOUND's writer skips every zero-length field), and the step after an
+ * add or a remove publishes it at the new count, the high-water family
+ * included (publish_state). So B, the bound, is the stream of the state as
+ * it is, plus for each of this integrator's buffers what it may grow to by
+ * the next publish (3N elements for the wide state, 3 max(mark, N) for the
+ * alias family, one element for each of the clock's, the identity's
+ * maximum), with a header and a name where it is absent now, plus V. Every
+ * save before the next check is then at most B - 64.
+ *
+ * THE CHECK, before each step: S the archive's size in 64 bits, L the
+ * limit. The step is taken only while S + 2 m B <= L, so that the saves
+ * before the next step cannot pass L. Otherwise it is refused, by name,
+ * and the automatic archive is stopped: its schedules are set to 0, so the
+ * heartbeat after the refused step saves nothing. Stopped by its schedules
+ * and not by its name, because the pin's heartbeat checks the name inside
+ * (simulationarchive.c:380) and REBOUND's main (c3d71243) leaves that check
+ * to its callers; with no schedule set, either saves nothing.
+ *
+ * WHAT IT DOES NOT SEE. A save the user calls. A call that takes no step,
+ * whose heartbeat after the loop saves once. The first save of a call, when
+ * it is due before the call's first step: a changed schedule (the setters
+ * put _next at t or steps_done), a walltime schedule (always), a new
+ * simulation saving to an existing archive, a resumed run whose saved
+ * _next is behind t. No code of an integrator runs before that heartbeat,
+ * so the guard cannot stop it. Below 2 GiB it appends and the guard refuses
+ * at the next step; past 2 GiB REBOUND's stat() fails and the save REPLACES
+ * the archive with one snapshot, which the guard then reads as a small
+ * archive, and it does not refuse: it cannot tell (R7's
+ * urgent-R7-guard-first-save, the lead's ruling). A change the user's
+ * heartbeat makes other than an add (variational particles, names) is
+ * measured at the next step, after the save it precedes.
+ *
+ * COST: B serialises the state, so it is not computed at every step. After
+ * a check that allows, the next (L - S) / (2 m B) - 1 steps need none; a
+ * change of the file, of the schedules, of N or of REBOUND's other counts,
+ * or another simulation, forces one at the next step. An add checks at
+ * once, from the last B and a bound for each body added, because a
+ * heartbeat may add a body and then save before the next step. */
+#define GUARD_LIMIT       2147483647LL
+#define GUARD_TEST_LIMIT  1048576LL
+static const struct cft_ias15_state *guard_st;   /* whose measurement */
+static char        guard_file[512];               /* the file it was for */
+static int         guard_modes;                   /* how many schedules */
+static size_t      guard_N, guard_counts[3];       /* REBOUND's counts at it */
+static int         guard_display;
+static long long   guard_B;                       /* the bound it found */
+static long long   guard_in_force;                /* the bound every save is held to now */
+static uint64_t    guard_steps_left;              /* steps before the next check */
+static const struct cft_ias15_state *guard_refused_st;   /* an add's refusal, said at the next step */
+static struct { long long S, more, L; int cut; char tail[40]; } guard_why;   /* the refusal's numbers */
+
+/* The limit, and whether the guard acts: where a long is 4 bytes, at
+ * 2^31 - 1; and anywhere at 1 MiB when CFT_REBOUND_ARCHIVE_LIMIT=1, the
+ * gate's test hook, which says so once on stderr. */
+static long long guard_limit(int *active){
+    static int said;
+    const char *v = getenv("CFT_REBOUND_ARCHIVE_LIMIT");
+    if (v && !strcmp(v, "1")){
+        if (!said){
+            fprintf(stderr, "cft-rebound: CFT_REBOUND_ARCHIVE_LIMIT is set: the automatic archive's limit "
+                    "is %lld bytes, not %lld, on every platform (the archive guard's test hook; never set "
+                    "it).\n", GUARD_TEST_LIMIT, GUARD_LIMIT);
+            fflush(stderr);
+            said = 1;
+        }
+        *active = 1;
+        return GUARD_TEST_LIMIT;
+    }
+    *active = sizeof(long) < 8;
+    return GUARD_LIMIT;
+}
+static int guard_modes_of(const struct reb_simulation *r){
+    return (r->simulationarchive_auto_interval != 0.) + (r->simulationarchive_auto_walltime != 0.)
+         + (r->simulationarchive_auto_step != 0);
+}
+/* REBOUND's counts of what else its stream carries at a variable length. */
+static void guard_counts_of(const struct reb_simulation *r, size_t c[3], int *display){
+    c[0] = r->N_var;
+    c[1] = r->N_var_config;
+    c[2] = r->N_name_list;
+    *display = r->display_settings != NULL;
+}
+/* The archive's size in 64 bits; 0 when there is none yet. */
+static long long guard_file_size(const char *name){
+#ifdef _WIN32
+    struct _stat64 s;
+    return _stat64(name, &s) == 0 ? (long long)s.st_size : 0;
+#else
+    struct stat s;
+    return stat(name, &s) == 0 ? (long long)s.st_size : 0;
+#endif
+}
+/* V: the header and the name of every field of the archive's first
+ * snapshot, read as REBOUND's append reads them (simulationarchive.c:
+ * 444-466). 0 with no file, and when that walk fails, since REBOUND's
+ * append then saves nothing. */
+static long long guard_first_headers(const char *file){
+    FILE *f = fopen(file, "rb");
+    if (!f) return 0;
+    long long v = 0;
+    struct reb_binarydata_field fl;
+    char name[REB_STRING_SIZE_MAX];
+    if (fseek(f, 64, SEEK_SET)){ fclose(f); return 0; }
+    for (;;){
+        if (fread(&fl, sizeof fl, 1, f) != 1 || fl.size_name == 0 || fl.size_name > REB_STRING_SIZE_MAX
+            || fread(name, (size_t)fl.size_name, 1, f) != 1){ v = 0; break; }
+        name[fl.size_name - 1] = '\0';
+        if (!strcmp(name, "end")) break;
+        v += (long long)(sizeof fl + fl.size_name);
+        if (fl.size_data > (uint64_t)LONG_MAX || fseek(f, (long)fl.size_data, SEEK_CUR)){ v = 0; break; }
+    }
+    fclose(f);
+    return v;
+}
+/* What this integrator's buffers may add to the state's stream by the next
+ * publish: each up to its largest length at this count, and a header and
+ * a name, as output_fields_from_list() forms it, for each absent now. */
+static long long guard_growth(const struct reb_simulation *r, const struct cft_ias15_state *st){
+    const long long w = (long long)cft_format_size((cft_format)st->format);
+    const long long n3 = 3LL * (long long)r->N;
+    long long hi3 = 3LL * (long long)(engine_hiwater_N > r->N ? engine_hiwater_N : r->N);
+    if ((long long)st->hiwater_n_elem > hi3) hi3 = (long long)st->hiwater_n_elem;
+    const size_t pre = strlen("integrator.") + strlen(r->integrator.name) + 1;
+    long long g = 0;
+    for (const struct reb_binarydata_field_descriptor *d = cft_ias15_field_descriptor_list; d->name[0]; d++){
+        if (d->dtype != REB_POINTER) continue;
+        const long long now = (long long)(*(const size_t *)((const char *)st + d->offset_N) * d->element_size);
+        long long most;
+        if (CFT_IN_LENGTHS(blob_bytes, d->offset_N))             most = n3 * w;
+        else if (CFT_IN_LENGTHS(alias_bytes, d->offset_N))       most = hi3 * w;
+        else if (CFT_IN_LENGTHS(clock_field_bytes, d->offset_N)) most = w;
+        else if (d->offset_N == CFT_OFF(identity_bytes))         most = IAS15_ENGINE_IDENTITY_MAX;
+        else                                                     most = (n3 > hi3 ? n3 : hi3) * w;
+        if (now > 0) g += most > now ? most - now : 0;
+        else         g += (long long)(sizeof(struct reb_binarydata_field) + pre + strlen(d->name) + 1) + most;
+    }
+    return g;
+}
+/* B: the state's stream now, what this integrator's buffers may add to it
+ * by the next publish, and V. */
+static long long guard_measure(struct reb_simulation *r, const struct cft_ias15_state *st, const char *file){
+    char *buf = NULL;
+    size_t n = 0;
+    reb_binarydata_simulation_to_stream(r, &buf, &n);
+    if (buf) reb_free(buf);                         /* REBOUND's allocation */
+    return (long long)n + guard_growth(r, st) + guard_first_headers(file);
+}
+/* What one add may grow the stream by before the next measurement: a
+ * particle, three elements of each wide and alias buffer, and a header and
+ * a name should the particles be a new field. */
+static long long guard_per_body(const struct cft_ias15_state *st){
+    const long long w = (long long)cft_format_size((cft_format)st->format);
+    return (long long)sizeof(struct reb_particle) + (long long)(CFT_N_BLOBS + CFT_N_ALIAS_BLOBS) * 3 * w
+         + (long long)sizeof(struct reb_binarydata_field) + REB_STRING_SIZE_MAX;
+}
+static void guard_record(const struct reb_simulation *r, const struct cft_ias15_state *st, const char *file,
+                         int m, long long B){
+    guard_st = st;
+    guard_modes = m;
+    guard_N = r->N;
+    guard_counts_of(r, guard_counts, &guard_display);
+    guard_B = B;
+    guard_in_force = B;
+    const size_t l = strlen(file);
+    snprintf(guard_file, sizeof guard_file, "%s", l < sizeof guard_file ? file : "");
+}
+static int guard_same(const struct reb_simulation *r, const struct cft_ias15_state *st, const char *file, int m){
+    size_t c[3];
+    int display;
+    guard_counts_of(r, c, &display);
+    return guard_st == st && guard_modes == m && guard_N == r->N && !memcmp(c, guard_counts, sizeof c)
+        && guard_display == display && strlen(file) < sizeof guard_file && !strcmp(guard_file, file);
+}
+/* The refusal: its numbers kept, the automatic archive stopped. */
+static void guard_stop(struct reb_simulation *r, const char *file, long long S, long long more, long long L){
+    const size_t l = strlen(file);
+    guard_why.S = S;
+    guard_why.more = more;
+    guard_why.L = L;
+    guard_why.cut = l > 32;
+    snprintf(guard_why.tail, sizeof guard_why.tail, "%s", l > 32 ? file + l - 32 : file);
+    r->simulationarchive_auto_interval = 0.;
+    r->simulationarchive_auto_walltime = 0.;
+    r->simulationarchive_auto_step = 0;
+    guard_st = NULL;
+    guard_file[0] = '\0';
+    guard_steps_left = 0;
+}
+static void guard_refuse(struct reb_simulation *r){
+    refuse(r, "ias15_cft: automatic archive %s%.32s is %lld bytes, and the next saves add up to %lld, "
+              "past %lld. It is stopped: save to a new archive, or run where a long is 64 bits.",
+           guard_why.cut ? "..." : "", guard_why.tail, guard_why.S, guard_why.more, guard_why.L);
+}
+/* Whether the saves before the next step stay within the limit; when they
+ * may not, the archive is stopped and 0 returned. */
+static int guard_ok(struct reb_simulation *r, const struct cft_ias15_state *st){
+    const char *file = r->simulationarchive_filename;
+    if (!file) return 1;
+    const int m = guard_modes_of(r);
+    if (!m) return 1;
+    if (guard_steps_left > 0 && guard_same(r, st, file, m)){
+        guard_steps_left--;
+        return 1;
+    }
+    int active;
+    const long long L = guard_limit(&active);
+    if (!active){
+        guard_record(r, st, file, m, 0);
+        guard_steps_left = 1000000;
+        return 1;
+    }
+    const long long S = guard_file_size(file), B = guard_measure(r, st, file);
+    if (S <= L - 2LL * m * B){
+        guard_record(r, st, file, m, B);
+        guard_steps_left = B > 0 ? (uint64_t)((L - S) / (2LL * m * B)) - 1 : 0;
+        return 1;
+    }
+    guard_stop(r, file, S, 2LL * m * B, L);
+    return 0;
+}
+/* An add makes the next save larger, and a heartbeat may make that save
+ * before the next step, so an add checks at once: from the last B and a
+ * bound for each body since, or a measurement when there is none. A hook
+ * cannot raise a refusal (item 26), so the archive is stopped here and the
+ * refusal said at the next step. */
+static void guard_after_add(struct reb_simulation *r, const struct cft_ias15_state *st){
+    const char *file = r->simulationarchive_filename;
+    if (!file) return;
+    const int m = guard_modes_of(r);
+    if (!m) return;
+    guard_steps_left = 0;                           /* the next step measures */
+    int active;
+    const long long L = guard_limit(&active);
+    if (!active || guard_refused_st) return;
+    long long B;
+    if (guard_st == st && guard_modes == m && r->N >= guard_N && strlen(file) < sizeof guard_file
+        && !strcmp(guard_file, file)){
+        size_t c[3];
+        int display;
+        guard_counts_of(r, c, &display);
+        B = !memcmp(c, guard_counts, sizeof c) && display == guard_display
+          ? guard_B + (long long)(r->N - guard_N) * guard_per_body(st) : -1;
+    } else B = -1;
+    if (B < 0){
+        B = guard_measure(r, st, file);
+        guard_record(r, st, file, m, B);
+    }
+    guard_in_force = B;
+    const long long S = guard_file_size(file);
+    if (S <= L - 2LL * m * B) return;
+    guard_stop(r, file, S, 2LL * m * B, L);
+    guard_refused_st = st;
+}
+/* The bound every save is held to now, or -1 when the guard holds none:
+ * for tests/gate_real.c's sequence 21, which measures each save against it. */
+long long cft_ias15_archive_guard_bound(void){
+    return guard_st ? guard_in_force : -1;
+}
+
+/* ------------------------------------------------------------------ */
 /* The step                                                            */
 /* ------------------------------------------------------------------ */
 static void cft_ias15_step(struct reb_simulation *r, void *p){
@@ -1226,6 +1528,18 @@ static void cft_ias15_step(struct reb_simulation *r, void *p){
     r->gravity_ignore_terms = REB_GRAVITY_IGNORE_TERMS_NONE;   /* as REBOUND's ias15 step does */
 
     if (!supported(r, st)) return;
+
+    /* The automatic archive's guard (item 30): before any step after which
+     * REBOUND's heartbeat could save past the limit. */
+    if (guard_refused_st == st){                    /* an add stopped it */
+        guard_refused_st = NULL;
+        guard_refuse(r);
+        return;
+    }
+    if (!guard_ok(r, st)){
+        guard_refuse(r);
+        return;
+    }
 
     if (r->N == 0){                 /* REBOUND's own empty branch, verbatim */
         r->t += r->dt;
@@ -1482,6 +1796,18 @@ static void cft_ias15_free(void *p){
     struct cft_ias15_state *st = p;
     if (!st) return;
     count_at_load_drop(st);
+    /* The archive guard's countdown and any refusal it kept are this
+     * simulation's (item 30). The guard knows a simulation by its state's
+     * address, and the next state can be allocated where this one was:
+     * MEASURED at fp256, a resumed run and a new simulation on the same
+     * archive inherited a countdown and skipped their first check, and
+     * neither was refused. */
+    if (guard_st == st){
+        guard_st = NULL;
+        guard_file[0] = '\0';
+        guard_steps_left = 0;
+    }
+    if (guard_refused_st == st) guard_refused_st = NULL;
     const int was_owner = (engine_owner == st);
     if (engine_owner == st){
         /* The engine's buffers are the process's and stay allocated;
@@ -1543,9 +1869,7 @@ static void cft_ias15_free(void *p){
  * engine, and a new binding starts from an invalid view. If it holds a
  * loaded wide state, the count its particles had at the load is recorded
  * for that first step (count_at_load above; items 18 and 19). */
-static void cft_ias15_did_add_particle(struct reb_simulation *r){
-    struct cft_ias15_state *st = cft_ias15_get_state(r);
-    if (!st) return;
+static void did_add_particle(struct reb_simulation *r, struct cft_ias15_state *st){
     if (engine_owner != st){
         if (!cft_ias15_holds_buffers(st) || r->N < 1) return;
         /* REBOUND has appended it, so the count before it is one less. At
@@ -1581,6 +1905,14 @@ static void cft_ias15_did_add_particle(struct reb_simulation *r){
     }
     view_valid = 0;
     reread_mark(st, 1);              /* a save before the next step says it (item 24) */
+}
+/* The add itself, then the archive guard's check of the larger snapshot
+ * (item 30), whichever way the add was taken. */
+static void cft_ias15_did_add_particle(struct reb_simulation *r){
+    struct cft_ias15_state *st = cft_ias15_get_state(r);
+    if (!st) return;
+    did_add_particle(r, st);
+    guard_after_add(r, st);
 }
 
 static void cft_ias15_will_remove_particle(struct reb_simulation *r, size_t index){

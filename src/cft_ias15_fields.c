@@ -220,21 +220,59 @@ int cft_ias15_check_loaded(const struct cft_ias15_state *s, uint64_t engine_dige
                          "%u, not 0. The file is damaged.", (unsigned)s->reread_pad);
         return CFT_CHECK_VALUE;
     }
-    /* The re-read is 0 or 1 (round 6, R7, item 24). */
-    if (s->reread > 1){
-        snprintf(why, n, "the archive's cft_reread is %u, which is not 0 or 1: the file is "
+    /* The same for cft_archive_version (round 6, R7, item 33; VR7's fifth
+     * look: REBOUND's own load resumed one of 8 bytes, 1 in its high half,
+     * because nothing read the word after it). The ruling: hold the word
+     * after every scalar of ours that REBOUND copies by stored length, or
+     * say why it needs none. The 8-byte ones - cft_epsilon, cft_min_dt,
+     * cft_E, cft_abi_0 and _1, cft_constants_digest,
+     * cft_iterations_max_exceeded, cft_hiwater_n_elem, cft_n_elem - are
+     * longer only at 9 bytes or more, upstream's (the lead's ruling 3).
+     * Of the 4-byte ones (offsets MEASURED by offsetof on the 64-bit
+     * builds, tests/gate_real.c's item 33 lines holding each):
+     *   - cft_adaptive_mode, cft_format, cft_max_iter and cft_arith_fma:
+     *     the 4 bytes after each are the next of these and then
+     *     cft_accurate, whose own field every save writes later, so
+     *     REBOUND's reader writes them again;
+     *   - cft_accurate and cft_provenance: the 4 bytes after each are
+     *     padding before a pointer (offsets 36 and 852), which no member
+     *     uses;
+     *   - cft_archive_version and cft_reread: the 4 bytes after each are
+     *     a pad member that create() zeroes and no field names, held to 0
+     *     here. */
+    if (s->archive_version_pad){
+        snprintf(why, n, "the archive's cft_archive_version is longer than its 4 bytes: the 4 after "
+                         "them read %u, not 0. The file is damaged.", (unsigned)s->archive_version_pad);
+        return CFT_CHECK_VALUE;
+    }
+    /* The re-read is 0, 1 or 2 (round 6, R7, items 24 and 32). */
+    if (s->reread > 2){
+        snprintf(why, n, "the archive's cft_reread is %u, which is not 0, 1 or 2: the file is "
                          "damaged.", (unsigned)s->reread);
         return CFT_CHECK_VALUE;
     }
-    /* At accurate = 1 a change the state took leaves nothing to re-read -
-     * the hooks carry it - so a 1 is a change it did not take: a hook that
-     * could not adopt the loaded state marks it (round 6, R7, item 28;
-     * VR7's F5). Such a save holds the state from before the change beside
-     * the particles from after it. */
-    if (s->accurate && s->reread == 1){
-        snprintf(why, n, "the archive's cft_reread is 1 at accurate = 1: a save made after a count "
+    /* Judged by the setting the file was saved at, which the mark says
+     * (round 6, R7, item 32; the lead's ruling): 1 is a re-read pending at
+     * accurate = 0, 2 a change saved at accurate = 1. At accurate = 1 a
+     * change the state took leaves nothing to re-read - the hooks carry
+     * it - so a 2 is a change it did not take: a hook that could not adopt
+     * the loaded state marks it (item 28; VR7's F5). Such a save holds the
+     * state from before the change beside the particles from after it. A
+     * 1 met at accurate = 1 is a file saved at accurate = 0 and switched
+     * before its first step (VR7's fifth look: 2ce1492 gave it the 2's
+     * sentence), whose re-read accurate = 1 never takes. Before item 32
+     * the hooks marked 1 at accurate = 1 too; such a file from those builds
+     * is given the switch's sentence - refused either way. */
+    if (s->accurate && s->reread == 2){
+        snprintf(why, n, "the archive's cft_reread is 2 at accurate = 1: a save made after a count "
                          "change that the state did not take. Load one saved after a step, or the "
                          "snapshot before it.");
+        return CFT_CHECK_LENGTH;
+    }
+    if (s->accurate && s->reread == 1){
+        snprintf(why, n, "the archive was saved at accurate = 0 with a re-read pending (cft_reread "
+                         "1), and the state is now at accurate = 1: step once at accurate = 0 "
+                         "before switching, or load the snapshot before the change.");
         return CFT_CHECK_LENGTH;
     }
     /* No wide state at all: a simulation that has not stepped - one just

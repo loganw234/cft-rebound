@@ -163,6 +163,19 @@ void cft_ias15_set_pc_tol_shift(int shift);
 uint32_t           cft_ias15_flags_seen(void);
 unsigned long long cft_ias15_library_calls(void);
 
+/* The bound the automatic archive's guard holds every save to now, or -1
+ * when it holds none (round 6, R7, item 30): tests/gate_real.c measures
+ * each save against it. */
+long long cft_ias15_archive_guard_bound(void);
+
+/* What cft_reread says of a state between steps (round 6, R7, items 24,
+ * 28 and 32): 0 when nothing is pending; otherwise the setting it is
+ * saved at - 1, a re-read pending at accurate = 0; 2, a count change the
+ * state did not take at accurate = 1. */
+static inline uint32_t cft_ias15_reread_mark(const struct cft_ias15_state *s, int pending){
+    return !pending ? 0u : s->accurate ? 2u : 1u;
+}
+
 /* ---- the archive's own walkers and helpers (src/cft_archive.c) ------ */
 
 /* Check the shape of the descriptor list (names, widths, order, the
