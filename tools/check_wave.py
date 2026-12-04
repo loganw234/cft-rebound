@@ -1167,7 +1167,8 @@ def refusals(work, wave, dev, gpu):
     # (what, the problem file's text (None: no --problem), more arguments, rc, the sentence; {P} is the file's path)
     cases = [
         ("--format fp128", one, ["--format", "fp128"], 3, "--format fp128: the wave kernel is the hardware's binary64 only "
-         "(fp64); binary128 and binary256 wait for a device divide (ROUND5.md)"),
+         "(fp64); binary128 and binary256 need a divide and a square root inside a kernel, which this release does not "
+         "have"),
         ("--arith rebound", one, ["--arith", "rebound"], 3,
          "--arith rebound: the wave kernel is the port's FMA form only (--arith fma)"),
         ("--cs augmented", one, ["--cs", "augmented"], 3,

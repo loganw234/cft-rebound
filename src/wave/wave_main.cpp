@@ -433,7 +433,7 @@ int main(int argc, char **argv){
         else if (!strcmp(a, "--dump-constants")) do_dump = 1;
         else if (!strcmp(a, "--device-info")) do_info = 1;
         else if (!strcmp(a, "--quiet")) quiet = 1;
-        else if (!strcmp(a, "--format") && more){ if (strcmp(argv[++i], "fp64")) die(3, "--format %s: the wave kernel is the hardware's binary64 only (fp64); binary128 and binary256 wait for a device divide (ROUND5.md)", argv[i]); }
+        else if (!strcmp(a, "--format") && more){ if (strcmp(argv[++i], "fp64")) die(3, "--format %s: the wave kernel is the hardware's binary64 only (fp64); binary128 and binary256 need a divide and a square root inside a kernel, which this release does not have", argv[i]); }
         else if (!strcmp(a, "--arith") && more){ if (strcmp(argv[++i], "fma")) die(3, "--arith %s: the wave kernel is the port's FMA form only (--arith fma)", argv[i]); }
         else if (!strcmp(a, "--cs") && more){ if (strcmp(argv[++i], "kahan")) die(3, "--cs %s: the wave kernel carries Kahan's add_cs only (--cs kahan)", argv[i]); }
         else if (!strcmp(a, "--adaptive-mode") && more){ if (strcmp(argv[++i], "2")) die(3, "--adaptive-mode %s: the wave kernel is PRS23 only (2)", argv[i]); }
