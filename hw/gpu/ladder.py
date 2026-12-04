@@ -16,7 +16,7 @@
 #
 #   python3 hw/gpu/ladder.py run --tree T --out DIR --expect TEXT --problem FILE [--problem FILE...]
 #   python3 hw/gpu/ladder.py replay --tree T --problem FILE --out DIR (--twin | --port [--jobs J]
-#                                   [--order index|spread] [--members A-B,C,...] [--limit K])
+#                                   [--order index|spread|rspread] [--members A-B,C,...] [--limit K])
 #   python3 hw/gpu/ladder.py compare A B [--att-a DIR --att-b DIR]
 #   python3 hw/gpu/ladder.py compare-port A PORTDIR [--att-a DIR]
 #   python3 hw/gpu/ladder.py physics REC --problem FILE
@@ -44,7 +44,9 @@
 # member already replayed (its record complete, rc 0) is not run again; a file
 # STOP in --out stops the workers taking new members. --order spread takes the
 # members in bit-reversed index order, so that any prefix spreads over the
-# ring's radii (P2's waves are sorted by radius).
+# ring's radii (P2's waves are sorted by radius); rspread takes the same order
+# from its end, whose every prefix spreads too, so two hosts can take one rung
+# from its two ends and meet without running a member twice.
 #
 # COMPARE: two records of one problem from the wave program (two GPUs, or a
 # GPU and the twin), member by member, line by line, value by value. Set
@@ -316,9 +318,18 @@ def structure(ra, rb, port=False):
             da = [l for _, l in ra.other if l not in [m for _, m in rb.other]]
             db = [l for _, l in rb.other if l not in [m for _, m in ra.other]]
             bad.append("the other header lines differ: %r against %r" % (da[:2], db[:2]))
-        notes.append("set aside: backend=%s against backend=%s; identity %r against %r; device %r against %r"
-                     % (ha.get("backend"), hb.get("backend"), (ra.identity or "")[11:120], (rb.identity or "")[11:120],
-                        [d[9:80] for d in ra.device], [d[9:80] for d in rb.device]))
+        # the identity's words but the compiler: the same version, source and
+        # build (contract=off, fma=hardware, flags=checked) on both sides
+        ia = kv((ra.identity or "").split()[2:])
+        ib = kv((rb.identity or "").split()[2:])
+        ca, cb = ia.pop("compiler", None), ib.pop("compiler", None)
+        if not ia or ia != ib:
+            bad.append("the identity lines differ beyond compiler=: %r against %r" % (ia, ib))
+        notes.append("set aside: backend=%s against backend=%s; the identity's compiler=%s against compiler=%s (its "
+                     "other words held: %s); device %r against %r"
+                     % (ha.get("backend"), hb.get("backend"), (ca or "")[:60], (cb or "")[:60],
+                        " ".join("%s=%s" % kv_ for kv_ in sorted(ia.items())), [d[9:80] for d in ra.device],
+                        [d[9:80] for d in rb.device]))
     if ra.columns.split(":", 1)[1].replace(" system s ", " ", 1).split() != rb.columns.split(":", 1)[1].replace(" system s ", " ", 1).split():
         bad.append("the `# columns:` lines differ: %r against %r" % (ra.columns, rb.columns))
     for pat in ("# dt0=", "# active ", "# zonal "):
@@ -680,9 +691,9 @@ def cmd_replay(args):
               % (cft, rc, (err or out).strip()[-200:]))
         return 2
     members = parse_members(args.members, W) if args.members else list(range(W))
-    if args.order == "spread":
+    if args.order in ("spread", "rspread"):
         rank = {k: i for i, k in enumerate(spread(W))}
-        members.sort(key=lambda k: rank[k])
+        members.sort(key=lambda k: rank[k], reverse=args.order == "rspread")
     if args.limit:
         members = members[:args.limit]
     todo = [k for k in members if not (complete(os.path.join(args.out, "member%d.rec" % k)) and
@@ -899,7 +910,7 @@ def main():
     g.add_argument("--twin", action="store_true")
     g.add_argument("--port", action="store_true")
     p.add_argument("--jobs", type=int, default=1)
-    p.add_argument("--order", choices=("index", "spread"), default="index")
+    p.add_argument("--order", choices=("index", "spread", "rspread"), default="index")
     p.add_argument("--members", default=None)
     p.add_argument("--limit", type=int, default=0)
     p = sub.add_parser("compare")
