@@ -58,11 +58,17 @@ it is for. The directories are read from -L<dir>, -L <dir>, and ld's
 --library-path, whether given to the compiler, inside -Wl,... or after
 -Xlinker.
 
-CFLAGS keeps exactly one -I, since no build prints a second. That -I is
-still matched as before item 31: the place the stage holds the headers must
-end with it.
+The -I rule (item 34b). Each CFLAGS line names exactly one include
+directory, the install's own, matched exactly in the same way: the stage
+joined with the printed path is where the stage holds the public headers.
+No build prints a second. A relative one, and any second one, are refused
+by name. The forms read are -I, --include-directory[=],
+--include-directory-after[=], -isystem, -iquote and -idirafter, given to
+the compiler, inside -Wp,... or after -Xpreprocessor (each MEASURED to add
+a directory with gcc 16.1). The placeholder -I<REBOUND's src> names no
+directory.
 
-On planted copies of the lines, the HIP=1 shape must pass, and seven
+On planted copies of the lines, the HIP=1 shape must pass, and ten
 controls must each be refused by name:
   (e) the install's own -L wrong;
   (f) a second -L inside the build tree;
@@ -70,7 +76,10 @@ controls must each be refused by name:
   (h) the install's own -L printed as a shorter suffix of it;
   (i) the install's own -L printed relative;
   (j) a second -L relative into the build tree;
-  (k) a second -L inside the build tree, hidden in -Wl,-L.
+  (k) a second -L inside the build tree, hidden in -Wl,-L;
+  (l) the install's own -I printed as a shorter suffix of it (-I/include);
+  (m) the install's own -I printed relative;
+  (n) a second include directory inside the build tree, hidden in -Wp,-I.
 
 Usage (the tiers):  python tools/check_headers.py --build build --stage build/hstage
                         --reb third_party/rebound/src --cc cc --cxx g++
@@ -229,6 +238,119 @@ def judge_l(lines, found, trees):
             else:
                 others.append("-L%s for %s" % (d, " ".join(libs) if libs else "no library of its own"))
     return not faults, sorted(own), sorted(set(others)), faults
+
+
+PLACEHOLDER_I = "-I<REBOUND's src>"
+# The driver's forms that add an include directory, with their argument
+# separate or attached (MEASURED, round 6, R7, item 34b: gcc 16.1 on this
+# desktop found a header through each, through none without one).
+I_FORMS = ("--include-directory-after", "--include-directory", "-idirafter", "-isystem", "-iquote", "-I")
+
+
+def include_dirs(cflags):
+    """A printed CFLAGS line's include directories in order, as (form, dir):
+    -I<dir> and -I <dir>, --include-directory[=]<dir>,
+    --include-directory-after[=]<dir>, -isystem, -iquote and -idirafter -
+    given to the compiler, inside -Wp,a,b,... or after -Xpreprocessor. The
+    placeholder -I<REBOUND's src> names no directory and is left out."""
+    args, it = [], iter(cflags)
+    for f in it:
+        if f.startswith("-Wp,"):
+            args.extend(a for a in f[4:].split(",") if a)
+        elif f == "-Xpreprocessor":
+            nxt = next(it, None)
+            if nxt is not None:
+                args.append(nxt)
+        else:
+            args.append(f)
+    out, i = [], 0
+    while i < len(args):
+        f, d = args[i], None
+        form = next((p for p in I_FORMS if f.startswith(p)), None)
+        if f == PLACEHOLDER_I or f == "-I-" or form is None:
+            pass
+        elif f == form and i + 1 < len(args):
+            d = args[i + 1]
+            i += 1
+        else:
+            d = f[len(form):]
+            if form.startswith("--") and d.startswith("="):
+                d = d[1:]
+        if d:
+            out.append((form, d))
+        i += 1
+    return out
+
+
+def judge_i(lines, found, trees):
+    """THE -I RULE (round 6, R7, item 34b; the lead's ruling, 20:1x). Each
+    printed CFLAGS line names exactly one include directory, the install's
+    own: the one whose path, joined to the stage, is where the stage holds
+    the public headers (`found`). The install prints CFLAGS as
+    -I$(INCLUDEDIR), the placeholder and $(REB_USEFLAGS) (READ), so no build
+    prints a second. A relative one, and any second one - in -I or in any
+    other form above, given to the compiler or hidden in -Wp, or after
+    -Xpreprocessor - is refused by name. Until item 34b the -I was matched
+    as any suffix of where the stage holds the headers, so "-I/include"
+    passed. Returns (ok, the own directory as printed, the faults)."""
+    own, faults = set(), []
+    stage = trees[0][1]
+    for which in ("dropin", "subprocess"):
+        ids = include_dirs(lines[which]["CFLAGS"])
+        for form, d in ids:
+            if not absolute(d):
+                faults.append("%s%s, on the %s line, is relative: an install's line names every include "
+                              "directory absolutely" % (form, d, which))
+        mine = [d for form, d in ids
+                if form == "-I" and absolute(d) and len(found) == 1 and under_stage(stage, d) == norm(found[0])]
+        if len(mine) != 1:
+            faults.append("the %s line names the install's own include directory (where the stage holds "
+                          "cft_ias15.h, %s) %d times; its include directories: %s"
+                          % (which, found[0] if len(found) == 1 else "%d places" % len(found), len(mine),
+                             " ".join(f + d for f, d in ids) or "none"))
+        own.update(mine)
+        for form, d in ids:
+            if (form == "-I" and d in mine) or not absolute(d):
+                continue
+            where = next((name for name, root in trees if inside(d, root)), None)
+            faults.append("%s%s, on the %s line, is a second include directory%s: the install prints one"
+                          % (form, d, which, (", inside " + where) if where else ""))
+    return not faults, sorted(own), faults
+
+
+def i_rule(lines, found, trees, build):
+    """The -I rule on planted lines (round 6, R7, item 34b): three controls,
+    each a planted CFLAGS line that must be refused by name - the install's
+    own -I printed as a shorter suffix of it ("-I/include"), printed
+    relative, and a second include directory hidden in -Wp,-I. Planted into
+    copies of the printed lines, in memory."""
+    print("check_headers: the -I rule on planted lines (round 6, R7, item 34b)", flush=True)
+    stage = trees[0][1]
+    own = [d for form, d in include_dirs(lines["dropin"]["CFLAGS"])
+           if form == "-I" and absolute(d) and len(found) == 1 and under_stage(stage, d) == norm(found[0])]
+    if len(own) != 1:
+        verdict(False, "the -I rule, planted: the printed drop-in line names the install's own -I %d times, "
+                "so nothing could be planted" % len(own))
+        return
+    flag = "-I" + own[0]
+
+    def planted(edit):
+        return {k: {"CFLAGS": edit(list(v["CFLAGS"])), "LDLIBS": list(v["LDLIBS"])} for k, v in lines.items()}
+
+    cases = (
+        ("(l)", "the install's own -I printed as a shorter suffix of it (-I/include)",
+         planted(lambda c: [("-I/include" if f == flag else f) for f in c]), "0 times"),
+        ("(m)", "the install's own -I printed relative (-Ilocal/include)",
+         planted(lambda c: [("-Ilocal/include" if f == flag else f) for f in c]), "is relative"),
+        ("(n)", "a second include directory inside the build tree, hidden in -Wp,-I",
+         planted(lambda c: c + ["-Wp,-I" + os.path.join(build, "planted").replace("\\", "/")]),
+         "is a second include directory, inside the build tree"),
+    )
+    for tag, what, cp, phrase in cases:
+        ok, _, faults = judge_i(cp, found, trees)
+        named = [f for f in faults if phrase in f]
+        verdict(not ok and bool(named), "control %s, %s: refused by name: %s"
+                % (tag, what, named[0] if named else "NOT refused" if ok else "; ".join(faults)))
 
 
 def l_rule(lines, found, trees, build):
@@ -504,10 +626,6 @@ def main():
     # The install's directories as it printed them - read from its lines,
     # not passed in, so no shell rewrites them on the way - and where the
     # stage holds them. Both lines must name the same two.
-    def printed(which, flag, key):
-        return [f[2:] for f in lines[which][key] if f.startswith(flag) and f != "-I<REBOUND's src>"]
-    incs = printed("dropin", "-I", "CFLAGS") + printed("subprocess", "-I", "CFLAGS")
-    libs = printed("dropin", "-L", "LDLIBS") + printed("subprocess", "-L", "LDLIBS")
     skip = {work, rebinc, reblib}
     hi, hl = staged_dirs(stage, "cft_ias15.h", skip), staged_dirs(stage, "libcft_ias15.a", skip)
     hb = staged_dirs(stage, "ias15_cft" + EXE, skip)
@@ -515,23 +633,23 @@ def main():
     # -I stays exactly one: the install prints CFLAGS as -I$(INCLUDEDIR),
     # the placeholder and $(REB_USEFLAGS) (Makefile, the install recipe),
     # and $(LIBS), where HIP=1 adds its directory, reaches only LDLIBS - so
-    # a HIP=1 install prints no second -I (READ, round 6, R7, item 31).
-    def at(found, said):
-        return (len(found) == 1 and len(set(said)) == 1 and
-                found[0].replace("\\", "/").rstrip("/").endswith(said[0].rstrip("/")))
+    # a HIP=1 install prints no second -I (READ, round 6, R7, item 31). It
+    # is matched exactly under the stage, as -L is (item 34b).
     trees = (("the stage", stage), ("the build tree", os.path.abspath(a.build)), ("the source tree", ROOT))
+    i_ok, i_own, i_faults = judge_i(lines, hi, trees)
     l_ok, l_own, l_others, l_faults = judge_l(lines, hl, trees)
+    i_rule(lines, hi, trees, os.path.abspath(a.build))
     l_rule(lines, hl, trees, os.path.abspath(a.build))
-    if not verdict(at(hi, incs) and l_ok and len(l_own) == 1 and len(hb) == 1,
+    if not verdict(i_ok and len(i_own) == 1 and l_ok and len(l_own) == 1 and len(hb) == 1,
                    "the printed -I%s and -L%s are where the install put the headers and the libraries, under "
                    "DESTDIR, and the program is in %s%s%s"
-                   % ("/".join(sorted(set(incs))), "/".join(l_own) or "(none)",
+                   % ("/".join(i_own) or " (none)", "/".join(l_own) or " (none)",
                       os.path.relpath(hb[0], stage) if len(hb) == 1 else "%d places" % len(hb),
                       ("; outside the trees beside it: " + ", ".join(l_others)) if l_others else "",
-                      "".join("\n           " + f for f in l_faults))):
+                      "".join("\n           " + f for f in i_faults + l_faults))):
         print("RESULT: FAIL")
         return 1
-    incd, libd = incs[0], l_own[0]
+    incd, libd = i_own[0], l_own[0]
     sinc, slib, sbin = hi[0], hl[0], hb[0]
 
     ours = sorted(f for f in os.listdir(os.path.join(ROOT, "include")) if f.endswith(".h"))
