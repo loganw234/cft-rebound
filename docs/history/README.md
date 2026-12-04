@@ -9,9 +9,10 @@ documents in docs/ do. docs/VALIDATION.md, the record of every run, stays
 in docs/.
 
 These files were moved here for 1.0 (round 6, ROUND6.md's decision 8),
-unchanged. docs/VALIDATION.md, CLAUDE.md, ROADMAP.md, comments in the code
-and a few printed messages still cite them at the paths they had, given in
-the second column.
+unchanged, but for README-before-1.0.md, a copy of the old README with a
+note at its head. docs/VALIDATION.md, CLAUDE.md, ROADMAP.md, comments in
+the code and a few printed messages still cite them at the paths they
+had, given in the second column.
 
 | file | was at | what it was |
 |---|---|---|
