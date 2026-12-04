@@ -117,7 +117,25 @@
 #   6. Flags: a problem made to raise each of INVALID, DIVBYZERO, OVERFLOW
 #      and UNDERFLOW stops the port (rc 3) and stops this program (rc 3),
 #      naming the flag; and with --no-flag-abort both run on and report
-#      the same four flags.
+#      the same four flags. Then two test particles of A's ring at one
+#      position (round 6, G3): the port's gravity forms the test-test pair
+#      and discards it, this program never forms it, but both form every
+#      pair's energy term at sample 0, so both stop there, before any line,
+#      on the same flag - INVALID massless, DIVBYZERO of F's mass; with
+#      --no-flag-abort both run on, every sample line and counter the same,
+#      and the port's flags_seen also carries the DIVBYZERO and INVALID of
+#      the gravity pair it discards (0x3 against this program's 0x1), as the
+#      user documents state it.
+#   7. The refusals (round 6, G3): every refusal the program makes before it
+#      runs - an argument it does not take (another format or arithmetic,
+#      --cs augmented, another adaptive mode, softening, a step floor, dt
+#      files, the program engine, any argument it does not know) and a
+#      problem file it cannot hold (more bodies a system than WAVE_MAXN, a
+#      value that is not finite or does not parse, each malformed line) -
+#      each held to its exit status and its whole sentence on stderr, with
+#      nothing on stdout: nothing ran and no device was opened. These are the
+#      sentences the user documents quote; the bounds are read from the
+#      headers that set them.
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
 # every record also against the host twin's, line for line. First, before
 # anything runs on it, `wave --device gpu --device-info` names the device
@@ -209,6 +227,27 @@ def massive_test_particles(src, dst, n_active, mass):
         elif t[:1] == ["body"]:
             if k >= n_active:
                 t[2] = float(mass).hex()
+                l = " ".join(t)
+            k += 1
+        out.append(l)
+    write(dst, "\n".join(out) + "\n")
+
+
+def coincident_test_particles(src, dst, n_active):
+    """src with system 0's second test particle (body n_active + 1) given the
+    first's (body n_active) position and velocity, its name and mass kept:
+    two test particles at one position, at the start and, in one field, at
+    every step after it."""
+    out, sysidx, k, first = [], -1, 0, None
+    for l in open(src).read().splitlines():
+        t = l.split()
+        if t[:1] == ["system"]:
+            sysidx, k = sysidx + 1, 0
+        elif t[:1] == ["body"]:
+            if sysidx == 0 and k == n_active:
+                first = t[3:9]
+            elif sysidx == 0 and k == n_active + 1:
+                t[3:9] = first
                 l = " ".join(t)
             k += 1
         out.append(l)
@@ -1063,6 +1102,143 @@ def coverage(tag, text, clean, measured, left_out):
 
 
 # ---- the gate ---------------------------------------------------------------------
+def coincident(work, ring, heavy, cft, wave, dev):
+    """Part 6's last case: two test particles of A's ring (`ring`, and F's
+    `heavy`) at one position, through the port and this program (main()'s
+    comment above the call says why)."""
+    same = os.path.join(work, "ring_coincident.txt")
+    coincident_test_particles(ring, same, 7)
+    samem = os.path.join(work, "ring_coincident_massive.txt")
+    coincident_test_particles(heavy, samem, 7)
+    a = ["--dt", "600", "--steps", "4", "--sample", "2", "--quiet"]
+    port = [cft, "--format", "fp64", "--arith", "fma", "--engine", "loop"]
+    for what, prob, fname, bit in (("massless", same, "INVALID", 1), ("of mass 2^-20", samem, "DIVBYZERO", 2)):
+        r1, o1, e1 = run(port + ["--problem", prob] + a)
+        r2, o2, e2 = run([wave] + dev + ["--problem", prob] + a)
+        m1 = re.search(r"raised 0x([0-9a-f]+)", e1)
+        stop = "system 0 (w00000) stopped: div raised %s (0x%02x) in the energy" % (fname, bit)
+        verdict(r1 == 3 and r2 == 3 and m1 is not None and int(m1.group(1), 16) & 0xf == bit and stop in e2 and
+                not sample_lines(o1) and not sample_lines(o2),
+                "two test particles at one position, %s (wave 0's bodies 7 and 8): both stop at sample 0, before any "
+                "line, on %s: the port rc %d, \"%s\"; this program rc %d, \"%s\"" % (
+                    what, fname, r1, m1.group(0) if m1 else e1.strip()[-80:], r2,
+                    re.sub(r"; every flag.*", "", e2.strip())[:200]))
+    r1, o1, e1 = run(port + ["--no-flag-abort", "--problem", same] + a)
+    r2, o2, e2 = run([wave] + dev + ["--no-flag-abort", "--problem", same] + a)
+    f1 = re.search(r"flags_seen=0x([0-9a-f]+)", o1)
+    f2 = re.search(r"flags_raised=0x([0-9a-f]+)", o2)
+    c1 = {s: {k: c.get(k) for k in COUNTERS} for s, c in trailers(o1)[0].items()}
+    c2 = {s: {k: c.get(k) for k in COUNTERS} for s, c in trailers(o2)[0].items()}
+    n = len(sample_lines(o1))
+    verdict(r1 == 0 and r2 == 0 and n == 3 * 3 and sample_lines(o1) == sample_lines(o2) and len(c1) == 3 and c1 == c2
+            and f1 is not None and f2 is not None and int(f1.group(1), 16) & 0xf == 0x3 and int(f2.group(1), 16) == 0x1,
+            "two massless test particles at one position with --no-flag-abort: both run on, %d of %d sample lines and "
+            "%d members' counters the same; the flag words differ as stated: the port's flags_seen=0x%s (the gravity "
+            "pair it discards adds DIVBYZERO and INVALID), this program's flags_raised=0x%s (the energy's INVALID)"
+            % (sum(1 for x, y in zip(sample_lines(o1), sample_lines(o2)) if x == y), n, len(c1),
+               f1.group(1) if f1 else "?", f2.group(1) if f2 else "?"))
+
+
+def define(path, name):
+    """A #define's integer, read from the header that sets it (never typed
+    here): a test that breaks when the definition moves is working."""
+    m = re.search(r"^#\s*define\s+%s\s+(\d+)" % name, open(os.path.join(root, path)).read(), re.M)
+    if not m:
+        raise SystemExit("check_wave: no #define %s in %s" % (name, path))
+    return int(m.group(1))
+
+
+def refusals(work, wave, dev, gpu):
+    """PART 7 (round 6, G3): every refusal the program makes before it runs,
+    each held to its exit status and its whole sentence on stderr, with
+    nothing on stdout - so nothing ran and no device was opened. These are
+    the sentences the user documents quote. The bounds are read from the
+    headers that set them: WAVE_MAXN (src/wave/wave_hd.h) and the body cap
+    (include/cft_rebound_limits.h)."""
+    maxn = define("src/wave/wave_hd.h", "WAVE_MAXN")
+    cap = define("include/cft_rebound_limits.h", "CFT_REBOUND_MAX_BODIES")
+    one = "G 0x1p+0\nbody a 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n" \
+          "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n"
+    two = one.split("\n", 1)[1]                         # the two body lines
+    ens = "G 0x1p+0\nN 2\nsystem s0\n%ssystem s1\n%s" % (two, two)
+    zl = "zonal 0 0x1p+0 0x1p-10 0x1p-12"
+    many = lambda n: "G 0x1p+0\n" + "".join("body p%d 0x1p+0 0x1p+%d 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n" % (i, i % 900)
+                                           for i in range(n))
+    # (what, the problem file's text (None: no --problem), more arguments, rc, the sentence; {P} is the file's path)
+    cases = [
+        ("--format fp128", one, ["--format", "fp128"], 3, "--format fp128: the wave kernel is the hardware's binary64 only "
+         "(fp64); binary128 and binary256 wait for a device divide (ROUND5.md)"),
+        ("--arith rebound", one, ["--arith", "rebound"], 3,
+         "--arith rebound: the wave kernel is the port's FMA form only (--arith fma)"),
+        ("--cs augmented", one, ["--cs", "augmented"], 3,
+         "--cs augmented: the wave kernel carries Kahan's add_cs only (--cs kahan)"),
+        ("--adaptive-mode 1", one, ["--adaptive-mode", "1"], 3, "--adaptive-mode 1: the wave kernel is PRS23 only (2)"),
+        ("--softening", one, ["--softening", "0x1p-10"], 3, "--softening: not built in the wave kernel"),
+        ("--min-dt", one, ["--min-dt", "0x1p-10"], 3, "--min-dt: not built in the wave kernel"),
+        ("--dt-file", one, ["--dt-file", "x"], 3, "--dt-file: not built in the wave kernel"),
+        ("--engine", one, ["--engine", "program"], 3, "--engine: not built in the wave kernel"),
+        ("an argument it does not have", one, ["--trace-pc", "1"], 3, "unknown argument --trace-pc"),
+        ("--device cpu", one, ["--device", "cpu"], 3, "--device cpu: host or gpu"),
+        ("--sample 0", one, ["--sample", "0"], 3, "--steps 1000 --sample 0"),
+        ("--steps -1", one, ["--steps", "-1"], 3, "--steps -1 --sample 100"),
+        ("--max-iter 0", one, ["--max-iter", "0"], 3, "--max-iter 0"),
+        ("--pc-tol-shift -1", one, ["--pc-tol-shift", "-1"], 3, "--pc-tol-shift -1: negative"),
+        ("--dt 1e", one, ["--dt", "1e"], 3, "cannot parse --dt '1e'"),
+        ("--epsilon x", one, ["--epsilon", "x"], 3, "cannot parse --epsilon 'x'"),
+        ("no --problem", None, [], 2, "usage: wave --problem FILE [--dt DT] [--epsilon EPS] [--steps N] [--sample K] "
+         "[--member K] [--device host|gpu]"),
+        ("%d bodies a system" % (maxn + 1), many(maxn + 1), [], 3, "N = %d bodies per system: this program's systems hold "
+         "at most %d (WAVE_MAXN, one workgroup)" % (maxn + 1, maxn)),
+        ("%d bodies a system" % (cap + 1), many(cap + 1), [], 3, "N = %d bodies per system is outside 1..%d" % (cap + 1, cap)),
+        ("a mass of inf", one.replace("body a 0x1p+0", "body a inf"), [], 3, "'inf' (a body's mass in {P}) is not finite: "
+         "the port would take it and abort on its first flag; this program refuses it before anything runs"),
+        ("a position that does not parse", one.replace("body b 0x1p-10 0x1p+0", "body b 0x1p-10 zz"), [], 3,
+         "cannot parse 'zz' (a body's position in {P})"),
+        ("a short G line", one.replace("G 0x1p+0", "G"), [], 2, "a short G line in {P}"),
+        ("no G line", two, [], 3, "no G line in {P}"),
+        ("an unknown line", one + "foo 1\n", [], 3, "unknown line 'foo' in {P}"),
+        ("a short body line", "G 0x1p+0\nbody a 0x1p+0 0x0p+0\n", [], 3, "short body line"),
+        ("an ensemble without N", "G 0x1p+0\nsystem s0\n%ssystem s1\n%s" % (two, two), [], 3,
+         "an ensemble file needs an N line (bodies per system)"),
+        ("an E line of 3 for 2 systems", ens.replace("N 2\n", "N 2\nE 3\n"), [], 3, "E line disagrees with the system count"),
+        ("systems of 1 and 3 bodies", "G 0x1p+0\nN 2\nsystem s0\n%ssystem s1\n%s%s" % (
+            two.split("\n")[0] + "\n", two, two.split("\n")[0] + "\n"), [], 3, "system 0 has 1 bodies, not 2"),
+        ("a body before the first system line", "G 0x1p+0\nN 2\n%ssystem s0\nsystem s1\n%s" % (two, two), [], 3,
+         "body line before the first system line in {P}"),
+        ("two active lines", one + "active 1\nactive 1\n", [], 3, "a second active line in {P}: a problem has one N_active"),
+        ("active of two fields", one + "active 1 2\n", [], 3, "'active 1 2' in {P}: the line is 'active n', one field"),
+        ("active 0", one + "active 0\n", [], 3, "'active 0' in {P}: it takes the count of massive bodies a system, 1 to N = 2"),
+        ("two zonal lines", one + zl + "\n" + zl + "\n", [], 3, "a second zonal line in {P}: a problem has one oblate body, "
+         "and the first zonal line named body 0"),
+        ("a zonal line of five fields", one + zl + " x\n", [], 3,
+         "a zonal line in {P} with a fifth field 'x': it is 'zonal k R J2 J4'"),
+        ("a short zonal line", one + "zonal 0 0x1p+0\n", [], 3, "a short zonal line in {P}: it is 'zonal k R J2 J4'"),
+        ("zonal on body 5 of 2", one + zl.replace("zonal 0", "zonal 5") + "\n", [], 3,
+         "'zonal 5' in {P}: k is a body of each system, 0 to 1"),
+        ("zonal on a test particle", one + "active 1\n" + zl.replace("zonal 0", "zonal 1") + "\n", [], 3,
+         "the zonal line's body 1 is a test particle (active 1): J2 and J4 belong to one of the first N_active bodies, "
+         "which act on the others"),
+        ("--member 5 of 2 systems", ens, ["--member", "5"], 3, "--member 5, but {P} has 2 system(s)"),
+    ]
+    if not gpu:
+        cases.append(("--device gpu on a host build", one, ["--device", "gpu"], 3,
+                      "--device gpu: this build has no GPU (make HIP=1 wave)"))
+    for n, (what, text, more, want_rc, sentence) in enumerate(cases):
+        args = list(dev)
+        if text is not None:
+            prob = os.path.join(work, "refuse_%02d.txt" % n)
+            write(prob, "name refuse_%02d\n%s" % (n, text))
+            args += ["--problem", prob]
+            sentence = sentence.replace("{P}", prob)
+        rc, out, err = run([wave] + args + more)
+        got = err.strip()
+        verdict(rc == want_rc and got == "wave: " + sentence and out == "",
+                "refused, %s: rc %d, \"%s\"%s" % (what, rc, got[:300], "" if (rc == want_rc and got == "wave: " + sentence
+                                                                            and out == "") else
+                                                   "; WANTED rc %d, \"wave: %s\", and nothing on stdout (%d bytes)"
+                                                   % (want_rc, sentence[:200], len(out))))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", default=os.path.join(root, "build"))
@@ -1444,6 +1620,23 @@ def main():
         verdict(r1 == 0 and r2 == 0 and f1 and f2 and int(f1.group(1), 16) & 0xf == int(f2.group(1), 16),
                 "%s with --no-flag-abort: both run on; the port's flags_seen=0x%s (less inexact) is this program's "
                 "flags_raised=0x%s" % (fname, f1.group(1) if f1 else "?", f2.group(1) if f2 else "?"))
+    # Two test particles at one position (round 6, G3; P2's open note, as
+    # measured). The port's gravity forms every pair of the triangle and
+    # discards the test-test pairs, which this program never forms; but
+    # both form every pair's ENERGY term at sample 0 (energy_all();
+    # wave_step.h's energy()), so both stop there, before any line, on the
+    # same flag: INVALID (0/0) when the two are massless, DIVBYZERO when
+    # they have a mass (F's 2^-20). With --no-flag-abort both run on, every
+    # sample line and counter the same, and the flag words differ as the
+    # user documents say: the port's gravity adds DIVBYZERO and INVALID
+    # (G/0, then inf * 0) from the pair it discards. A kernel that stopped
+    # forming the energy's test-test terms would run on where the port
+    # stops, and fails here.
+    coincident(work, ring, heavy, cft, wave, dev)
+
+    # 7. the refusals -------------------------------------------------------
+    print("7. the refusals: each by name, rc and sentence, before anything runs")
+    refusals(work, wave, dev, gpu)
 
     if FAILS:
         print("RESULT: FAIL: %d check(s) failed; the work is kept in %s" % (len(FAILS), work))
