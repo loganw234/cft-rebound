@@ -48,15 +48,29 @@ in the stage, never passed in: MSYS2 rewrites an argument that looks like a
 POSIX path on its way to a Windows program, and the lines are what a user
 copies anyway.
 
-The -L rule (round 6, R7, item 31): each LDLIBS line names the install's
-own library directory, the one the stage holds the libraries at, exactly
-once. Any other -L - the HIP runtime's, which a HIP=1 install prints
-beside its own - is allowed only outside the source tree, the build tree
-and the stage, and is said beside the libraries it is for. CFLAGS keeps
-exactly one -I: no build prints a second. On planted copies of the lines,
-the HIP=1 shape must pass, and three controls must each be refused by
-name: (e) the install's own -L wrong, (f) a second -L inside the build
-tree, (g) the install's own -L missing.
+The -L rule (round 6, R7, items 31 and 34). Each LDLIBS line names the
+install's own library directory exactly once. The match is exact: the stage
+joined with the printed path is where the stage holds the libraries. No -L
+of an install's line may be relative. Any other -L - the HIP runtime's,
+which a HIP=1 install prints beside its own - is allowed only outside the
+source tree, the build tree and the stage, and is said beside the libraries
+it is for. The directories are read from -L<dir>, -L <dir>, and ld's
+--library-path, whether given to the compiler, inside -Wl,... or after
+-Xlinker.
+
+CFLAGS keeps exactly one -I, since no build prints a second. That -I is
+still matched as before item 31: the place the stage holds the headers must
+end with it.
+
+On planted copies of the lines, the HIP=1 shape must pass, and seven
+controls must each be refused by name:
+  (e) the install's own -L wrong;
+  (f) a second -L inside the build tree;
+  (g) the install's own -L missing;
+  (h) the install's own -L printed as a shorter suffix of it;
+  (i) the install's own -L printed relative;
+  (j) a second -L relative into the build tree;
+  (k) a second -L inside the build tree, hidden in -Wl,-L.
 
 Usage (the tiers):  python tools/check_headers.py --build build --stage build/hstage
                         --reb third_party/rebound/src --cc cc --cxx g++
@@ -110,17 +124,61 @@ def inside(d, root):
     return n == r or n.startswith(r + "/")
 
 
+def linker_args(ldlibs):
+    """What a printed LDLIBS line hands the linker, in order: its own words,
+    and the arguments inside each -Wl,a,b,... and after each -Xlinker, which
+    reach ld as words of their own (round 6, R7, item 34: VR7 hid a second
+    -L in -Wl,-L, and it passed)."""
+    out, it = [], iter(ldlibs)
+    for f in it:
+        if f.startswith("-Wl,"):
+            out.extend(a for a in f[4:].split(",") if a)
+        elif f == "-Xlinker":
+            nxt = next(it, None)
+            if nxt is not None:
+                out.append(nxt)
+        else:
+            out.append(f)
+    return out
+
+
 def l_dirs(ldlibs):
-    """A printed LDLIBS line's -L directories in order, each with the -l
-    flags after it, up to the next -L, that are neither the install's nor
-    the system's."""
-    out = []
-    for f in ldlibs:
-        if f.startswith("-L"):
-            out.append((f[2:], []))
+    """A printed LDLIBS line's library directories in order - -L<dir> and
+    -L <dir>, and ld's --library-path=<dir> and --library-path <dir>, given
+    to the compiler or inside -Wl, and -Xlinker - each with the -l flags
+    after it, up to the next, that are neither the install's nor the
+    system's."""
+    out, args, i = [], linker_args(ldlibs), 0
+    while i < len(args):
+        f, d = args[i], None
+        if f in ("-L", "--library-path") and i + 1 < len(args):
+            d = args[i + 1]
+            i += 1
+        elif f.startswith("--library-path="):
+            d = f[len("--library-path="):]
+        elif f.startswith("-L"):
+            d = f[2:]
         elif f.startswith("-l") and out and f not in OURS_L and f not in SYSTEM_L:
             out[-1][1].append(f)
+        if d is not None:
+            out.append((d, []))
+        i += 1
     return out
+
+
+def absolute(d):
+    """A directory named absolutely: /..., \\..., or a drive's C:/... or C:\\..."""
+    return d.startswith(("/", "\\")) or bool(re.match(r"^[A-Za-z]:[/\\]", d))
+
+
+def under_stage(stage, d):
+    """Where the stage holds a printed path, the install's DESTDIR being the
+    stage: the stage joined with it, for an absolute POSIX path; None for a
+    drive's, which DESTDIR cannot be put in front of."""
+    n = norm(d)
+    if not n.startswith("/") or re.match(r"^[a-z]:", n):
+        return None
+    return norm(os.path.join(stage, *[p for p in n.split("/") if p]))
 
 
 def judge_l(lines, found, trees):
@@ -132,12 +190,26 @@ def judge_l(lines, found, trees):
     prints the HIP runtime's directory beside its own -
     "-L/usr/local/lib ... -L/opt/rocm/lib -Wl,-rpath,/opt/rocm/lib
     -lamdhip64 -lstdc++" (G1, MEASURED on nvidia-box, 2026-12-03) - which
-    the leg had refused for naming two. Returns (ok, the own directories as
-    printed, the others said, the faults)."""
+    the leg had refused for naming two.
+
+    Tightened by item 34 (VR7's sixth look, MEASURED): the install's own is
+    matched exactly - the stage joined with the printed path is where the
+    stage holds the library - where it had been any printed suffix of it, so
+    "-L/lib" and "-Llocal/lib" had passed as the install's own; no -L of an
+    install's line may be relative, since a relative one names a directory
+    of wherever the user builds; and the directories ld is handed inside
+    -Wl, and after -Xlinker are judged as -L's are, where "-Wl,-L" into the
+    build tree had passed. Returns (ok, the own directories as printed, the
+    others said, the faults)."""
     own, others, faults = set(), [], []
+    stage = trees[0][1]
     for which in ("dropin", "subprocess"):
         ds = l_dirs(lines[which]["LDLIBS"])
-        mine = [d for d, _ in ds if len(found) == 1 and norm(found[0]).endswith("/" + norm(d).lstrip("/"))]
+        for d, _ in ds:
+            if not absolute(d):
+                faults.append("-L%s, on the %s line, is relative: an install's line names every library "
+                              "directory absolutely" % (d, which))
+        mine = [d for d, _ in ds if absolute(d) and len(found) == 1 and under_stage(stage, d) == norm(found[0])]
         if len(mine) != 1:
             faults.append("the %s line names the install's own library directory (where the stage holds "
                           "libcft_ias15.a, %s) %d times; its -L: %s"
@@ -145,13 +217,12 @@ def judge_l(lines, found, trees):
                              " ".join("-L" + d for d, _ in ds) or "none"))
         own.update(mine)
         for d, libs in ds:
-            if d in mine:
+            if d in mine or not absolute(d):
                 continue
             # a printed path the stage holds under DESTDIR, as the install's
             # own is, is the stage's too; a drive letter is never under it
-            n = norm(d)
-            staged = (not re.match(r"^[a-zA-Z]:", n)
-                      and os.path.isdir(os.path.join(trees[0][1], *n.lstrip("/").split("/"))))
+            u = under_stage(stage, d)
+            staged = u is not None and os.path.isdir(u)
             where = "the stage" if staged else next((name for name, root in trees if inside(d, root)), None)
             if where:
                 faults.append("-L%s, on the %s line, is inside %s" % (d, which, where))
@@ -161,15 +232,18 @@ def judge_l(lines, found, trees):
 
 
 def l_rule(lines, found, trees, build):
-    """The -L rule on planted lines (round 6, R7, item 31): the HIP=1 shape
-    passes, the HIP runtime's directory said with its library; and three
-    controls, each a planted line that must be refused by name - the
-    install's own -L wrong, a second -L inside the build tree, the
-    install's own -L missing. Planted into copies of the printed lines, in
-    memory: the rule reads nothing else."""
-    print("check_headers: the -L rule on planted lines (round 6, R7, item 31)", flush=True)
+    """The -L rule on planted lines (round 6, R7, items 31 and 34): the HIP=1
+    shape passes, the HIP runtime's directory said with its library; and
+    seven controls, each a planted line that must be refused by name - the
+    install's own -L wrong, a second -L inside the build tree, the install's
+    own -L missing (item 31); the install's own printed as a shorter
+    suffix of it, or relative; a second -L relative into the build tree, or
+    hidden in -Wl,-L (item 34, VR7's sixth look). Planted into copies of the
+    printed lines, in memory: the rule reads nothing else."""
+    print("check_headers: the -L rule on planted lines (round 6, R7, items 31 and 34)", flush=True)
+    stage = trees[0][1]
     own = [d for d, _ in l_dirs(lines["dropin"]["LDLIBS"])
-           if len(found) == 1 and norm(found[0]).endswith("/" + norm(d).lstrip("/"))]
+           if absolute(d) and len(found) == 1 and under_stage(stage, d) == norm(found[0])]
     if len(own) != 1:
         verdict(False, "the -L rule, planted: the printed drop-in line names the install's own -L %d times, "
                 "so nothing could be planted" % len(own))
@@ -194,6 +268,15 @@ def l_rule(lines, found, trees, build):
          "is inside the build tree"),
         ("(g)", "the install's own -L missing",
          planted(lambda l: [f for f in l if f != flag]), "0 times"),
+        ("(h)", "the install's own -L printed as a shorter suffix of it (-L/lib)",
+         planted(lambda l: [("-L/lib" if f == flag else f) for f in l]), "0 times"),
+        ("(i)", "the install's own -L printed relative (-Llocal/lib)",
+         planted(lambda l: [("-Llocal/lib" if f == flag else f) for f in l]), "is relative"),
+        ("(j)", "a second -L relative into the build tree (-Lbuild/planted)",
+         planted(lambda l: l + ["-Lbuild/planted", "-lplanted"]), "is relative"),
+        ("(k)", "a second -L inside the build tree, hidden in -Wl,-L",
+         planted(lambda l: l + ["-Wl,-L" + os.path.join(build, "planted").replace("\\", "/"), "-lplanted"]),
+         "is inside the build tree"),
     )
     for tag, what, cp, phrase in cases:
         ok, _, _, faults = judge_l(cp, found, trees)
