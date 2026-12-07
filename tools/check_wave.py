@@ -171,8 +171,11 @@
 #      G3b, 160 runs. Two outcomes depend on the host's line ends, and are
 #      held by platform: a nameless system line and a 2047-character line,
 #      each with CR LF line ends, run on Windows, whose text mode reads CR
-#      LF as LF, and are refused elsewhere (MEASURED on Windows; BELIEVED on
-#      Linux until CI runs it). At b8e8653 the port died on four of these files (a
+#      LF as LF, and are refused elsewhere. Both run on Windows (MEASURED).
+#      On Linux the nameless system line is refused in both programs (CI
+#      47904546472 at 30a01ca, ubuntu-24.04, READ from its log); the
+#      2047-character line is BELIEVED refused, read from the code, until
+#      CI runs it. At b8e8653 the port died on four of these files (a
 #      name line with no name, in an ensemble and alone; a body line with no
 #      name; 'body' alone) and this program on one (VG3's).
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
