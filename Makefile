@@ -674,9 +674,18 @@ $(ASM): $(CFTLIB)
 # Putting `programs` first does not do it: make had read the .cfta's
 # times before an order-only `programs` ran (MEASURED). What either rule
 # writes is unchanged, byte for byte.
+#
+# cft-asm by its absolute path (round 6, R6, item 9). On Windows, when make
+# was started from a native Python whose environment held
+# NoDefaultCurrentDirectoryInExePath (Python hands it on in capitals; a
+# tier's legs run make that way), the Python the embedding runs in did not
+# find the relative third_party/cft-fp256/host/cft-asm.exe, and the rule
+# died on FileNotFoundError (MEASURED, R6). The path is not written into
+# the header, so its bytes do not change with it. tools/check_install.py
+# runs this rule with that variable set, and fails on a relative path here.
 $(B)/gravity_images.h: tools/embed_programs.py $(GRAVITY_CFTA) $(ASM)
 	@mkdir -p $(B)
-	$(PYTHON) tools/embed_programs.py --asm $(ASM) --name gravity --out $@ $(GRAVITY_CFTA)
+	$(PYTHON) tools/embed_programs.py --asm $(abspath $(ASM)) --name gravity --out $@ $(GRAVITY_CFTA)
 	@for f in $(filter $(GRAVITY_CFTA),$?); do test "$$f" -nt $@ && { touch -r $@ "$$f" || exit 1; }; done; true
 
 .PHONY: programs

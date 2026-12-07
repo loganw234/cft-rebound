@@ -110,12 +110,20 @@ def run(cmd, env=None, cwd=None):
 
 
 def make_env():
-    """The environment make is run in. On Windows, without
-    NoDefaultCurrentDirectoryInExePath, as an MSYS2 shell runs make: started
-    from bash, make's children do not see it, but Python spells every name in
-    capitals and make's children then do, and tools/embed_programs.py's
-    relative cft-asm path is then not found (FileNotFoundError, MEASURED, R6)."""
-    return {k: v for k, v in os.environ.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
+    """The environment make is run in. On Windows it holds
+    NODEFAULTCURRENTDIRECTORYINEXEPATH=1, whoever started this. Make run from
+    a native Python that has the variable (it spells every name in capitals)
+    hands it to its children, and with it the gravity embedding's Python did
+    not find cft-asm by the relative path the Makefile gave it
+    (FileNotFoundError, MEASURED, R6). The Makefile gives the absolute path
+    now (round 6, R6, item 9). Set here and not merely passed on, a relative
+    path back in that rule fails step 5 wherever this runs, whether or not
+    the shell that started it had the variable."""
+    env = dict(os.environ)
+    if WINDOWS:
+        env = {k: v for k, v in env.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
+        env["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
+    return env
 
 
 def run_make(cmd):
