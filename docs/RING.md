@@ -8,9 +8,9 @@
 cft-fp256's study GPU-E (its docs/studies/GPU-E-mi300x-ring.md, merged at
 `56006987`) sized an IAS15 run of a Saturn ring on an MI300X: 10^6 test
 particles in 64-body waves, each wave a system of Saturn with J2 and J4,
-six moons and 57 particles. Round 4 (ROUND4.md) built on the CPU what
+six moons and 57 particles. Round 4 (docs/history/ROUND4.md) built on the CPU what
 that run computes and what it will be checked against. Round 5
-(ROUND5.md) taught the driver to take a producer's own files, held this
+(docs/history/ROUND5.md) taught the driver to take a producer's own files, held this
 tree on a GPU as it is, and built the wave kernel, the port's step at
 the hardware's binary64. This file says what exists, what holds it,
 and what a GPU run must carry to be held. docs/VALIDATION.md entries 46
@@ -32,7 +32,7 @@ names the GPU it was measured on.
 | J2, J4 | 16,290.573e-6 and -935.314e-6 | READ there: Cassini, Iess et al. 2019, in Fortney et al., arXiv:2304.09215, Table 4.1 |
 | R, the radius J2 and J4 refer to | 60,330 km | BELIEVED: GPU-E's belief, since its table names none |
 | six moons | Mimas, Pan, Prometheus, Pandora, Epimetheus, Janus: GM, a and e | READ in GPU-E section 4: JPL SSD |
-| the moons' inclinations, nodes, pericentres and phases | small, not zero, fixed in `tools/make_ring.py` | synthetic, ROUND4.md decision 5 |
+| the moons' inclinations, nodes, pericentres and phases | small, not zero, fixed in `tools/make_ring.py` | synthetic, docs/history/ROUND4.md decision 5 |
 | the annulus | 130,000 to 142,000 km | GPU-E's answer 1 |
 | particles | massless, inclined 1e-4 to 1e-3 rad, from `random.Random(seed)` | synthetic |
 
@@ -241,12 +241,12 @@ producer's files, and its gate holds the line word for word. Every
 member with a rejected step stays in the member sample, so a ring
 started from too large a first step is rerun whole, files or not.
 
-**Also not built:** sampling by a close approach to a moon, which ROUND4.md
+**Also not built:** sampling by a close approach to a moon, which docs/history/ROUND4.md
 named and which has no threshold; steps and passes an orbit, since a
 record carries no period and a wave's step is its shortest orbit's; both
 format pairs in one call.
 
-**The GPU seam test** (ROUND4.md, "What the integrator keeps"): built in
+**The GPU seam test** (docs/history/ROUND4.md, "What the integrator keeps"): built in
 round 5 as part 3 of check-gpu, below. The driver holds a `hip:0` record
 of the two-wave ring to this tree's CPU reruns, and one digit is planted
 a run in each wave, in both forms, in every class a particle's replay
@@ -507,7 +507,7 @@ beside every number.
 
 ## The decisions that are Logan's
 
-ROUND4.md's list, as the round left it, and Logan's answers of
+docs/history/ROUND4.md's list, as the round left it, and Logan's answers of
 2026-11-13, relayed by cft-fp256's lead in his words:
 
 | | decision | as the round left it | Logan, 2026-11-13 |

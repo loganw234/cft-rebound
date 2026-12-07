@@ -67,22 +67,35 @@ with a probe integrator:
   `integrator.<name>.<field>`, and a process that has the library loaded
   restores them.
 
-**For this integrator, not yet.** Two defects in checkpoints were
-measured on 2026-12-01, and both are to be fixed before v1.0.
-- **Saves above binary64.**
-  - This module has no wrapper for `cft_archive_bind`. So a save from
-    Python above binary64 is unbound, unless `cft_archive_bind` is
-    first called on the simulation through ctypes.
-  - REBOUND's own load resumes an unbound save. By its source,
-    `rebound.Simulation(file)` makes the same calls. The run then goes
-    on from a wrong state with no error, or, at binary256 with an
-    adaptive step, crashes or never finishes. That was measured from C
-    (README.md, "Two known defects in checkpoints").
-  - `sim.copy()` saves and loads in memory, so the same holds for it.
-- **Windows, at any format.** Loading any ias15_cft archive from Python
-  on Windows, or copying an ias15_cft simulation there, fails when the
-  simulation is stepped or freed. See "One thing the Windows build does
-  not fix" under "The Windows rule".
+**Checkpoints from Python, since 1.0.** `sim.save_to_file()` writes the
+wide state whole at every format, with nothing to call first, and
+`rebound.Simulation(file)` resumes it: the state is taken into the
+engine at the first step. `make check-python` holds a save, a load, a
+free and a step at binary64, binary128 and binary256, with a fixed step
+and an adaptive one, each resume identical to the uninterrupted run, on
+Windows and on Linux (R7, item 6; CHANGELOG.md). `sim.copy()` saves and
+loads the same way, in memory. Before 1.0 a save above binary64 from
+Python came out short and resumed wrong, and on Windows every resume
+crashed; both are fixed.
+
+`rebound.Simulation(file)` is REBOUND's own load, Python's only one, and
+it trusts what REBOUND's reader trusts. docs/CHECKPOINTS.md says what
+that is, and what to do after an integrator change and, on Windows,
+before an archive reaches 2 GiB.
+
+**One ias15_cft simulation steps at a time in a process.** The engine
+is one global instance. While one simulation using it lives, another is
+refused by name at every step, with RuntimeError("ias15_cft: another
+simulation is already using this integrator. ..."); its `t` stays, and
+its `steps_done` counts each refusal, as REBOUND counts a failed step. A
+`sim.copy()` is such a second simulation. Measured on Windows at
+binary128 on 2026-12-04 (round 6, R5): a copy stepped while its original
+lived was refused at each attempt, its `t` stayed at 10.0 and its
+`steps_done` went 61, 62, 63; after `del sim` the copy stepped on to
+t = 20 and ended on the bits of a run never copied. So free one
+simulation, or let it go out of scope, before stepping another. A second
+simulation that is only built, and never stepped, changes nothing in
+the first (R7).
 
 ## The one obstacle, and it is POSIX-only
 
@@ -356,33 +369,20 @@ this interpreter has librebound.cp312-win_amd64.pyd.
 `None` on POSIX by construction - the shared object names no REBOUND at
 all, which is the freedom the POSIX rule buys with its loader dance.
 
-**One thing the Windows build does not fix.** The `.pyd` is MSVC-built
-and uses the UCRT; MSYS2's `mingw64` gcc links `msvcrt.dll`. Two C
-runtimes means two heaps, and `adopt_loaded_state()` in
-`src/reb_integrator_cft.c` calls `free()` on blobs REBOUND's
-Simulationarchive loader allocated. Nothing on the equivalence path
-does that.
+**Two C runtimes, two heaps.** The `.pyd` is MSVC-built and uses the
+UCRT; MSYS2's `mingw64` gcc links `msvcrt.dll`. Until 1.0 this library
+freed the buffers REBOUND's Simulationarchive loader had allocated with
+its own `free()`, so on Windows every Python resume of an ias15_cft
+archive died, at every format, with an access violation or the process
+killed, when the loaded simulation was stepped or freed (R7a, MEASURED
+on 2026-12-01). Since 1.0 those buffers go back to REBOUND's own
+`reb_free()`, and Python saves, loads, frees and steps at every format
+(CHANGELOG.md; `make check-python` holds it).
 
-**The archive path does, and it fails.** This was measured on
-2026-12-01 with Python 3.12.15 and the 5.1.1 wheel.
-- Every load of an ias15_cft archive fails when the loaded simulation
-  is stepped, and when it is freed, even unstepped.
-  - It fails with an access violation, or with the process killed, and
-    which one varies from run to run.
-  - That holds for an archive saved with `cft_archive_bind` or without
-    it, at binary64, binary128 and binary256.
-  - `sim.copy()` fails the same way.
-- The same bound file, resumed from C, restores exactly.
-- An archive written by REBOUND's own `ias15` is not affected.
-- No gate loads an archive from Python.
-
-**The fix planned for v1.0** frees the loader's buffers with REBOUND's
-own `reb_free()`. A trial build of that fix resumed a bound binary128
-archive from Python, matching an uninterrupted run on 9 of 9 lines.
-
-MSYS2's **UCRT64** toolchain would make both sides `ucrtbase`, and give
-them one environment as well. It is not installed on the machine this
-was measured on.
+MSYS2's **UCRT64** toolchain would put both sides on `ucrtbase`, one
+heap and one environment. It is not taken for 1.0: it needs a download,
+libcft rebuilt, and a second CI toolchain, and setup-msys2 already
+warns that MINGW64 is deprecated, so the move is deferred, not refused.
 
 **The two runtimes keep two environments, too.** The library's
 `getenv()` and `_environ` belong to `msvcrt.dll`. That runtime's copy of
@@ -506,9 +506,10 @@ that case before `CDLL` sees it.
 
 ## What has not been tested
 
-Two of the four entries here were closed later the same day; they are
-kept, struck through, because what a document once could not show is
-part of its record. docs/VALIDATION.md entry 28 is the measurement.
+An entry closed since it was written is kept, struck through, because
+what a document once could not show is part of its record.
+docs/VALIDATION.md entry 28 is the first measurement, and round 6's
+CHANGELOG lines the later ones.
 
 - ~~**Parcel A's integrator.**~~ **Closed.** The sections above were
   first measured with a probe integrator written for the purpose (a
@@ -523,18 +524,26 @@ part of its record. docs/VALIDATION.md entry 28 is the measurement.
   The Darwin branch of the Makefile now passes
   `-Wl,-rpath,@loader_path` where it used to pass `$$ORIGIN`, which is
   the Linux spelling and means nothing to `dyld`; that is a correction
-  made by reading, not by running.
-- **Windows at `epsilon > 0`, and the Windows archive path.** `make
-  check-python` and `make check-python-control` are binary64 and
-  binary128 at a fixed step; binary256 was run once by hand
+  made by reading, not by running. [R4: macOS, run once.]
+- **The equivalence at `epsilon > 0`, and binary256's.** The 13-value
+  comparison of `make check-python` and its control is binary64 and
+  binary128 at a fixed step; binary256 was run once by hand on Windows
   (`--format fp256 --expect-differ --steps 40`: 2 of 13 values move,
   largest difference 8.882e-16, so the widest format reaches the
-  arithmetic there too) but is not gated, because 252 steps of software
-  binary256 is a minute. The adaptive step was first run from Python
-  on Windows on 2026-12-01, at binary64 and binary128. At binary128 the
-  attribute route and `configure()` gave identical runs. It is not
-  gated. The archive path was run the same day, and it fails: see the
-  CRT note in "The Windows rule".
+  arithmetic there too) but that comparison is not gated, because 252
+  steps of software binary256 is a minute. The adaptive step was first
+  run from Python on Windows on 2026-12-01, at binary64 and binary128,
+  where the attribute route and `configure()` gave identical runs.
+- ~~**The Windows archive path.**~~ **Closed for 1.0.** It failed on
+  2026-12-01 (the CRT note in "The Windows rule"). Since R7, `make
+  check-python` saves, loads, frees and steps at all three formats, at a
+  fixed step and at epsilon 1e-9, on Windows and Linux.
+- **Python on a GPU, `hip:N`.** Linux only: `make HIP=1 python-lib`, and
+  `make HIP=1 check-gpu` runs both check-python recipes on the device.
+  Round 6 ran them on the RX 7600 and the RTX 5060 Ti with REBOUND's
+  module built from the pinned clone by its own `setup.py build_ext`, not
+  pip's wheel, so there `check-rebound-match` printed "cannot compare"
+  and did not refuse (docs/CHECKING.md).
 - **Windows on a Python other than 3.12.** The build is asserted to be
   tied to one minor version, and `load()` refuses a mismatch by name -
   demonstrated by relinking against a copy of the `.pyd` whose internal
@@ -548,11 +557,7 @@ part of its record. docs/VALIDATION.md entry 28 is the measurement.
   caller *can* reach a tile. Nobody has: the hardware run of entry 27
   was `check_dropin` and `gate_real`, both C. No Python run has opened
   an artifact or a `cft://` server.
-- **Simulationarchive round trips with the wide `cft_` state, from
-  Python.** Parcel B's fields exist now and `tests/gate_real.c` and
-  `tools/check_checkpoint.py` gate the round trip in C, at all three
-  formats and across processes. What was shown *here* is only that a
-  custom integrator's `field_descriptor_list` survives a write and a
-  read through the Python API, including five snapshots of an archive
-  read back with `rebound.Simulationarchive` - with the probe's two
-  fields, not with the 50 wide blobs.
+- ~~**Simulationarchive round trips with the wide `cft_` state, from
+  Python.**~~ **Closed for 1.0.** `make check-python` holds them at all
+  three formats (above); before, only the probe integrator's two fields
+  had made the trip.

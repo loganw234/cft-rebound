@@ -1,0 +1,34 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later
+     Copyright 2026 the cft-rebound contributors. -->
+
+# History
+
+What this repository planned and measured before 1.0, kept as it was
+written. Nothing here describes 1.0: the README at the root and the
+documents in docs/ do. docs/VALIDATION.md, the record of every run, stays
+in docs/.
+
+These files were moved here for 1.0 (round 6, ROUND6.md's decision 8),
+unchanged, but for README-before-1.0.md, a copy of the old README with a
+note at its head. docs/VALIDATION.md, CLAUDE.md, ROADMAP.md, comments in
+the code and a few printed messages still cite them at the paths they
+had, given in the second column.
+
+| file | was at | what it was |
+|---|---|---|
+| [PARCELS.md](PARCELS.md) | PARCELS.md | Round 2's plan (2026-09-11): from a correct port to one a stranger can use |
+| [ROUND3.md](ROUND3.md) | ROUND3.md | Round 3's plan and outcome (2026-10-31 to 11-06): up to date with libcft as built for this port, and its four opt-in routes |
+| [ROUND4.md](ROUND4.md) | ROUND4.md | Round 4's plan and outcome (2026-11-11 to 11-12): the Saturn ring's CPU half |
+| [ROUND5.md](ROUND5.md) | ROUND5.md | Round 5's plan and outcome (2026-11-16 to 11-20): this tree on a GPU through `hip:N`, and the wave kernel |
+| [PARCEL-ROUNDS.md](PARCEL-ROUNDS.md) | docs/PARCEL-ROUNDS.md | The parcel-round method as this project worked it; the standalone ParcelRound repository holds the canonical copy |
+| [HARDWARE.md](HARDWARE.md) | docs/HARDWARE.md | IAS15 as a resident workload on the FP256 card: the design, its projections, and what the card measured. The card is not in 1.0 |
+| [BITSTREAM.md](BITSTREAM.md) | docs/BITSTREAM.md | The f128 card image, with binary256 left out: how it was built, how it refuses, what it measured |
+| [INTEGRATORS.md](INTEGRATORS.md) | docs/INTEGRATORS.md | Which of REBOUND's other integrators would port well, ranked, WHFast first. None is in 1.0 |
+| [bench/](bench/report.html) | docs/bench/ | The bench sheet of 2026-09-14 (docs/VALIDATION.md entry 37): five figures from real integrations, card rows among them, and their CSVs |
+| [README-before-1.0.md](README-before-1.0.md) | README.md | The README as it stood at `4f53e4d`, before 1.0's rewrite: the card, the suite tiers' story and "What was found" in full |
+
+Part of this history, and kept where they are:
+- **ROADMAP.md**, at the root: round 1's plan, "The work, in four
+  parcels", and what each round found since. It is the integrator's file.
+- **archive/round2-ledger.zip to round5-ledger.zip**: each round's ledger.
+  docs/VALIDATION.md cites them at those paths, so they did not move.
