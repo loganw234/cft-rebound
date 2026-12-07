@@ -267,6 +267,27 @@ watch_fails() {   # each new FAIL line in the run's logs: an urgent to the lead 
     echo "urgent: $f ($(printf '%s\n' "$new" | wc -l) new FAIL line(s)) at $(now)" >> "$RD/launcher.log"
 }
 
+end_urgent() {   # a run whose summary is not a PASS: an urgent to the lead, with its verdict and reasons
+    # (a setup that failed, a stop, a refusal can print no FAIL line for
+    # watch_fails to find)
+    [ -n "${URGENT_DIR:-}" ] || return 0
+    local v f t
+    v=$(sed -n '3s/^- [^:]*: //p' "$RD/summary.md" 2>/dev/null)
+    case "$v" in PASS|"a named subset: every item run passed") return 0;; esac
+    t=$(date '+%Y-%m-%d %H:%M')
+    f=$URGENT_DIR/urgent-G2-end-$KIND-${COMMIT:0:7}-$(date +%H%M%S).md
+    {
+        printf '## %s - G2: the GPU gate run %s ended, %s (%s at %s)\n\nFor: lead\n\n' "$t" "$RUN" "${v:-with no summary}" \
+            "$KIND" "${COMMIT:0:12}"
+        printf 'Its summary: %s\n\nThe verdict and every reason, as the summary gives them:\n\n' "$RD/summary.md"
+        awk '/^\*\*Verdict/ { p = 1 } p && /^$/ { exit } p' "$RD/summary.md" 2>/dev/null | cut -c1-600
+        printf '\nThe end of the launcher log:\n\n```\n'
+        tail -8 "$RD/launcher.log" | cut -c1-300
+        printf '```\n'
+    } > "$f"
+    echo "urgent: $f (the run ended: ${v:-no summary}) at $(now)" >> "$RD/launcher.log"
+}
+
 cmd_run() {
     RD=${1:?rundir}
     . "$RD/params"
@@ -323,8 +344,14 @@ cmd_run() {
         RS=$RW/runs/$RUN/src
         [ $rc = 0 ] && { rssh "mkdir -p $RS" 30 || { echo "refused: mkdir on nvidia-box failed" >> "$RD/launcher.log"; rc=3; }; }
         if [ $rc = 0 ]; then
-            timeout 900 scp -q -o BatchMode=yes -o ConnectTimeout=15 "$RD"/src/* "$RX_HOST:$RS/" \
-                || { echo "refused: the copy to nvidia-box failed" >> "$RD/launcher.log"; rc=3; }
+            # about 74 MB of bundles; MEASURED 2026-12-07 07:49: 0.21 MB/s to
+            # nvidia-box, so about 6 minutes. 40 minutes before it is refused.
+            local cs; cs=$(date +%s)
+            if timeout 2400 scp -q -o BatchMode=yes -o ConnectTimeout=15 "$RD"/src/* "$RX_HOST:$RS/"; then
+                echo "copied to nvidia-box: $(du -sk "$RD/src" | cut -f1) KiB in $(( $(date +%s) - cs )) s, $(now)" >> "$RD/launcher.log"
+            else
+                echo "refused: the copy to nvidia-box failed after $(( $(date +%s) - cs )) s" >> "$RD/launcher.log"; rc=3
+            fi
         fi
         if [ $rc = 0 ]; then
             p=$(rssh "setsid nohup bash $RS/gate_host.sh session $RW rx $COMMIT $RUN '$END' $MODE $RS - $RS/plan.txt > /dev/null 2>&1 < /dev/null & echo \$!" 30)
@@ -353,6 +380,7 @@ cmd_run() {
     "$PY" "$RD/src/gate_summary.py" summary "$RD" --repo "${GATE_REPO:-$here/../..}" --out "$RD/summary.md" \
         ${KA[@]+"${KA[@]}"} > /dev/null 2>&1
     echo "summary: $RD/summary.md ($(head -1 "$RD/summary.md" 2>/dev/null)) at $(now)" >> "$RD/launcher.log"
+    end_urgent
     cmd_release "$RD"
     echo "launcher done rc $rc $(now)" >> "$RD/launcher.log"
     exit $rc

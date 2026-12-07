@@ -358,10 +358,27 @@ locked() {   # under the lock and the timeout: the probe, the tree, the steps
 }
 
 leftovers() {   # processes of this run still alive, but this session's own
-    local me=$$ mine all
-    # a ps that cannot list is no evidence that nothing is left
-    all=$(ps -eo pid=,args= 2>&1) && [ -n "$all" ] || { all=${all//$'\n'/ }; readme leftovers "NOT CHECKED: ps -eo failed: ${all:0:120}"; return 1; }
-    mine=$(echo "$all" | awk -v w="$W/" -v me="$me" -v pp="$PPID" '$1 != me && $1 != pp && index($0, w) && $0 !~ / gate_host\.sh session /')
+    local mine all anc p pf=$W/tmp/leftovers.ps
+    # a ps that cannot list is no evidence that nothing is left. Into a file,
+    # not $(...): a command substitution's subshell, forked from this shell
+    # with its arguments, would be listed beside ps (MEASURED 12-07 08:00)
+    mkdir -p "$W/tmp"
+    if ! ps -eo pid=,ppid=,args= > "$pf" 2>&1 || [ ! -s "$pf" ]; then
+        all=$(tr '\n' ' ' < "$pf" 2>/dev/null); readme leftovers "NOT CHECKED: ps -eo failed: ${all:0:120}"; return 1
+    fi
+    all=$(cat "$pf")
+    # this session's own are this shell and its ancestors (the session's
+    # bash, flock, a timeout or nohup around it), by pid, never by a
+    # pattern: the script is called by its full path (MEASURED 12-07 07:58
+    # on nvidia-box, where a pattern took the session for a leftover)
+    anc=" $BASHPID "; p=$BASHPID
+    while :; do
+        p=$(echo "$all" | awk -v p="$p" '$1 == p { print $2; exit }')
+        case "$p" in ''|0|1) break;; esac
+        case "$anc" in *" $p "*) break;; esac
+        anc="$anc$p "
+    done
+    mine=$(echo "$all" | awk -v w="$W/" -v anc="$anc" 'index(anc, " " $1 " ") == 0 && index($0, w) { $2 = ""; print }')
     [ -z "$mine" ] && { readme leftovers "none (ps, $(now))"; return 0; }
     readme leftovers "$(echo "$mine" | wc -l) process(es), stopped now: $(echo "$mine" | cut -c1-120 | tr '\n' ';')"
     echo "$mine" | awk '{print $1}' | xargs -r kill -TERM 2>/dev/null; sleep 5
