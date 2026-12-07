@@ -1109,19 +1109,34 @@ check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 # WSL cft-gpu, "RTX 5060 Ti": hip:0 must never be the 4070 there).
 # The second line is P2's kernel (ROUND5.md, P2): tools/check_wave.py on
 # the GPU in its quick form, each record held to this tree's port and to
-# the GPU build's own host twin. It runs once the first line passes, and
-# GPU_LEGS and GPU_SKIP do not reach it. The kernel opens the first
-# device the GPU runtime shows it (src/wave/wave_gpu.inc, hipSetDevice(0)),
-# and its probe holds that device's line to GPU_EXPECT before anything runs.
+# the GPU build's own host twin. It runs once the first line passes. The
+# kernel opens the first device the GPU runtime shows it
+# (src/wave/wave_gpu.inc, hipSetDevice(0)), and its probe holds that
+# device's line to GPU_EXPECT before anything runs.
+# GPU_LEGS and GPU_SKIP reach the second line by the name check_wave, which
+# is taken out of what check_gpu.py is given (it refuses the name: check_wave
+# is not one of its legs). GPU_SKIP=check_wave leaves the second line out;
+# a GPU_LEGS that does not name check_wave leaves it out; GPU_LEGS=check_wave
+# alone leaves the first line out. Every line left out prints itself by name,
+# "check_gpu: NOT RUN (...)" or "check_wave: NOT RUN (...)" (round 6, G2;
+# G3's note 3). With neither variable set, both lines run, as before.
 GPU_ARTIFACT ?= hip:0
 GPU_LEGS     ?=
 GPU_SKIP     ?=
 GPU_EXPECT   ?=
+GPU_EMPTY    :=
+GPU_SPACE    := $(GPU_EMPTY) $(GPU_EMPTY)
+GPU_COMMA    := ,
+GPU_LEGS_W    = $(subst $(GPU_COMMA),$(GPU_SPACE),$(GPU_LEGS))
+GPU_SKIP_W    = $(subst $(GPU_COMMA),$(GPU_SPACE),$(GPU_SKIP))
+GPU_LEGS_C    = $(subst $(GPU_SPACE),$(GPU_COMMA),$(strip $(filter-out check_wave,$(GPU_LEGS_W))))
+GPU_SKIP_C    = $(subst $(GPU_SPACE),$(GPU_COMMA),$(strip $(filter-out check_wave,$(GPU_SKIP_W))))
+GPU_GPU_NOT   = $(if $(strip $(GPU_LEGS_W)),$(if $(GPU_LEGS_C),,GPU_LEGS names check_wave alone))
+GPU_WAVE_NOT  = $(if $(filter check_wave,$(GPU_SKIP_W)),GPU_SKIP names it,$(if $(strip $(GPU_LEGS_W)),$(if $(filter check_wave,$(GPU_LEGS_W)),,GPU_LEGS does not name it)))
 .PHONY: check-gpu
 check-gpu: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(if $(filter 1,$(HIP)),wave $(B)/$(SHLIB))
-	$(PYTHON) tools/check_gpu.py --build $(B) --artifact $(GPU_ARTIFACT) --hip '$(HIP)' --expect '$(GPU_EXPECT)' \
-	    $(if $(GPU_LEGS),--legs $(GPU_LEGS)) $(if $(GPU_SKIP),--skip $(GPU_SKIP))
-	$(PYTHON) tools/check_wave.py --build $(B) --device gpu --quick --expect '$(GPU_EXPECT)'
+	$(if $(GPU_GPU_NOT),@echo "check_gpu: NOT RUN ($(GPU_GPU_NOT))",$(PYTHON) tools/check_gpu.py --build $(B) --artifact $(GPU_ARTIFACT) --hip '$(HIP)' --expect '$(GPU_EXPECT)' $(if $(GPU_LEGS_C),--legs $(GPU_LEGS_C)) $(if $(GPU_SKIP_C),--skip $(GPU_SKIP_C)))
+	$(if $(GPU_WAVE_NOT),@echo "check_wave: NOT RUN ($(GPU_WAVE_NOT))",$(PYTHON) tools/check_wave.py --build $(B) --device gpu --quick --expect '$(GPU_EXPECT)')
 
 # The worked round trip, built in the tree and run against the
 # programs here rather than an installed copy.
