@@ -53,7 +53,12 @@
 # aside, by name and printed: the header's backend= value, the `# identity`
 # line (the compiler), the `# device` line(s) and the totals line's timings
 # (TIMINGS). Every other line must be the same, every member's sample lines
-# and trailer counters among them. COMPARE-PORT: a wave record against a
+# and trailer counters among them: a sample line token by token, its lead
+# tokens (the word "sample", the sample's index, the step) as well as its
+# values, every token that differs counted toward the member's verdict, and
+# both records' steps held to the schedule (round 6, G3b: a lead token's
+# difference had been noted and never counted, and B's steps never held, so
+# VG3's planted index and step passed). COMPARE-PORT: a wave record against a
 # directory of the port's member<k>.rec, one-system --member records: each
 # member's sample lines (A's less its "system k"), its five counters, its
 # bodies, and the run's header fields (RUN_FIELDS). With --att-a (and --att-b),
@@ -86,13 +91,19 @@
 # compare must FAIL exactly the planted members, each by its line and column,
 # with its planted count, and leave every other member IDENTICAL. Then THE
 # COLUMN SWEEP, a second copy with every value a line holds planted once, each
-# in a member of its own (a rung has more members than a line has values): a
-# plant holds only the column it sits in (CLAUDE.md), so every column has one;
-# compare must FAIL exactly those members, each by its sample, step and column.
-# Then MUTANTS of this file's comparison, each one edit that must land exactly
-# once or the mutant is refused: each must fail the count rule, the planted
-# copy or the sweep - one counts a middle column it never compares, which only
-# the sweep can see.
+# in a member of its own (a rung has more members than a line has values),
+# and then the line's two lead tokens a plant can change, the sample's index
+# and the step: a plant holds only the column it sits in (CLAUDE.md), so every
+# column has one; compare must FAIL exactly those members, each by its sample,
+# step and column. Then THE LEAD TOKENS (round 6, G3b): a third copy with the
+# sample's index planted on one member's middle line and another's last, and
+# the step likewise, compared as the second record and then as the first, so
+# each is planted in each record: compare must FAIL exactly those four members,
+# each by the token it names. Then MUTANTS of this file's comparison, each one
+# edit that must land exactly once or the mutant is refused: each must fail
+# the count rule, the planted copy, the lead tokens or the sweep - one counts
+# a middle column it never compares, which only the sweep can see, and three
+# drop a lead token (b8e8653's fault among them).
 
 import argparse
 import concurrent.futures
@@ -266,18 +277,33 @@ class Rec:
         return "the exact-time pair's %s" % self.pair[j - ns - np_ - 1]
 
 
+LEAD = ("the word 'sample'", "the sample's index", "the step")
+
+
 def compare_lines(ra, sa, la, rb, lb):
-    """Member sa's sample lines of record ra (la) against lb of rb, value by
-    value: (lines compared, values compared, values that differ, the first
-    difference's text). The lead tokens are compared as structure."""
+    """Member sa's sample lines of record ra (la) against lb of rb, token by
+    token: (lines compared, values compared, tokens that differ, the first
+    difference's text). The values are the tokens after the lead, which THE
+    COUNT RULE counts; the lead tokens - the word "sample", the sample's
+    index and its step (LEAD) - are compared too, and each that differs
+    counts toward the verdict as a value does (round 6, G3b: VG3 measured an
+    index planted in either record, and a step planted in the second, called
+    IDENTICAL; the difference had been noted as text and never counted). The
+    member's own "system s" needs no comparing: it is what the line was
+    filed under."""
     nlines = nvals = ndiff = 0
     first = None
     for (ia, ta), (ib, tb) in zip(la, lb):
         nlines += 1
-        ka, kb = ta[ra.lead - 2:ra.lead], tb[rb.lead - 2:rb.lead]
-        if ka != kb and first is None:
-            first = "line %d (sample %s, step %s) against line %d (sample %s, step %s): the sample's index or step" % (
-                ia, ka[0], ka[1], ib, kb[0], kb[1])
+        ka, kb = ta[ra.lead - 3:ra.lead], tb[rb.lead - 3:rb.lead]
+        for j in range(len(LEAD)):
+            u = ka[j] if j < len(ka) else "(none)"
+            v = kb[j] if j < len(kb) else "(none)"
+            if u != v:
+                ndiff += 1                                  # a lead token
+                if first is None:
+                    first = "line %d (sample %s, step %s), %s: %s against %s" % (
+                        ia, ta[ra.lead - 2], ta[ra.lead - 1], LEAD[j], u, v)
         va, vb = ta[ra.lead:], tb[rb.lead:]
         if len(va) != len(vb):
             ndiff += 1
@@ -365,6 +391,7 @@ def compare(a, b, att_a=None, att_b=None, quiet_members=False):
     for s in range(E):
         la, lb = ra.samples.get(s, []), rb.samples.get(s, [])
         steps_a = [int(t[ra.lead - 1]) for _, t in la]
+        steps_b = [int(t[rb.lead - 1]) for _, t in lb]
         nl, nv, nd, first = compare_lines(ra, s, la, rb, lb)
         ok_count, w = hold_count(ra, s, nl, nv, len(at))
         values += nv
@@ -374,19 +401,20 @@ def compare(a, b, att_a=None, att_b=None, quiet_members=False):
         ca = {k: ra.trail.get(s, {}).get(k) for k in COUNTERS}
         cb = {k: rb.trail.get(s, {}).get(k) for k in COUNTERS}
         cdiff = [k for k in COUNTERS if ca[k] != cb[k] or ca[k] is None]
-        complete = steps_a == at and len(lb) == len(la)
+        # both records' steps held to the schedule (round 6, G3b: B's had not been)
+        complete = steps_a == at and steps_b == at
         if nd == 0 and not cdiff and complete:
             ident += 1
             if not quiet_members:
-                print("member %d (%s): IDENTICAL: %d samples, %d values; counters %s"
+                print("member %d (%s): IDENTICAL: %d samples, %d values and their lead tokens; counters %s"
                       % (s, ra.names.get(s), nl, nv, " ".join("%s=%s" % (k, ca[k]) for k in COUNTERS)))
         else:
             failed += 1
             why = []
-            if not complete:
-                why.append("its sample lines are at steps %s in A and %d line(s) in B, where %s are wanted" % (steps_a, len(lb), at))
             if nd:
                 why.append("%d value(s) differ; first: %s" % (nd, first))
+            if not complete:
+                why.append("its sample lines are at steps %s in A and %s in B, where %s are wanted" % (steps_a, steps_b, at))
             if cdiff:
                 why.append("counters differ: %s" % ", ".join("%s %s against %s" % (k, ca[k], cb[k]) for k in cdiff))
             print("member %d (%s): FAIL: %s" % (s, ra.names.get(s), "; ".join(why)))
@@ -839,10 +867,29 @@ def cmd_controls(args):
         p = subprocess.run([sys.executable, os.path.abspath(__file__), "compare", args.other, sweep],
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         ok, why = judge_sweep(p.stdout, p.returncode, E, swept)
-        verdict(ok, "the column sweep: every one of a line's %d values planted once, each in a member of its own (members "
-                "0 to %d, on their first, middle and last lines in turn), measured apart from the planting: compare FAILs "
-                "exactly those members, each by its line and column, and holds the other %d IDENTICAL%s"
-                % (len(swept), len(swept) - 1, E - len(swept), "" if ok else ": NOT SO: " + why))
+        verdict(ok, "the column sweep: every one of a line's %d values and its two lead tokens (the sample's index, the "
+                "step) planted once, each in a member of its own (members 0 to %d, on their first, middle and last lines "
+                "in turn), measured apart from the planting: compare FAILs exactly those members, each by its line and "
+                "column, and holds the other %d IDENTICAL%s"
+                % (len(swept) - 2, len(swept) - 1, E - len(swept), "" if ok else ": NOT SO: " + why))
+    # THE LEAD TOKENS (round 6, G3b): the sample's index and the step, each on
+    # a member's middle line and on another's last, planted in one copy that
+    # is compared as B and then as A, so that each is planted in each record
+    lead = os.path.join(args.work, "lead.rec")
+    lplan = make_lead(args.clean, lead)
+    print("the lead-token plants, measured apart from the planting: %s" % "; ".join(
+        "member %d's %s sample line, record line %d: %s %s to %s" % (s, which, ln, col, old, new)
+        for s, which, ln, col, old, new, _, _ in lplan))
+    lead_out = []
+    for order, pair in (("B", (args.other, lead)), ("A", (lead, args.other))):
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "compare"] + list(pair),
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        ok, why = judge_lead(p.stdout, p.returncode, E, lplan, order)
+        lead_out.append((p.stdout, p.returncode))
+        verdict(ok, "the lead tokens, planted in %s: compare FAILs exactly the %d planted members, each by its planted "
+                "line's sample and step and by the token it names (the sample's index, the step), and holds the other %d "
+                "IDENTICAL%s" % ("the second record (B)" if order == "B" else "the first record (A)", len(lplan),
+                                 E - len(lplan), "" if ok else ": NOT SO: " + why))
     # the mutants: one edit each, landing exactly once, or refused
     src = open(os.path.abspath(__file__)).read()
     mutants = [
@@ -858,6 +905,13 @@ def cmd_controls(args):
          "            nvals += 1\n            if j > 10 and va[j] != vb[j]:\n"),
         ("counts one middle column it never compares", "            nvals += 1\n            if va[j] != vb[j]:\n",
          "            nvals += 1\n            if j != 200 and va[j] != vb[j]:\n"),
+        # round 6, G3b: b8e8653's fault, and two narrower ones
+        ("notes a lead token's difference and never counts it", "                ndiff += 1                                  # a lead token\n",
+         "                pass\n"),
+        ("compares the step and not the sample's index", "        for j in range(len(LEAD)):\n",
+         "        for j in (0, 2):\n"),
+        ("compares the sample's index and not the step", "        for j in range(len(LEAD)):\n",
+         "        for j in (0, 1):\n"),
     ]
     for label, old, new in mutants:
         n = src.count(old)
@@ -869,7 +923,8 @@ def cmd_controls(args):
             f.write(src.replace(old, new))
         try:
             outs, rcs = [], []
-            for pair in ((args.other, args.clean), (args.other, planted)) + (((args.other, sweep),) if swept else ()):
+            for pair in ((args.other, args.clean), (args.other, planted), (args.other, lead), (lead, args.other)) + (
+                    ((args.other, sweep),) if swept else ()):
                 q = subprocess.run([sys.executable, mpath, "compare"] + list(pair), stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True)
                 outs.append(q.stdout)
@@ -878,12 +933,15 @@ def cmd_controls(args):
             os.remove(mpath)
         clean_fail = re.search(r"^  FAIL (.{0,100})", outs[0], re.M)
         pok, pwhy = judge_planted(outs[1], rcs[1], E)
-        sok, swhy = judge_sweep(outs[2], rcs[2], E, swept) if swept else (True, "")
-        verdict(bool(clean_fail) or not pok or not sok,
-                "mutant (%s): caught: on the clean pair %s; on the planted copy %s; on the sweep %s"
+        lok = [judge_lead(outs[2 + i], rcs[2 + i], E, lplan, order) for i, order in enumerate("BA")]
+        sok, swhy = judge_sweep(outs[4], rcs[4], E, swept) if swept else (True, "")
+        verdict(bool(clean_fail) or not pok or not sok or not all(x[0] for x in lok),
+                "mutant (%s): caught: on the clean pair %s; on the planted copy %s; on the lead tokens in B %s, in A %s; "
+                "on the sweep %s"
                 % (label, "FAIL (%s)" % clean_fail.group(1) if clean_fail else "it passes",
                    "it is not the plan: " + pwhy[:160] if not pok else "it is the plan",
-                   "it is not the plan: " + swhy[:160] if not sok else "it is the plan"))
+                   *["it is not the plan: " + w[:120] if not k else "it is the plan" for k, w in lok],
+                   "it is not the plan: " + swhy[:160] if not sok else "it is the plan" if swept else "none made"))
     return 1 if FAILS else 0
 
 
@@ -895,7 +953,10 @@ def make_sweep(clean, path):
     has fewer members than a line has values."""
     r = Rec(clean)
     s0 = 0
-    pos = [j for j in range(r.width(s0) + 1) if r.colname(s0, j) != "the pair's '|'"]
+    # every value a line holds, then the two lead tokens a plant can change
+    # (round 6, G3b): the sample's index (-2) and the step (-1), as offsets
+    # from the first value
+    pos = [j for j in range(r.width(s0) + 1) if r.colname(s0, j) != "the pair's '|'"] + [-2, -1]
     if r.E < len(pos):
         return None
     lines = list(r.lines)
@@ -905,7 +966,7 @@ def make_sweep(clean, path):
         t = list(toks)
         t[r.lead + j] = check_wave.flip(t[r.lead + j])
         lines[ln - 1] = " ".join(t)
-        plan.append((i, ln, j, r.colname(i, j), toks[r.lead - 2], toks[r.lead - 1]))
+        plan.append((i, ln, j, r.colname(i, j) if j >= 0 else LEAD[3 + j], toks[r.lead - 2], toks[r.lead - 1]))
     with open(path, "w", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     got = set()
@@ -919,6 +980,74 @@ def make_sweep(clean, path):
         raise Refused("the sweep's copy differs from the clean record at %d places, where the plan has %d"
                       % (len(got), len(plan)))
     return plan
+
+
+def make_lead(clean, path):
+    """THE LEAD-TOKEN COPY (round 6, G3b): the sample's index and the step,
+    each planted on one member's middle sample line and on another member's
+    last (members 2 to 5), one changed digit each, measured apart from the
+    planting: the copy must differ from the clean record at exactly those four
+    tokens, or it is refused. Returns [(member, which line, line number, the
+    token's name, clean value, planted value, the line's clean index, its
+    clean step)]."""
+    r = Rec(clean)
+    if r.E < 6 or any(len(r.samples.get(s, [])) < 3 for s in range(2, 6)):
+        raise Refused("the lead-token plants need members 2 to 5, each with three sample lines or more")
+    lines = list(r.lines)
+    plan, want = [], set()
+    for s, which, k in ((2, "middle", -2), (3, "last", -2), (4, "middle", -1), (5, "last", -1)):
+        sl = r.samples[s]
+        ln, toks = sl[len(sl) // 2] if which == "middle" else sl[-1]
+        t = list(toks)
+        t[r.lead + k] = check_wave.flip(toks[r.lead + k])
+        lines[ln - 1] = " ".join(t)
+        plan.append((s, which, ln, LEAD[3 + k], toks[r.lead + k], t[r.lead + k], toks[r.lead - 2], toks[r.lead - 1]))
+        want.add((s, ln, k))
+    with open(path, "w", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    got = set()
+    for n, (x, y) in enumerate(zip(r.lines, lines), 1):
+        if x != y:
+            tx, ty = x.split(), y.split()
+            for kk, (u, v) in enumerate(zip(tx, ty)):
+                if u != v:
+                    got.add((int(tx[1]) if r.ens else 0, n, kk - r.lead))
+    if got != want or len(r.lines) != len(lines):
+        raise Refused("the lead-token copy differs from the clean record at %s, where the plan is %s" % (sorted(got), sorted(want)))
+    return plan
+
+
+def judge_lead(out, rc, E, plan, order):
+    """Whether compare's output on the lead-token copy is exactly the plan:
+    each planted member FAILs by exactly one token, the one planted, named
+    with the planted line's sample and step as A reads them and both values
+    (the copy is B when order is "B", A when it is "A"); every other member
+    IDENTICAL. (ok, why not)."""
+    fails = dict((int(m.group(1)), m.group(2)) for m in re.finditer(r"^member (\d+) \([^)]*\): FAIL: (.*)$", out, re.M))
+    idents = set(int(m.group(1)) for m in re.finditer(r"^member (\d+) \([^)]*\): IDENTICAL", out, re.M))
+    bad = []
+    for s, which, ln, col, old, new, k, step in plan:
+        if order == "A":
+            k, step = (new, step) if col == LEAD[1] else (k, new)
+            a, b = new, old
+        else:
+            a, b = old, new
+        want = r"^1 value\(s\) differ; first: line %d \(sample %s, step %s\), %s: %s against %s(;|$)" % (
+            ln, k, step, re.escape(col), a, b)
+        f = fails.get(s, "")
+        if not re.search(want, f):
+            bad.append("member %d (%s on its %s line): %r" % (s, col, which, f[:140] or "IDENTICAL"))
+    planted = set(p[0] for p in plan)
+    why = []
+    if rc != 1:
+        why.append("rc %d, not 1" % rc)
+    if bad:
+        why.append("; ".join(bad))
+    if set(fails) - planted:
+        why.append("unplanned FAILs in members %s" % compress(sorted(set(fails) - planted)))
+    if not set(range(E)) - planted <= idents:
+        why.append("%d unplanted member(s) not IDENTICAL" % len(set(range(E)) - planted - idents))
+    return not why, "; ".join(why)
 
 
 def judge_sweep(out, rc, E, plan):
