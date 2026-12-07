@@ -27,7 +27,9 @@ compiled into libcft_rebound.
      --version with "<name> (cft-rebound) <version>", one version.
   3. UNINSTALL. After an install over the pre-1.0 header, `make uninstall`
      leaves no file in the stage: everything either install put there is
-     gone, wave and the old header included.
+     gone, wave and the old header included. Beside the foreign file it
+     leaves that file only. Over a pre-1.0 header alone, with no 1.0
+     install before it, `make uninstall` removes it too, and says so.
   4. THE PROGRAMS OUTSIDE THE BUILD'S SHELL. On Windows, every installed
      .exe, and a drop-in program built by the install's printed drop-in
      line (examples/dropin.c), imports no lib*.dll - MSYS2's runtime DLLs,
@@ -241,6 +243,18 @@ def main():
     left = files_under(s2)
     verdict(rc == 0 and left == [rel_inc.replace("\\", "/") + "/cft_ias15_state.h"],
             "and beside the file no install wrote, leaves that file only: %s" % " ".join(left))
+    # uninstall over an install from before 1.0 that 1.0's install never ran over
+    s3 = os.path.join(work, "old-only")
+    old3 = os.path.join(s3, rel_inc, "cft_ias15_state.h")
+    os.makedirs(os.path.dirname(old3))
+    with open(old3, "w", newline="\n") as f:
+        f.write(PRE10_STATE_H)
+    rc, ulog = install(make, s3, "uninstall")
+    said3 = [l for l in ulog.splitlines() if l.startswith("removed ") and l.rstrip().endswith(
+        "an install before 1.0 put it there, and 1.0 has no such header")]
+    verdict(rc == 0 and not os.path.exists(old3) and len(said3) == 1,
+            "make uninstall over a pre-1.0 install alone removes its cft_ias15_state.h, and says so once: %s"
+            % (said3[0] if said3 else "NOT SAID"))
 
     # 4. the programs outside the build's shell
     print("check_install: the programs outside the build's shell", flush=True)
