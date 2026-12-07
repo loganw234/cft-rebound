@@ -114,6 +114,8 @@ def checkpoint_case(lib, G, bodies, dt, formats, before=20, after=20, expect_dif
 
     print("\nsave, load, free and step, from Python%s:"
           % (" (the control: the resumed run must DIFFER)" if expect_differ else ""))
+    # the pid keeps two runs at once apart on disk; nothing prints the path,
+    # nor passes it to another process (item 39)
     path = os.path.join(tempfile.gettempdir(), "cft_rebound_checkpoint_%d.bin" % os.getpid())
     ok = True
 
@@ -408,14 +410,22 @@ def open_refusals_case(library):
 # them: the archive's every byte is the run's (tests/gate_real.c, sequence
 # 21, does the same). The refusal's size is held to the file's and printed
 # without it.
+#
+# Item 39: nothing printed or passed may depend on the process. The archive's
+# name had carried the pid, and the refusal quotes the path, so the device's
+# run and its software replay differed on that line and in the probe's
+# command line, and check_gpu planted into neither command (G2, MEASURED on
+# the RX). The probe makes a directory of its own, unique on disk, and names
+# the file in it the same in every run, longer than the 32 characters the
+# refusal keeps of a path, so that only the name is printed; its command line
+# carries no path.
 ARCHIVE_GUARD_PROBE = r"""
-import os, re, struct, sys
+import os, re, shutil, struct, sys, tempfile
 sys.path.insert(0, sys.argv[1])
 import rebound, cft_rebound
 lib = cft_rebound.load(sys.argv[2])
-path = sys.argv[3]
-if os.path.exists(path):
-    os.remove(path)
+work = tempfile.mkdtemp(prefix="cft_rebound_guard_")
+path = os.path.join(work, "cft_rebound_python_guard_probe.bin")
 WALL = (b"walltime", b"walltime_last_steps")
 BOTH = sum(16 + len(w) + 1 + 8 for w in WALL)
 def walk():
@@ -479,7 +489,8 @@ try:
           "is" if same else "is NOT", "is" if names else "is NOT",
           "alone" if w == BOTH else "NOT alone (%d bytes of them)" % w, said or ""))
 finally:
-    sa = sim = None                     # the archive closed, for the parent to remove it
+    sa = sim = None
+    shutil.rmtree(work, ignore_errors=True)
 """
 
 
@@ -496,21 +507,17 @@ def archive_guard_case(library):
     the last is the state the run was refused in; and the hook said so on
     stderr, once. Item 37: REBOUND's wall-clock fields are held at 0 before
     every save, and must be in the first snapshot alone; the size the
-    refusal names must be the archive's, and is not printed.
+    refusal names must be the archive's, and is not printed. Item 39: the
+    probe's archive is in a directory of the probe's own, and neither its
+    command line nor anything printed names the process.
     """
     import subprocess
-    import tempfile
     print("\nthe automatic archive's guard, from Python, in a process of its own with "
           "CFT_REBOUND_ARCHIVE_LIMIT=1 (a limit of 1 MiB):")
-    path = os.path.join(tempfile.gettempdir(), "cft_rebound_guard_%d.bin" % os.getpid())
     e = dict(os.environ)
     e["CFT_REBOUND_ARCHIVE_LIMIT"] = "1"
-    p = subprocess.run([sys.executable, "-c", ARCHIVE_GUARD_PROBE, HERE, library, path], env=e,
+    p = subprocess.run([sys.executable, "-c", ARCHIVE_GUARD_PROBE, HERE, library], env=e,
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    try:
-        os.remove(path)
-    except OSError:
-        pass
     line = next((l for l in p.stdout.splitlines() if l.startswith("GUARD|")), "")
     f = line.split("|", 10)
     if len(f) != 11:
