@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright 2026 the cft-rebound contributors.
+"""check_install (round 6, R6): what `make install` and `make uninstall` do
+to a directory, and whether what they install runs outside the build's
+own shell. check_headers holds the headers and the link lines; this holds
+the rest.
+
+    python tools/check_install.py --make "make OS=Windows_NT ..." \
+        [--build build] [--reb third_party/rebound/src] [--cc cc] [--work DIR]
+        [--up-to-date "all wave-host ..."] [--keep]
+
+--make is the make command, with the variables the tree was built with; it
+is split as a POSIX shell would. Every install is staged through DESTDIR
+into a directory of its own under --work (default build/istage), so
+nothing outside it is touched, and PREFIX is left alone, since it is
+compiled into libcft_rebound.
+
+  1. AN INSTALL OVER ONE FROM BEFORE 1.0. A pre-1.0 install put
+     cft_ias15_state.h in INCLUDEDIR; 1.0 has no such header. That header,
+     planted as such a build installed it (ff34c40^'s src/cft_ias15_state.h,
+     the last of them, below), must be gone after the install, and the
+     install's output must say so by its path. A file of that name that
+     no install of ours wrote (no CFT_IAS15_STATE_ABI) must be left, and
+     that said too.
+  2. WAVE beside ias15_cft. BINDIR holds both programs, and each answers
+     --version with "<name> (cft-rebound) <version>", one version.
+  3. UNINSTALL. After an install over the pre-1.0 header, `make uninstall`
+     leaves no file in the stage: everything either install put there is
+     gone, wave and the old header included.
+  4. THE PROGRAMS OUTSIDE THE BUILD'S SHELL. On Windows, every installed
+     .exe, and a drop-in program built by the install's printed drop-in
+     line (examples/dropin.c), imports no lib*.dll - MSYS2's runtime DLLs,
+     which no other shell's search path has - read from `objdump -p`.
+     Then each is run with PATH holding only the Windows directories:
+     `ias15_cft --version`, `wave --version`, and the drop-in program,
+     whose output must be what the same program prints in the build's
+     shell. Elsewhere the drop-in program is built and run once, as a
+     check of the printed line.
+  5. UP TO DATE (with --up-to-date GOALS): `make -q GOALS` returns 0 in
+     the built tree, so a second `make` has nothing to do; and after a
+     `make programs`, which rewrites every programs/*.cfta, it still does.
+
+Exit 0 when every check passes; each line says what it held. --keep keeps
+the work directory.
+"""
+import argparse
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+
+# ff34c40^:src/cft_ias15_state.h, byte for byte: the header every install
+# before 1.0 put in INCLUDEDIR (git show ff34c40^:src/cft_ias15_state.h).
+PRE10_STATE_H = """/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * cft_ias15_state.h - kept as the name the archive includes.
+ *
+ * The struct itself lives in cft_ias15.h, which the integrator shim
+ * owns. This file held a second, byte-identical copy while the shim and
+ * the archive were written in parallel; at integration the copies were
+ * diffed, found identical, and this one removed. What remains is the
+ * one helper the archive added and the include that reaches the real
+ * definition.
+ */
+#ifndef CFT_IAS15_STATE_H
+#define CFT_IAS15_STATE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "cft.h"
+#include "cft_ias15.h"
+
+#define CFT_IAS15_STATE_ABI 1
+
+static inline size_t cft_ias15_state_width(const struct cft_ias15_state *s){
+    return cft_format_size((cft_format)s->format);
+}
+
+#endif /* CFT_IAS15_STATE_H */
+"""
+FOREIGN_STATE_H = "/* a file of this name that no install of cft-rebound wrote */\n"
+
+failures = 0
+
+
+def verdict(ok, what):
+    global failures
+    print("  %s %s" % ("ok  " if ok else "FAIL", what), flush=True)
+    if not ok:
+        failures += 1
+    return ok
+
+
+def run(cmd, env=None, cwd=None):
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd)
+    return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+def files_under(d):
+    out = []
+    for root, _, names in os.walk(d):
+        out += [os.path.relpath(os.path.join(root, n), d).replace("\\", "/") for n in names]
+    return sorted(out)
+
+
+def plain_env():
+    """The environment of a shell outside MSYS2: PATH the Windows directories
+    only. Elsewhere the caller's own."""
+    if not WINDOWS:
+        return dict(os.environ)
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    env = {k: os.environ[k] for k in ("SYSTEMROOT", "TEMP", "TMP", "USERPROFILE") if k in os.environ}
+    env["PATH"] = os.pathsep.join([os.path.join(root, "System32"), root])
+    return env
+
+
+def printed(log):
+    """The install's printed lines: {"subprocess"|"dropin": {"CFLAGS": [...],
+    "LDLIBS": [...]}}, and the line naming wave."""
+    out, which = {}, None
+    for line in log.splitlines():
+        if line.startswith("  the subprocess API"):
+            which = "subprocess"
+        elif line.startswith("  the C drop-in"):
+            which = "dropin"
+        m = re.match(r"^\s+(CFLAGS|LDLIBS)\s+\+=\s+(.*)$", line)
+        if m and which:
+            out.setdefault(which, {})[m.group(1)] = re.findall(r"-I<[^>]*>|\S+", m.group(2))
+    return out
+
+
+def install(make, stage, what="install"):
+    rc, log = run(make + ["--no-print-directory", what, "DESTDIR=" + stage.replace("\\", "/")])
+    return rc, log
+
+
+def staged_dir(stage, name):
+    """Where the stage holds a file the install put there, by its name."""
+    for root, _, names in os.walk(stage):
+        if name in names:
+            return root
+    return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--make", required=True)
+    ap.add_argument("--build", default="build")
+    ap.add_argument("--reb", default="third_party/rebound/src")
+    ap.add_argument("--cc", default="cc")
+    ap.add_argument("--work")
+    ap.add_argument("--up-to-date", dest="goals")
+    ap.add_argument("--keep", action="store_true")
+    a = ap.parse_args()
+    make = shlex.split(a.make)
+    work = os.path.abspath(a.work or os.path.join(a.build, "istage"))
+    shutil.rmtree(work, ignore_errors=True)
+    os.makedirs(work)
+
+    # 1. over a pre-1.0 install
+    print("check_install: an install over one from before 1.0 (the stage %s)" % work, flush=True)
+    s1 = os.path.join(work, "over")
+    rc, log = install(make, os.path.join(work, "probe"))
+    lines = printed(log)
+    inc_dir = staged_dir(os.path.join(work, "probe"), "cft_rebound.h")
+    if not verdict(rc == 0 and inc_dir is not None, "make install into an empty stage: rc %d" % rc):
+        print(log)
+        return 1
+    rel_inc = os.path.relpath(inc_dir, os.path.join(work, "probe"))
+    old = os.path.join(s1, rel_inc, "cft_ias15_state.h")
+    os.makedirs(os.path.dirname(old))
+    with open(old, "w", newline="\n") as f:
+        f.write(PRE10_STATE_H)
+    rc, log = install(make, s1)
+    said = [l for l in log.splitlines() if l.startswith("removed ") and l.rstrip().endswith(
+        "an install before 1.0 put it there, and 1.0 has no such header")]
+    verdict(rc == 0 and not os.path.exists(old),
+            "the pre-1.0 cft_ias15_state.h planted in %s is gone after the install (rc %d)" % (rel_inc, rc))
+    verdict(len(said) == 1 and "cft_ias15_state.h" in said[0], "the install says so, once: %s"
+            % (said[0] if said else "NOT SAID"))
+
+    s2 = os.path.join(work, "foreign")
+    other = os.path.join(s2, rel_inc, "cft_ias15_state.h")
+    os.makedirs(os.path.dirname(other))
+    with open(other, "w", newline="\n") as f:
+        f.write(FOREIGN_STATE_H)
+    rc, log2 = install(make, s2)
+    said2 = [l for l in log2.splitlines() if l.startswith("left ")]
+    verdict(rc == 0 and open(other).read() == FOREIGN_STATE_H and len(said2) == 1,
+            "a cft_ias15_state.h no install wrote is left as it was, and that said: %s"
+            % (said2[0] if said2 else "NOT SAID"))
+
+    # 2. wave beside ias15_cft
+    print("check_install: wave beside ias15_cft", flush=True)
+    bin_dir = staged_dir(s1, "ias15_cft" + EXE)
+    ver = {}
+    for prog in ("ias15_cft", "wave"):
+        path = os.path.join(bin_dir or s1, prog + EXE)
+        rc, out = run([path, "--version"], env=plain_env()) if os.path.exists(path) else (None, "")
+        ver[prog] = out.strip()
+        verdict(rc == 0 and re.fullmatch(r"%s \(cft-rebound\) \S+" % prog, out.strip()) is not None,
+                "BINDIR holds %s%s, and `%s --version`%s says %r (rc %s)"
+                % (prog, EXE, prog, " from a plain shell" if WINDOWS else "", out.strip(), rc))
+    verdict(ver["ias15_cft"].split()[-1:] == ver["wave"].split()[-1:] and ver["wave"] != "",
+            "one version: %s" % (ver["wave"].split()[-1] if ver["wave"] else "none"))
+    wl = [l for l in log.splitlines() if "is the wave kernel's program" in l]
+    verdict(len(wl) == 1, "the install names wave's form: %s"
+            % (" ".join(log.splitlines()[log.splitlines().index(wl[0]):][:2]).strip() if wl else "NOT SAID"))
+
+    # 3. uninstall
+    print("check_install: uninstall", flush=True)
+    rc, ulog = install(make, s1, "uninstall")
+    left = files_under(s1)
+    verdict(rc == 0 and left == [], "make uninstall after the install over the pre-1.0 one leaves no file "
+            "(rc %d): %s" % (rc, " ".join(left) if left else "none left"))
+    rc, ulog = install(make, s2, "uninstall")
+    left = files_under(s2)
+    verdict(rc == 0 and left == [rel_inc.replace("\\", "/") + "/cft_ias15_state.h"],
+            "and beside the file no install wrote, leaves that file only: %s" % " ".join(left))
+
+    # 4. the programs outside the build's shell
+    print("check_install: the programs outside the build's shell", flush=True)
+    stage = os.path.join(work, "probe")
+    sbin = staged_dir(stage, "ias15_cft" + EXE)
+    d = lines.get("dropin", {})
+    if not verdict("CFLAGS" in d and "LDLIBS" in d, "the install printed the drop-in's CFLAGS and LDLIBS"):
+        return 1
+    lib_dir = staged_dir(stage, "libcft_ias15.a")
+    librebound = os.path.abspath(os.path.join(a.build, "librebound.a"))
+
+    def place(w):   # a printed path, where the stage holds it
+        if w == "-I<REBOUND's src>":
+            return "-I" + os.path.abspath(a.reb)
+        if w == "-lrebound":
+            return librebound
+        for flag, real in (("-I", inc_dir), ("-L", lib_dir)):
+            if w.startswith(flag) and real.replace("\\", "/").endswith(w[2:]):
+                return flag + real
+        return w
+    cflags = [place(w) for w in d["CFLAGS"]]
+    ldlibs = [place(w) for w in d["LDLIBS"]]
+    exe = os.path.join(work, "dropin" + EXE)
+    rc, out = run([a.cc, "-std=c99", "-O2"] + cflags + ["-o", exe, "examples/dropin.c"] + ldlibs)
+    if not verdict(rc == 0, "examples/dropin.c built by the printed drop-in line (rc %d)" % rc):
+        print(out)
+        return 1
+    if WINDOWS:
+        for path in [os.path.join(sbin, n) for n in sorted(os.listdir(sbin)) if n.endswith(".exe")] + [exe]:
+            rc, dump = run(["objdump", "-p", path])
+            dlls = sorted(set(re.findall(r"DLL Name: (\S+)", dump)))
+            bad = [x for x in dlls if re.fullmatch(r"lib.*\.dll", x, re.I)]
+            verdict(rc == 0 and dlls and not bad, "%s imports %s%s" % (os.path.basename(path), " ".join(dlls),
+                    "" if not bad else " - %s is MSYS2's, on no search path outside its shell" % " ".join(bad)))
+    runs = {}
+    for name, env in (("the build's shell", dict(os.environ)), ("a plain shell", plain_env())):
+        wd = os.path.join(work, "run-" + name.split()[-2])
+        os.makedirs(wd, exist_ok=True)
+        rc, out = run([exe], env=env, cwd=wd)
+        runs[name] = (rc, out)
+    rc_b, out_b = runs["the build's shell"]
+    rc_p, out_p = runs["a plain shell"]
+    verdict(rc_b == 0 and out_b.count("\n") >= 3, "the drop-in program in the build's shell: rc %d, %d lines"
+            % (rc_b, out_b.count("\n")))
+    if WINDOWS:
+        verdict(rc_p == 0 and out_p == out_b, "the drop-in program from a plain shell (PATH %s): rc %d (0x%08X), "
+                "%s" % (plain_env()["PATH"], rc_p, rc_p & 0xFFFFFFFF,
+                        "its output the same" if out_p == out_b else "its output DIFFERENT"))
+
+    # 5. up to date
+    if a.goals:
+        goals = a.goals.split()
+        print("check_install: up to date after itself (%s)" % " ".join(goals), flush=True)
+        rc, out = run(make + ["-q"] + goals)
+        verdict(rc == 0, "`make -q %s` in the built tree: rc %d (0: nothing to do)" % (" ".join(goals), rc))
+        rc, out = run(make + ["--no-print-directory", "programs"])
+        rc2, out2 = run(make + ["-q"] + goals)
+        verdict(rc == 0 and rc2 == 0, "and again after `make programs` rewrote every programs/*.cfta: rc %d" % rc2)
+        rc, out = run(make + ["-n"] + goals)
+        cmds = [l for l in out.splitlines() if l.strip() and not l.startswith("make")]
+        verdict(rc == 0 and cmds == [], "`make -n %s` lists no command%s" % (" ".join(goals),
+                "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
+
+    if not a.keep:
+        shutil.rmtree(work, ignore_errors=True)
+    print("RESULT: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
+    return 0 if failures == 0 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
