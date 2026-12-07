@@ -39,16 +39,28 @@ compiled into libcft_rebound.
      whose output must be what the same program prints in the build's
      shell. Elsewhere the drop-in program is built and run once, as a
      check of the printed line.
+     4b. EXAMPLES/MAKEFILE, as a user copies it (round 6, R6, item 8): in a
+     copy of examples/ under the work directory, `make PREFIX=<the stage's>`
+     builds roundtrip (the subprocess line) and dropin (the drop-in line),
+     with REBOUND from the build. On Windows neither imports a lib*.dll,
+     and its dropin prints, in the build's shell and from a plain one,
+     what the printed line's printed, byte for byte. roundtrip is built,
+     not run.
   5. UP TO DATE (with --up-to-date GOALS): `make -q GOALS` returns 0 in
-     the built tree, so a second `make` has nothing to do; and after a
-     `make programs`, which rewrites every programs/*.cfta, it still does.
+     the built tree, so a second `make` has nothing to do; if it does not,
+     the rest of this step is not run, since in a suite tier a make here
+     would build what a later leg reads. After a `make programs`, which
+     rewrites every programs/*.cfta, it still returns 0, and
      `make -n GOALS` lists no command. Then the first gravity .cfta is made
      newer than the header that holds its image, as in a tree built before
      1.0: one `make GOALS` must settle that, with neither file's bytes
-     changed, and `make -q GOALS` return 0 again.
+     changed, and `make -q GOALS` return 0 again. That make runs gravity's
+     embedding, and on Windows every make here runs with
+     NODEFAULTCURRENTDIRECTORYINEXEPATH=1 (make_env, item 9).
 
-Exit 0 when every check passes; each line says what it held. --keep keeps
-the work directory.
+A leg of all three tiers, beside check_headers (round 6, R6, item 8; the
+Makefile's IN_INSTALL names its inputs). Exit 0 when every check passes;
+each line says what it held. --keep keeps the work directory.
 """
 import argparse
 import os
@@ -124,6 +136,12 @@ def make_env():
         env = {k: v for k, v in env.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
         env["NODEFAULTCURRENTDIRECTORYINEXEPATH"] = "1"
     return env
+
+
+def make_said(line):
+    """A line make itself printed (make[1]: Nothing to be done...), by
+    whatever name the make was run."""
+    return re.match(r"^\S*make(\.exe)?(\[\d+\])?: ", line) is not None
 
 
 def run_make(cmd):
@@ -312,19 +330,68 @@ def main():
                 "%s" % (plain_env()["PATH"], rc_p, rc_p & 0xFFFFFFFF,
                         "its output the same" if out_p == out_b else "its output DIFFERENT"))
 
+    # 4b. examples/Makefile, as a user copies it, against the install
+    print("check_install: examples/Makefile against the install", flush=True)
+    prefix = os.path.dirname(inc_dir)
+    if not verdict(os.path.normcase(os.path.join(prefix, "lib")) == os.path.normcase(lib_dir),
+                   "the stage's PREFIX, which examples/Makefile takes: %s, with include/ and lib/ under it" % prefix):
+        return 1
+    ex = os.path.join(work, "examples")
+    os.makedirs(ex)
+    for n in ("Makefile", "dropin.c", "roundtrip.c"):
+        shutil.copy2(os.path.join("examples", n), os.path.join(ex, n))
+
+    def fwd(p):
+        return p.replace("\\", "/")
+    # `all` by name: run inside another make, this one reads that make's
+    # MAKEFLAGS, and a rule an --eval there defined would be its first target
+    # (MEASURED: it ran that rule and built nothing).
+    rc, out = run_make(make + ["--no-print-directory", "-C", fwd(ex), "PREFIX=" + fwd(prefix), "CC=" + a.cc,
+                               "REBOUND_INCLUDE=" + fwd(os.path.abspath(a.reb)), "REBOUND_LIB=" + fwd(librebound), "all"])
+    built = [os.path.join(ex, n + EXE) for n in ("roundtrip", "dropin")]
+    if not verdict(rc == 0 and all(os.path.exists(p) for p in built),
+                   "make in a copy of examples/, PREFIX the stage's, builds roundtrip%s (the subprocess line) and "
+                   "dropin%s (the drop-in line); roundtrip is not run here (rc %d)" % (EXE, EXE, rc)):
+        print(out[-3000:])
+        return 1
+    if WINDOWS:
+        for path in built:
+            rc, dump = run(["objdump", "-p", path])
+            dlls = sorted(set(re.findall(r"DLL Name: (\S+)", dump)))
+            bad = [x for x in dlls if re.fullmatch(r"lib.*\.dll", x, re.I)]
+            verdict(rc == 0 and dlls and not bad, "examples/Makefile's %s imports %s%s" % (
+                    os.path.basename(path), " ".join(dlls),
+                    "" if not bad else " - %s is MSYS2's, on no search path outside its shell" % " ".join(bad)))
+    shells = (("the build's shell", dict(os.environ)),) + ((("a plain shell", plain_env()),) if WINDOWS else ())
+    for name, env in shells:
+        wd = os.path.join(ex, "run-" + name.split()[-2])
+        os.makedirs(wd, exist_ok=True)
+        rc, out = run([built[1]], env=env, cwd=wd)
+        verdict(rc == 0 and out == out_b, "examples/Makefile's dropin%s in %s: rc %d (0x%08X), its output %s"
+                % (EXE, name, rc, rc & 0xFFFFFFFF, "the printed line's, byte for byte" if out == out_b
+                   else "NOT the printed line's"))
+
     # 5. up to date
     if a.goals:
         goals = a.goals.split()
         print("check_install: up to date after itself (%s)" % " ".join(goals), flush=True)
         rc, out = run_make(make + ["-q"] + goals)
-        verdict(rc == 0, "`make -q %s` in the built tree: rc %d (0: nothing to do)" % (" ".join(goals), rc))
+        if not verdict(rc == 0, "`make -q %s` in the built tree: rc %d (0: nothing to do)" % (" ".join(goals), rc)):
+            # Not settled: the makes below would build what a later leg of a
+            # tier reads, mid-suite. Say what make would do, and stop.
+            rc, out = run_make(make + ["-n"] + goals)
+            cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
+            print("           `make -n` lists %d command(s)%s; the rest of this step is not run, since a make here "
+                  "would build what a later leg reads" % (len(cmds), ", the first: " + cmds[0][:160] if cmds else ""))
+            goals = None
+    if a.goals and goals:
         rc, out = run_make(make + ["--no-print-directory", "programs"])
         rc2, out2 = run_make(make + ["-q"] + goals)
         if not verdict(rc == 0 and rc2 == 0, "and again after `make programs` rewrote every programs/*.cfta: "
                        "rc %d" % rc2) and rc:
             print(out[-2000:])
         rc, out = run_make(make + ["-n"] + goals)
-        cmds = [l for l in out.splitlines() if l.strip() and not l.startswith("make")]
+        cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
         verdict(rc == 0 and cmds == [], "`make -n %s` lists no command%s" % (" ".join(goals),
                 "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
         # A tree built before these rules: a gravity .cfta newer than the header

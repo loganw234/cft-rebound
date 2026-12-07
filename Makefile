@@ -984,6 +984,45 @@ IN_HEADERS  := --input tools/check_headers.py --input Makefile $(patsubst %,--in
                $(IN_PROGRAM) $(patsubst %,--input %,$(sort $(wildcard $(REB)/rebound.h $(REB)/integrator_*.h)))
 CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE) --reb $(REB) \
                  --cc "$(CC)" --cxx "$(CXX)"
+# tools/check_install.py (round 6, R6, item 8): the rest of what `make
+# install` and `make uninstall` do - the header an install before 1.0
+# left, wave beside ias15_cft, a stage left empty, the programs and a
+# drop-in program run outside the build's shell, examples/Makefile against
+# the install - and a second make that has nothing to do. Every install is
+# staged through DESTDIR under $(B)/istage, removed after. Its inputs, each
+# for what the leg runs or reads:
+#   - the script;
+#   - the Makefile: the install and uninstall rules and the lines they
+#     print, and every rule its second make must find has nothing to do;
+#   - examples/Makefile and the two programs' sources, which it copies and
+#     builds against the install, and dropin.c, which it also builds by the
+#     printed line and runs;
+#   - what the install copies: the public headers, both libraries, libcft,
+#     ias15_cft, and wave as this build installs it ($(WAVE_INSTALL));
+#   - what the drop-in programs take from the build and not the install:
+#     librebound.a and REBOUND's headers;
+#   - what its second make runs: `make programs` (tools/gen_programs.py,
+#     every programs/*.cfta it rewrites, cft-asm) and gravity's embedding
+#     (tools/embed_programs.py, cft-asm, the header it would rewrite).
+# What it leaves changed under build/ and programs/: nothing but the times
+# of programs/out/*.cftp, which `make programs` writes again with the same
+# bytes, as every tier's own `programs` does, and no rule reads (MEASURED).
+# Not in the key: the tree's times, which `make -q` reads; the toolchain;
+# and this make's command line, which reaches its make through MAKEFLAGS
+# (PREFIX and BINDIR are in libcft_rebound's bytes, HIP in libcft's).
+# $(MAKE) is in CHECK_INSTALL and not in the recipe line, so make -n does
+# not run the leg (MEASURED). INSTALL_GOALS are what the tiers build, less
+# the phony `programs`, which it runs itself.
+INSTALL_GOALS := all wave-host archive version-probes $(WAVE_INSTALL) $(PIC_OBJ)
+IN_INSTALL  := --input tools/check_install.py --input Makefile --input examples/Makefile \
+               --input examples/dropin.c --input examples/roundtrip.c $(patsubst %,--input %,$(PUBLIC_H)) \
+               --input $(B)/libcft_rebound.a --input $(B)/libcft_ias15.a --input $(CFTLIB) \
+               --input $(B)/ias15_cft$(EXE) --input $(WAVE_INSTALL) --input $(B)/librebound.a \
+               $(patsubst %,--input %,$(sort $(wildcard $(REB)/rebound.h $(REB)/integrator_*.h))) \
+               --input tools/gen_programs.py --input tools/embed_programs.py --input $(ASM) \
+               $(patsubst %,--input %,$(sort $(wildcard programs/*.cfta))) --input $(B)/gravity_images.h
+CHECK_INSTALL := $(PYTHON) tools/check_install.py --make "$(MAKE)" --build $(B) --reb $(REB) --cc "$(CC)" \
+                 --up-to-date "$(INSTALL_GOALS)"
 # tools/check_exports.py (round 6, R7, item 12): every name the Python
 # module calls is a defined global of the objects `make python-lib` links
 # the library from, which exports every global ($(SHFLAGS); no visibility
@@ -1023,6 +1062,7 @@ check: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) $(HS
 	$(GATE_CACHE) --leg constants --mode full --input tools/gen_constants.py --input third_party/rebound/src/integrator_ias15.c -- $(PYTHON) tools/gen_constants.py --no-write
 	$(GATE_CACHE) --leg check_version --mode full $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
 	$(GATE_CACHE) --leg check_headers --mode full $(IN_HEADERS) -- $(CHECK_HEADERS)
+	$(GATE_CACHE) --leg check_install --mode full $(IN_INSTALL) -- $(CHECK_INSTALL)
 	$(GATE_CACHE) --leg check_exports --mode full $(IN_EXPORTS) -- $(CHECK_EXPORTS)
 	$(GATE_CACHE) --leg check_refusals --mode full $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin --mode full $(IN_DROPIN) -- $(B)/check_dropin$(EXE)
@@ -1065,6 +1105,7 @@ check-quick: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg constants --mode quick --input tools/gen_constants.py --input third_party/rebound/src/integrator_ias15.c -- $(PYTHON) tools/gen_constants.py --no-write
 	$(GATE_CACHE) --leg check_version --mode quick $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
 	$(GATE_CACHE) --leg check_headers --mode quick $(IN_HEADERS) -- $(CHECK_HEADERS)
+	$(GATE_CACHE) --leg check_install --mode quick $(IN_INSTALL) -- $(CHECK_INSTALL)
 	$(GATE_CACHE) --leg check_exports --mode quick $(IN_EXPORTS) -- $(CHECK_EXPORTS)
 	$(GATE_CACHE) --leg check_refusals --mode quick $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE)
@@ -1110,6 +1151,7 @@ check-light: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES
 	$(GATE_CACHE) --leg constants --mode quick --input tools/gen_constants.py --input third_party/rebound/src/integrator_ias15.c -- $(PYTHON) tools/gen_constants.py --no-write
 	$(GATE_CACHE) --leg check_version --mode quick $(IN_VERSION) -- $(PYTHON) tools/check_version.py --build $(B)
 	$(GATE_CACHE) --leg check_headers --mode quick $(IN_HEADERS) -- $(CHECK_HEADERS)
+	$(GATE_CACHE) --leg check_install --mode quick $(IN_INSTALL) -- $(CHECK_INSTALL)
 	$(GATE_CACHE) --leg check_exports --mode quick $(IN_EXPORTS) -- $(CHECK_EXPORTS)
 	$(GATE_CACHE) --leg check_refusals --mode quick $(IN_REFUSALS) -- $(CHECK_REFUSALS)
 	$(GATE_CACHE) --leg check_dropin_light --mode quick $(IN_DROPIN) -- $(B)/check_dropin$(EXE) --light
