@@ -194,7 +194,7 @@ else ifeq ($(shell uname -s 2>/dev/null),Darwin)
   SHPIC      := -fPIC
   CFT_SHLIB  := $(CFT)/libcft.dylib
   CFT_SHLINK := -L$(CFT) -lcft
-  SHRPATH    := -Wl,-rpath,@loader_path -Wl,-rpath,$(abspath $(CFT))
+  SHRPATH    := -Wl,-rpath,@loader_path -Wl,-rpath,"$(abspath $(CFT))"
   CFT_SHLIB_EXTRA := $(CFT_SHLIB)
 else
   SHLIB      := libcft_ias15.so
@@ -202,7 +202,7 @@ else
   SHPIC      := -fPIC
   CFT_SHLIB  := $(CFT)/libcft.so
   CFT_SHLINK := -L$(CFT) -lcft
-  SHRPATH    := -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,$(abspath $(CFT))
+  SHRPATH    := -Wl,-rpath,'$$ORIGIN' -Wl,-rpath,"$(abspath $(CFT))"
   CFT_SHLIB_EXTRA := $(CFT_SHLIB)
 endif
 
