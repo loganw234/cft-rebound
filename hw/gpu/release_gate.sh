@@ -253,9 +253,11 @@ watch_fails() {   # each new FAIL line in the run's logs: an urgent to the lead 
         printf 'Mode %s. The new FAIL lines, file:line:text, as the run printed them:\n\n```\n%s\n```\n\n' "$MODE" "$(printf '%s\n' "$new" | cut -c1-400)"
         [ -n "$kn" ] && printf 'Each FAIL verdict in those logs, against the FAILs known before the run (src/known.txt; gate_summary.py known):\n\n```\n%s```\n\n' "$kn"
         printf 'The run goes on: a FAIL does not stop it. Its directory on the desktop: %s\n' "$RD"
-        local lf ln a b
+        local lf ln a b pf="" pb=0
         printf '%s\n' "$new" | head -5 | while IFS=: read -r lf ln _; do
-            a=$(( ln > 5 ? ln - 5 : 1 )); b=$(( ln + 8 ))
+            # a line inside the block shown just before it is shown already
+            [ "$lf" = "$pf" ] && [ "$ln" -le "$pb" ] && continue
+            a=$(( ln > 5 ? ln - 5 : 1 )); b=$(( ln + 8 )); pf=$lf pb=$b
             printf '\n%s, lines %d to %d (the log grows as the run goes on):\n\n```\n' "$lf" "$a" "$b"
             case "$KIND" in
             rx) rssh "sed -n '${a},${b}p' $RW/runs/$RUN/$lf" 60 | cut -c1-300;;
