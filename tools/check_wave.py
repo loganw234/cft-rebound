@@ -1503,7 +1503,7 @@ def malformed_cases():
     # odd files
     add("an empty file", "", (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
     add("only a comment", "# nothing\n", (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
-    add("a UTF-8 byte order mark before 'name'", "﻿" + M_ONE, (3, "unknown line '﻿name' in {P}"))
+    add("a UTF-8 byte order mark before 'name'", "\ufeff" + M_ONE, (3, "unknown line '\ufeffname' in {P}"))
     add("a body line of 3000 characters", m_sub(M_ONE, M_BB, M_BB[:-1] + " " + "x" * 3000 + "\n"),
         (3, "line 4 of {P} is longer than 2047 characters"))
     add("a name line of 3000 characters, its 2048th character the start of 'system s9' (the port had read two lines)",
@@ -1574,10 +1574,14 @@ def malformed(work, wave, dev, cft):
                                             "stdout (%d bytes)" % (err[:300], want[0], sentence[:300], len(out))))
             ok = ok and good
         same = outs[0] == outs[1]
-        verdict(ok, "m%02d %s%s: %s; %s" % (
+        # ASCII only, every other character as its escape: a sentence may
+        # carry a file's bytes (the BOM's U+FEFF), and under make on Windows
+        # this program's stdout is cp1252, which cannot print it (G3b: the
+        # first check-light with part 8 died there).
+        verdict(ok, ("m%02d %s%s: %s; %s" % (
             n, what, " (%s)" % " ".join(more) if more else "", ", ".join(said),
             ("a whole run in both" if outs[0][0] == "run" else "the same sentence in both, \"%s\"" % outs[0][1]) if same
-            else "this program %s, the port %s" % outs))
+            else "this program %s, the port %s" % outs)).encode("ascii", "backslashreplace").decode("ascii"))
     verdict(not signals, "no run of the %d files ended in a signal: %d runs, this program's and the port's%s"
             % (len(cases), runs, "" if not signals else ": NOT SO: " + "; ".join(signals)))
 
