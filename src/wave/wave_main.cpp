@@ -38,6 +38,7 @@
  * file rather than through an -I: wave is never installed, and the path
  * leaves every build line of it, host and GPU, as it was. */
 #include "../../include/cft_rebound_version.h"
+#include <errno.h>
 #include <stdarg.h>
 #include <time.h>
 #include <string>
@@ -107,23 +108,77 @@ static double hexval_or_die(const char *s, const char *what, const char *path){
     return v;
 }
 
-/* read_problem() (src/ias15_cft.c:1027), line for line in what it takes and refuses */
-static Problem read_problem(const char *path, int member){
-    FILE *f = fopen(path, "r");
-    if (!f){ perror(path); exit(2); }
-    char line[2048];
-    long nb = 0, ns = 0, nline = -1;
-    while (fgets(line, sizeof line, f)){
-        if (!strncmp(line, "body ", 5)) nb++;
-        else if (!strncmp(line, "system ", 7) || !strcmp(line, "system\n")) ns++;
-        else if (!strncmp(line, "N ", 2)) nline = atol(line + 2);
+/* A problem file's line, read the same way by both passes of read_problem()
+ * (round 6, G3b). The port's first pass counts body, system and N lines by
+ * how they start - "body ", "system " or "system" alone, "N " - and its
+ * second reads every line's first word, split at spaces, tabs and carriage
+ * returns. A line that one reading takes and the other does not
+ * ("system<TAB>s1", a body line after a space) gave this program's second
+ * pass more systems than its first had sized for, and it wrote past them
+ * (VG3, MEASURED: SIGSEGV, rc 139). Here both passes take each line's word
+ * from this one function, which refuses by name a body, system or N line the
+ * counting would not count, so the second pass meets exactly the lines the
+ * first counted. It returns the word, with strtok left after it for the
+ * line's fields, or NULL for a line both passes skip (a # line, a blank
+ * line, a line of spaces); *nval is an N line's count as the port reads it,
+ * atol() after "N ". `orig` is the line before strtok cut it. */
+static char *problem_word(char *line, const char *orig, size_t ln, const char *path, long *nval){
+    if (line[0] == '#' || line[0] == '\n') return NULL;
+    const int counted = !strncmp(line, "body ", 5) || !strncmp(line, "system ", 7) || !strcmp(line, "system\n") ||
+                        !strncmp(line, "N ", 2);
+    *nval = !strncmp(line, "N ", 2) ? atol(line + 2) : 0;
+    char *w = strtok(line, " \t\r\n");
+    if (w && !counted && (!strcmp(w, "body") || !strcmp(w, "system") || !strcmp(w, "N"))){
+        const size_t at = (size_t)(w - line);
+        const char c = orig[at + strlen(w)];
+        die(3, "line %zu of %s: '%s' %s; a body, system or N line starts at its first character with the word and a "
+            "space, and a system with no name is 'system' alone on its line", ln, path, w,
+            at ? "comes after a space, a tab or a carriage return" : c == '\t' ? "has a tab after it" :
+            c == '\r' ? "has a carriage return after it" : c == '\n' ? "is alone on its line" :
+            "ends the line, with no line end after it");
     }
-    rewind(f);
+    return w;
+}
+
+/* read_problem() (src/ias15_cft.c:1095), line for line in what it takes and
+ * refuses, but for three things (round 6, G3b): the file is read once, and
+ * both passes read its lines from memory, each through problem_word(); a
+ * line longer than the port's buffer, which both programs would read as two
+ * lines, is refused; and every index the second pass writes is bounded by
+ * what the first pass counted, so a disagreement between them is a refusal
+ * by name, never a write past what was sized. */
+static Problem read_problem(const char *path, int member){
+    std::vector<std::string> L;          /* the file's lines, as fgets gives them */
+    char line[2048];
+    FILE *f = fopen(path, "r");
+    if (f)
+        while (fgets(line, sizeof line, f)){
+            const size_t n = strlen(line);
+            if (n == sizeof line - 1 && line[n - 1] != '\n'){
+                const int c = getc(f);           /* a line of exactly 2047 characters ends here */
+                if (c != '\n' && c != EOF)
+                    die(3, "line %zu of %s is longer than %d characters", L.size() + 1, path, (int)sizeof line - 1);
+            }
+            L.push_back(line);
+        }
+    if (!f || ferror(f)) die(2, "--problem %s: %s", path, strerror(errno));
+    fclose(f);
+    long nb = 0, ns = 0, nline = -1, nval = 0;
+    for (size_t i = 0; i < L.size(); i++){
+        memcpy(line, L[i].c_str(), L[i].size() + 1);
+        const char *w = problem_word(line, L[i].c_str(), i + 1, path, &nval);
+        if (!w) continue;
+        if (!strcmp(w, "body")) nb++;
+        else if (!strcmp(w, "system")) ns++;
+        else if (!strcmp(w, "N")) nline = nval;
+    }
     Problem P;
     P.Efile = ns ? (int)ns : 1;
     if (nline < 0){ if (P.Efile > 1) die(3, "an ensemble file needs an N line (bodies per system)"); nline = nb; }
+    /* held as read, before it is an int: atol's long, which on an LP64 host
+     * holds 2^32 + 2, would have been taken as 2 */
+    if (nline < 1 || nline > CFT_MAX_BODIES) die(3, "N = %ld bodies per system is outside 1..%d", nline, CFT_MAX_BODIES);
     P.N = (int)nline;
-    if (P.N < 1 || P.N > CFT_MAX_BODIES) die(3, "N = %d bodies per system is outside 1..%d", P.N, CFT_MAX_BODIES);
     if (P.N > WAVE_MAXN) die(3, "N = %d bodies per system: this program's systems hold at most %d (WAVE_MAXN, one workgroup)",
                              P.N, WAVE_MAXN);
     if (nb != (long)P.Efile * P.N) die(3, "%ld body lines for %d system(s) of %d bodies in %s", nb, P.Efile, P.N, path);
@@ -134,9 +189,9 @@ static Problem read_problem(const char *path, int member){
     P.sysnames.assign(P.E, "");
     long cur = -1, in_cur = 0;
     int have_G = 0;
-    while (fgets(line, sizeof line, f)){
-        if (line[0] == '#' || line[0] == '\n') continue;
-        char *tok = strtok(line, " \t\r\n");
+    for (size_t i = 0; i < L.size(); i++){
+        memcpy(line, L[i].c_str(), L[i].size() + 1);
+        char *tok = problem_word(line, L[i].c_str(), i + 1, path, &nval);
         if (!tok) continue;
         if (!strcmp(tok, "name")){ const char *t = strtok(NULL, " \t\r\n"); P.name = std::string(t ? t : "").substr(0, 63); }
         else if (!strcmp(tok, "G")){ P.G = hexval_or_die(strtok(NULL, " \t\r\n"), "G", path); have_G = 1; }
@@ -148,6 +203,10 @@ static Problem read_problem(const char *path, int member){
         else if (!strcmp(tok, "system")){
             if (cur >= 0 && in_cur != P.N) die(3, "system %ld has %ld bodies, not %d", cur, in_cur, P.N);
             cur++; in_cur = 0;
+            /* the bound: the names were sized for the system lines the first pass counted */
+            if (cur >= ns || (member < 0 && cur >= (long)P.sysnames.size()))
+                die(3, "system line %ld of %s is past the %ld the first pass counted: the two passes disagree", cur + 1,
+                    path, ns);
             const char *nm = strtok(NULL, " \t\r\n");
             const std::string s = std::string(nm ? nm : "").substr(0, 31);
             if (member < 0) P.sysnames[cur] = s;
@@ -197,7 +256,6 @@ static Problem read_problem(const char *path, int member){
         }
         else die(3, "unknown line '%s' in %s", tok, path);
     }
-    fclose(f);
     if (ns && in_cur != P.N) die(3, "the last system has %ld bodies, not %d", in_cur, P.N);
     if ((long)P.bodies.size() != (long)P.E * P.N) die(3, "read %zu bodies, expected %d", P.bodies.size(), P.E * P.N);
     if (!have_G) die(3, "no G line in %s", path);
@@ -237,7 +295,9 @@ static void make_constants(Consts &K, int tol_shift){
     if (fl.bits) die(3, "the constants raised %s", flag_names(fl.bits).c_str());
     /* the tolerance: 1e-16 scaled by an exact power of two (cft_scaleb) */
     K.tol = ldexp(1e-16, -tol_shift);
-    if (ldexp(K.tol, tol_shift) != 1e-16) die(3, "the tolerance scaling was inexact - that must never happen");
+    if (ldexp(K.tol, tol_shift) != 1e-16)
+        die(3, "--pc-tol-shift %d: the corrector's tolerance, 1e-16 scaled by 2^-%d, would not be exact in binary64",
+            tol_shift, tol_shift);
 }
 
 static void dump_constants(const Consts &K){
@@ -254,7 +314,7 @@ static double text_value(const char *s, const char *what){
     double v;
     const char *t = s + (*s == '-' || *s == '+');
     if (t[0] == '0' && (t[1] == 'x' || t[1] == 'X')){
-        if (!wave_from_hex(s, &v)) die(3, "cannot parse %s '%s'", what, s);
+        if (!wave_from_hex(s, &v)) die(3, "cannot parse %s '%s' as a hex float", what, s);
     }else{
         char *end = NULL;
         v = strtod(s, &end);
@@ -346,7 +406,7 @@ struct HostRunner {
  * system. */
 static int zonal_selftest_from(const char *path, Consts &K, int gpu){
     FILE *f = fopen(path, "r");
-    if (!f){ perror(path); return 2; }
+    if (!f) die(2, "--zonal-selftest-from %s: %s", path, strerror(errno));
     char line[4096];
     int E = 0, N = 0, k = -1, act = -1;
     double G = 0, R = 0, J2 = 0, J4 = 0;
@@ -480,7 +540,9 @@ int main(int argc, char **argv){
     {
         Fl fl; fl.clear(); fl.phase = PH_SETUP;
         K.eps5040 = w_mul(K.eps, 5040.0, fl);
-        if (fl.bits && flag_abort) die(3, "epsilon*5040 raised %s", flag_names(fl.bits).c_str());
+        if (fl.bits && flag_abort)
+            die(3, "--epsilon %s: epsilon*5040 raised %s (pass --no-flag-abort to continue anyway)", eps_txt,
+                flag_names(fl.bits).c_str());
     }
     K.adaptive = 0.0 < K.eps;
     const double dt0 = text_value(dt_txt, "--dt");
