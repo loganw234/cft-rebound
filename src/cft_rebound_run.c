@@ -419,7 +419,10 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
         k += sprintf(cmd + k, " > \"%s\"", recpath);
         (void)k;
     }
-    if (opt->verbose) fprintf(stderr, "cft_rebound: %s\n", cmd);
+    /* Not "cft_rebound: ", which begins the one line a failure prints: with
+     * this echo it began two, and a caller who took the first got the
+     * command, not the failure (round 6, VR7c's finding 1; R7c). */
+    if (opt->verbose) fprintf(stderr, "cft_rebound runs: %s\n", cmd);
     {
         /* cmd.exe eats the outer pair of quotes when the string starts
          * with one, so a quoted program path needs a second pair. */
