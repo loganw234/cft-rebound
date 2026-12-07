@@ -394,44 +394,92 @@ def open_refusals_case(library):
 # own sim.save_to_file(path, interval=...), a save every step, until the guard
 # refuses - in a process started with the test hook already set, since the
 # library reads it from its own C runtime's environment.
+#
+# Item 37: the archive's size counts REBOUND's two wall-clock entries,
+# walltime and walltime_last_steps, which an append writes once their values
+# have moved from the first snapshot's - walltime_last_steps once the steps'
+# wall time passes 0.1 s - and the guard's decision reads that size. From
+# both in every snapshot to neither after the first, this archive's 143
+# snapshots differ by 11,011 bytes, more than the 7,000 or so a step adds
+# (MEASURED, round 6), so a refusal's step, and the count of library calls
+# check_gpu holds the device's run to, would be wall time's. So the probe
+# holds both fields at 0 - the first snapshot's - in a heartbeat, which
+# REBOUND runs after every step and before every save, and no append writes
+# them: the archive's every byte is the run's (tests/gate_real.c, sequence
+# 21, does the same). The refusal's size is held to the file's and printed
+# without it.
 ARCHIVE_GUARD_PROBE = r"""
-import os, sys
+import os, re, struct, sys
 sys.path.insert(0, sys.argv[1])
 import rebound, cft_rebound
 lib = cft_rebound.load(sys.argv[2])
 path = sys.argv[3]
 if os.path.exists(path):
     os.remove(path)
-sim = rebound.Simulation()
-sim.integrator = "ias15_cft"
-cft_rebound.configure(lib, sim, format="fp64", epsilon=0.0)
-sim.dt = 0.05
-sim.add(m=1.0)
-sim.add(m=1e-3, x=1.0, vy=1.0)
-sim.add(m=1e-3, x=-2.0, vy=-0.7071067811865476)
-sim.save_to_file(path, interval=0.01)
-steps, said = 0, None
-while steps < 5000:
-    try:
-        sim.steps(1)
-    except RuntimeError as e:
-        said = str(e)
-        break
-    steps += 1
-stopped = (sim.simulationarchive_auto_interval == 0.0 and sim.simulationarchive_auto_walltime == 0.0
-           and sim.simulationarchive_auto_step == 0)
-sa = rebound.Simulationarchive(path)
-n, loaded = len(sa), 0
-for i in range(n):
-    try:
-        loaded += sa[i] is not None
-    except Exception:
-        pass
-last = sa[n - 1]
-same = last.t == sim.t and all((p.x, p.y, p.z, p.vx, p.vy, p.vz) == (q.x, q.y, q.z, q.vx, q.vy, q.vz)
-                               for p, q in zip(last.particles, sim.particles))
-print("GUARD|%s|%d|%d|%d|%d|%s|%s|%s" % ("refused" if said else "NOT refused", steps, os.path.getsize(path),
-      n, loaded, "stopped" if stopped else "still set", "is" if same else "is NOT", said or ""))
+WALL = (b"walltime", b"walltime_last_steps")
+BOTH = sum(16 + len(w) + 1 + 8 for w in WALL)
+def walk():
+    b = open(path, "rb").read()
+    i, w = 64, 0
+    while i + 16 <= len(b):
+        sn, sd = struct.unpack_from("<QQ", b, i)
+        name = b[i + 16:i + 16 + sn].split(b"\0")[0]
+        if name in WALL:
+            w += 16 + sn + sd
+        i += 16 + sn + sd
+        if name == b"end":
+            i += 12
+    return len(b), w
+def hold(simp):
+    s = simp.contents
+    s.walltime = 0.0
+    s.walltime_last_steps = 0.0
+# REBOUND's field itself, the callback kept here: sim.heartbeat's setter
+# stores it in an attribute Simulation's __slots__ lack (rebound 5.1.1, and
+# the pinned tree's simulation.py:95 and :509), and raises AttributeError
+HOLD = rebound.simulation.AFF(hold)
+try:
+    sim = rebound.Simulation()
+    sim.integrator = "ias15_cft"
+    cft_rebound.configure(lib, sim, format="fp64", epsilon=0.0)
+    sim.dt = 0.05
+    sim.add(m=1.0)
+    sim.add(m=1e-3, x=1.0, vy=1.0)
+    sim.add(m=1e-3, x=-2.0, vy=-0.7071067811865476)
+    sim._heartbeat = HOLD
+    sim.save_to_file(path, interval=0.01)
+    steps, said = 0, None
+    while steps < 5000:
+        try:
+            sim.steps(1)
+        except RuntimeError as e:
+            said = str(e)
+            break
+        steps += 1
+    stopped = (sim.simulationarchive_auto_interval == 0.0 and sim.simulationarchive_auto_walltime == 0.0
+               and sim.simulationarchive_auto_step == 0)
+    sa = rebound.Simulationarchive(path)
+    n, loaded = len(sa), 0
+    for i in range(n):
+        try:
+            loaded += sa[i] is not None
+        except Exception:
+            pass
+    last = sa[n - 1]
+    same = last.t == sim.t and all((p.x, p.y, p.z, p.vx, p.vy, p.vz) == (q.x, q.y, q.z, q.vx, q.vy, q.vz)
+                                   for p, q in zip(last.particles, sim.particles))
+    size, w = walk()
+    m = re.search(r" is (\d+) bytes, and the next saves add up to \d+, past \d+", said or "")
+    names = False
+    if m:
+        names = int(m.group(1)) == size
+        said = said[:m.start(1)] + "(its size at that check)" + said[m.end(1):]
+    print("GUARD|%s|%d|%s|%d|%d|%s|%s|%s|%s|%s" % ("refused" if said else "NOT refused", steps,
+          "within" if 0 < size <= 1048576 else "PAST", n, loaded, "stopped" if stopped else "still set",
+          "is" if same else "is NOT", "is" if names else "is NOT",
+          "alone" if w == BOTH else "NOT alone (%d bytes of them)" % w, said or ""))
+finally:
+    sa = sim = None                     # the archive closed, for the parent to remove it
 """
 
 
@@ -446,7 +494,9 @@ def archive_guard_case(library):
     and the limit; the archive is no larger than the limit and its
     schedules are stopped; every snapshot loads by REBOUND's own load, and
     the last is the state the run was refused in; and the hook said so on
-    stderr, once.
+    stderr, once. Item 37: REBOUND's wall-clock fields are held at 0 before
+    every save, and must be in the first snapshot alone; the size the
+    refusal names must be the archive's, and is not printed.
     """
     import subprocess
     import tempfile
@@ -462,20 +512,22 @@ def archive_guard_case(library):
     except OSError:
         pass
     line = next((l for l in p.stdout.splitlines() if l.startswith("GUARD|")), "")
-    f = line.split("|", 8)
-    if len(f) != 9:
+    f = line.split("|", 10)
+    if len(f) != 11:
         print("  FAIL: the probe said %r; its stderr ends %r" % (line, p.stderr.strip()[-300:]))
         return False
-    _, how, steps, size, n, loaded, sched, last, said = f
-    steps, size, n, loaded = int(steps), int(size), int(n), int(loaded)
+    _, how, steps, within, n, loaded, sched, last, names, held, said = f
+    steps, n, loaded = int(steps), int(n), int(loaded)
     hook = p.stderr.count("cft-rebound: CFT_REBOUND_ARCHIVE_LIMIT is set:")
     named = all(w in said for w in ("automatic archive", "past 1048576", "It is stopped"))
-    good = (how == "refused" and named and 0 < size <= 1048576 and sched == "stopped" and n > 0
-            and loaded == n and last == "is" and hook == 1)
-    print("  %s %s after %d steps%s; the archive %d bytes, its schedules %s; %d of %d snapshots load "
-          "by REBOUND's own load, and the last %s the state refused; the hook said so %d time%s"
+    good = (how == "refused" and named and within == "within" and sched == "stopped" and n > 0
+            and loaded == n and last == "is" and names == "is" and held == "alone" and hook == 1)
+    print("  %s %s after %d steps%s; the size it names %s the archive's; REBOUND's wall-clock fields, held at 0, "
+          "in its first snapshot %s; the archive %s the limit, its schedules %s; %d of %d snapshots load by "
+          "REBOUND's own load, and the last %s the state refused; the hook said so %d time%s"
           % ("ok  " if good else "FAIL", how if named or how != "refused" else "refused, NOT by name", steps,
-             "" if not said else ": " + said, size, sched, loaded, n, last, hook, "" if hook == 1 else "s"))
+             "" if not said else ": " + said, names, held, within, sched, loaded, n, last, hook,
+             "" if hook == 1 else "s"))
     return good
 
 

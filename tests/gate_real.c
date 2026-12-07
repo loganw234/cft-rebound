@@ -3860,7 +3860,11 @@ static int env_case(int format, const char *fname){
  * each file untouched; 100,000 bytes past it, refused at the first step,
  * the file untouched; and past it with a new schedule, REBOUND's first save
  * REPLACES the file with one snapshot (its stat() fails), and the guard,
- * reading a small archive after it, does not refuse: it cannot tell. */
+ * reading a small archive after it, does not refuse: it cannot tell.
+ * Item 37: an archive's size counts REBOUND's wall-clock entries, which
+ * are wall time's, so each child holds both fields at 0 before every save
+ * and no append writes them: every byte of its archive, and so every
+ * decision of the guard, is the run's. No line prints an archive's size. */
 #define GUARD_FILE_LIMIT 1048576LL
 #define GUARD_SAVE_EVERY 1000.0     /* kind 2's schedule: one save, at its start */
 
@@ -3881,6 +3885,71 @@ static long long gc_snapshots(const char *name){
     struct cft_archive_info info;
     return cft_archive_probe(name, -1, &info) ? -1 : (long long)info.n_snapshots;
 }
+
+/* Item 37 (round 6, R7; G2's urgent of 2026-12-07). REBOUND's two
+ * wall-clock fields, walltime and walltime_last_steps (binarydata.c:97-98).
+ * A step sets walltime_last_steps only once the steps' summed wall time
+ * passes 0.1 s (simulation.c:595-600), and an append writes each field that
+ * differs from the archive's FIRST snapshot (simulationarchive.c:483-495),
+ * so each entry is in every snapshot after the step where its value first
+ * moved - and that step is wall time's. MEASURED: on the RX, the device's
+ * first step (about a second, opening it) moved walltime_last_steps at
+ * snapshot 1 and software's at snapshot 2, and the archive was 44 bytes
+ * larger (16 + 20 + 8). And a decision of the guard moves with them: from
+ * both entries in every snapshot to neither after the first, an archive of
+ * about 120 snapshots here differs by some 9,200 bytes, more than the
+ * 8,300 or so one step adds, so no placement of the limit's line keeps
+ * every refusal at its step (MEASURED, round 6: the refusal of a save every
+ * step at binary64 is 6,021 bytes past its line, and 3,142 short of it with
+ * neither entry). So each child holds both fields at 0 - the first
+ * snapshot's, a state's stream writing every field - before every save:
+ * in the run's heartbeat (REBOUND runs one after every step and before
+ * every save, simulation.c:504-513), and by hand before each save made by
+ * hand after a step. No append writes them, and every byte of
+ * the archive is the run's. rand_seed, drawn at creation from the time
+ * and the pid, is the first snapshot's alone and the same size in every
+ * run. The guard's bound counts both entries in every save (a state's
+ * stream), and so does each save measured here. Nothing printed counts an
+ * archive's size all the same. */
+static const char *const gc_wall_name[2] = { "walltime", "walltime_last_steps" };
+static long long gc_wall_entries(void){         /* both entries, as REBOUND writes each */
+    long long n = 0;
+    for (int i = 0; i < 2; i++)
+        n += (long long)(sizeof(struct reb_binarydata_field) + strlen(gc_wall_name[i]) + 1 + sizeof(double));
+    return n;
+}
+/* The bytes of those entries in P from `from` - 0, or where a snapshot
+ * begins - to its end, by REBOUND's walk of records (each "end" followed by
+ * its blob); 0 with no file, -1 when the walk fails. */
+static long long gc_wall(const char *P, long long from){
+    FILE *f = fopen(P, "rb");
+    if (!f) return 0;
+    long long w = 0;
+    struct reb_binarydata_field h;
+    char name[REB_STRING_SIZE_MAX + 1];
+    if (fseek(f, (long)(from > 0 ? from : 64), SEEK_SET)) w = -1;
+    while (w >= 0 && fread(&h, sizeof h, 1, f) == 1){
+        if (h.size_name == 0 || h.size_name > REB_STRING_SIZE_MAX || fread(name, (size_t)h.size_name, 1, f) != 1){
+            w = -1;
+            break;
+        }
+        name[h.size_name] = '\0';
+        if (!strcmp(name, "end")){
+            if (fseek(f, (long)sizeof(struct reb_simulationarchive_blob), SEEK_CUR)) w = -1;
+            continue;
+        }
+        for (int i = 0; i < 2; i++)
+            if (!strcmp(name, gc_wall_name[i])) w += (long long)(sizeof h + h.size_name + h.size_data);
+        if (h.size_data > 0x7fffffffu || fseek(f, (long)h.size_data, SEEK_CUR)) w = -1;
+    }
+    fclose(f);
+    return w;
+}
+/* The hold: both fields at the first snapshot's 0, as a heartbeat. */
+static void gc_hold(struct reb_simulation *r){
+    r->walltime = 0.;
+    r->walltime_last_steps = 0.;
+}
 static void guard_line(struct reb_simulation *r, char *out, size_t n){
     size_t len = 0;
     unsigned char *b = snap(r, &len);
@@ -3890,23 +3959,30 @@ static void guard_line(struct reb_simulation *r, char *out, size_t n){
     snprintf(out, n, "%016llx/%016llx", (unsigned long long)h, (unsigned long long)wide_digest(r));
 }
 
-/* The child's heartbeat: when asked, an add every 25 steps while N < 40
- * (never after a refused step, which REBOUND counts too); and, after the
- * step and before the save after the loop, the archive's size and the
- * bound the guard holds the next save to. */
+/* The child's heartbeat: REBOUND's wall-clock fields held at 0 (item 37);
+ * when asked, an add every 25 steps while N < 40 (never after a refused
+ * step, which REBOUND counts too); and, after the step and before the save
+ * after the loop, the archive's size and the bound the guard holds the
+ * next save to. */
 static const char *gc_P;
 static int gc_adds;
 static uint64_t gc_last_add;
-static long long gc_S_mid, gc_B_mid;
+static long long gc_S_start;            /* the archive's size before the call */
+static long long gc_S_mid, gc_B_mid, gc_W_mid;
 static int gc_burst, gc_burst_done;     /* kind 5: eight adds at once */
 static uint64_t gc_burst_at;            /* at this step; 0: when the room is under three bounds */
 static long long gc_burst_size;         /* the archive's size then */
 static int gc_add_stopped;              /* an add's own check stopped the archive */
+static long long gc_add_S;              /* the archive's size at that check */
 static void guard_heartbeat_said(struct reb_simulation *r){
     if (gc_P && r->simulationarchive_auto_interval == 0. && r->simulationarchive_auto_walltime == 0.
-        && r->simulationarchive_auto_step == 0) gc_add_stopped = 1;
+        && r->simulationarchive_auto_step == 0 && !gc_add_stopped){
+        gc_add_stopped = 1;
+        gc_add_S = gc_size(gc_P);
+    }
 }
 static void guard_heartbeat(struct reb_simulation *r){
+    gc_hold(r);
     if (gc_burst && !gc_burst_done && r->status != REB_STATUS_GENERIC_ERROR){
         int now = 0;
         if (gc_burst_at) now = r->steps_done == gc_burst_at;
@@ -3939,6 +4015,8 @@ static void guard_heartbeat(struct reb_simulation *r){
     if (gc_P){
         gc_S_mid = gc_size(gc_P);
         gc_B_mid = cft_ias15_archive_guard_bound();
+        /* REBOUND's wall-clock entries in the save before the step */
+        gc_W_mid = gc_S_mid > gc_S_start ? gc_wall(gc_P, gc_S_start) : 0;
     }
 }
 /* The run with no archive: steps calls of one step, a heartbeat's adds as
@@ -3994,13 +4072,20 @@ static int guard_child_main(const char *P, long k){
         else reb_simulation_save_to_file(w, P);
         while (gc_size(P) <= GUARD_FILE_LIMIT + 4096){
             reb_simulation_steps(w, 1);
+            /* item 37: the hold, here by hand. Each save before it (the
+             * first, and kind 2's schedule's, at t = 0) is before any step.
+             * No heartbeat: REBOUND marks a snapshot saved with one, and its
+             * every load warns that function pointers must be reset */
+            gc_hold(w);
             reb_simulation_save_to_file(w, P);
         }
         reb_simulation_free(w);
         before = gc_size(P);
         snaps_before = gc_snapshots(P);
     }
-    printf("guard-child: before, the archive %lld bytes, %lld snapshots\n", before, snaps_before);
+    /* no size printed (item 37) */
+    printf("guard-child: before, the archive %s, %lld snapshots\n", before < 0 ? "none" :
+           before > GUARD_FILE_LIMIT ? "past the limit" : "NOT past the limit", snaps_before);
     gate_setenv("CFT_REBOUND_ARCHIVE_LIMIT", "1");
     if (kind == 2){
         enum cft_archive_status st;
@@ -4021,26 +4106,35 @@ static int guard_child_main(const char *P, long k){
     gc_burst_at = 0;
     gc_burst_done = 0;
     gc_add_stopped = 0;
+    gc_add_S = -1;
     r->heartbeat = guard_heartbeat;
     guard_line(r, prev, sizeof prev);                 /* the state after `done` steps */
     snprintf(last, sizeof last, "%s", prev);          /* kind 2: the snapshot it was loaded from */
     long done = 0, saves = 0, unbounded = 0, last_step = 0;
-    long long big = 0, big_b = 0, slack = 0;
+    long long big = 0, big_b = 0, slack = 0, S_refused = -1;
     int have_slack = 0;
-    int bounded = 1, refused = 0, at_add = 0;
+    int bounded = 1, refused = 0, at_add = 0, walked = 1;
+    /* Each save is measured with REBOUND's two wall-clock entries counted
+     * in it, written or not (item 37): the save a run that did not hold
+     * them could make, which the bound counts (a state's stream writes
+     * every field). */
+    const long long both = gc_wall_entries();
     while (done < 3000 && gc_size(P) <= 2 * GUARD_FILE_LIMIT){   /* twice the limit: a guard that failed */
         const long long Bp = cft_ias15_archive_guard_bound(), S0 = gc_size(P);
+        gc_S_start = S0;
         gc_S_mid = -1;
         gc_B_mid = -1;
+        gc_W_mid = 0;
         reb_simulation_steps(r, 1);
         const long long S1 = gc_size(P), Sm = gc_S_mid >= 0 ? gc_S_mid : S0;
         refused = r->status == REB_STATUS_GENERIC_ERROR;
         /* the save before the step: the state after `done` steps */
         if (Sm > S0){
             saves++;
+            if (gc_W_mid < 0) walked = 0;
             if (Bp < 0) unbounded++;                  /* no bound in force: the call's first save */
             else {
-                const long long g = Sm - S0, s = Bp - 64 - g;
+                const long long g = Sm - S0 - gc_W_mid + both, s = Bp - 64 - g;
                 if (s < 0) bounded = 0;
                 if (!have_slack || s < slack) slack = s;
                 have_slack = 1;
@@ -4051,18 +4145,22 @@ static int guard_child_main(const char *P, long k){
         }
         if (refused){
             /* by the step's own check, or by an add's, which stopped the
-             * archive in its hook and left the refusal to this step */
+             * archive in its hook and left the refusal to this step; the
+             * step's check read the archive as the heartbeat after it did */
             at_add = gc_add_stopped;
+            S_refused = at_add ? gc_add_S : Sm;
             break;
         }
         done++;
         guard_line(r, prev, sizeof prev);
         /* the save after the loop: the state after this step and its heartbeat */
         if (S1 > Sm){
+            const long long w = gc_wall(P, Sm);
             saves++;
+            if (w < 0) walked = 0;
             if (gc_B_mid < 0) unbounded++;
             else {
-                const long long g = S1 - Sm, s = gc_B_mid - 64 - g;
+                const long long g = S1 - Sm - w + both, s = gc_B_mid - 64 - g;
                 if (s < 0) bounded = 0;
                 if (!have_slack || s < slack) slack = s;
                 have_slack = 1;
@@ -4085,20 +4183,56 @@ static int guard_child_main(const char *P, long k){
     const char *e = last_error(r);
     const int stopped = r->simulationarchive_auto_interval == 0. && r->simulationarchive_auto_walltime == 0.
                         && r->simulationarchive_auto_step == 0 && r->simulationarchive_filename;
-    printf("guard-child: %s after %ld steps: %s\n", refused ? "refused" : "NOT refused", done, e ? e : "(no message)");
+    /* The refusal names the archive's size: held to the size at the check
+     * that refused, and printed without it (item 37). */
+    long long S_named = -1, more = -1, L_named = -1;
+    char said[600];
+    snprintf(said, sizeof said, "%s", e ? e : "(no message)");
+    {
+        const char *a = e ? strstr(e, "automatic archive ") : NULL;
+        const char *is = a ? strstr(a, " is ") : NULL;
+        if (is && sscanf(is + 4, "%lld bytes, and the next saves add up to %lld, past %lld", &S_named, &more,
+                         &L_named) == 3){
+            const char *end = is + 4;
+            while (*end >= '0' && *end <= '9') end++;
+            snprintf(said, sizeof said, "%.*s(its size at that check)%s", (int)(is + 4 - e), e, end);
+        }
+    }
+    printf("guard-child: %s after %ld steps: %s\n", refused ? "refused" : "NOT refused", done, said);
     printf("guard-child: the check that refused: %s\n", !refused ? "none" : at_add ? "an add's, in its hook" :
            "the step's own");
-    printf("guard-child: the archive %lld bytes, %lld snapshots; its schedules %s\n", gc_size(P), gc_snapshots(P),
-           stopped ? "stopped" : "still set");
+    printf("guard-child: the size the refusal names is the archive's at that check: %s\n",
+           !refused ? "no refusal" : S_named >= 0 && S_named == S_refused ? "yes" : "NO");
+    {
+        const long long size = gc_size(P);
+        printf("guard-child: the archive %lld snapshots, %s the limit%s; its schedules %s\n", gc_snapshots(P),
+               size <= GUARD_FILE_LIMIT ? "within" : "past", before < 0 ? "" : size == before ? ", its size unchanged"
+               : size > before ? ", grown" : ", SHRUNK", stopped ? "stopped" : "still set");
+    }
     guard_line(r, line, sizeof line);
     printf("guard-child: at the refusal %s\n", line);
     if (saves > unbounded)
         printf("guard-child: saves %ld, %ld with no bound in force; every other within its bound: %s; the "
-               "largest %lld bytes against a bound of %lld; the least room %lld bytes\n", saves, unbounded,
-               bounded ? "yes" : "NO", big, big_b, slack);
+               "largest %lld bytes (REBOUND's two wall-clock entries counted in each, written or not) against "
+               "a bound of %lld; the least room %lld bytes%s\n", saves, unbounded, bounded ? "yes" : "NO", big,
+               big_b, slack, walked ? "" : "; a walk of the archive FAILED");
     else
         printf("guard-child: saves %ld, %ld with no bound in force; every other within its bound: yes, as "
                "there is none\n", saves, unbounded);
+    /* Item 37: the hold. Every snapshot after the first wrote neither of
+     * REBOUND's wall-clock fields, and the first both (a state's stream):
+     * so each byte of the archive is the run's, and each decision of the
+     * guard, which reads its size, the same in every run of the case. */
+    {
+        const long long w = gc_wall(P, 0);
+        if (w == both)
+            printf("guard-child: REBOUND's wall-clock fields, held at 0 before every save: in the first snapshot "
+                   "alone: yes\n");
+        else
+            printf("guard-child: REBOUND's wall-clock fields, held at 0 before every save: in the first snapshot "
+                   "alone: NO - %lld bytes of them in the archive, not %lld%s\n", w, both,
+                   w < 0 ? " (its walk FAILED)" : "");
+    }
     printf("guard-child: the last save, after %ld steps: %s\n", last_step, last);
     /* On from the last save. Kinds 2 and 4 are there, no step taken; the
      * others replay the run with no archive to it, r freed first: one
@@ -4166,7 +4300,7 @@ static int guard_case(int format, const char *fname){
     for (int c = 0; c < 9; c++){
         const int kind = cases[c][0], acc = cases[c][1], past = kind == 2 || kind == 4;
         char buf[16384], l0[256], l1[1024], l2[512], l3[512], l4[512], l5[512], l6[512], l7[512], l8[256];
-        char want[6][128], got[900];
+        char l9[256], l10[512], want[6][128], got[1100];
         remove(out);
         remove(P);
         const int rc = sw_child("--guard-child", P, fk * 100 + acc * 10 + kind, out);
@@ -4181,16 +4315,21 @@ static int guard_case(int format, const char *fname){
         sw_line(buf, "guard-child: the last save, after", l6, sizeof l6);
         sw_line(buf, "guard-child: the run with no archive at the last save", l7, sizeof l7);
         sw_line(buf, "guard-child: the check that refused: ", l8, sizeof l8);
+        sw_line(buf, "guard-child: the size the refusal names", l9, sizeof l9);
+        sw_line(buf, "guard-child: REBOUND's wall-clock fields", l10, sizeof l10);
         const char *which = strstr(l8, "refused: ");
         which = which ? which + 9 : "unknown";
         long steps = -1, last_step = -1;
-        long long before = -1, snaps_before = -1, size = -1, snaps = -1;
-        const char *q = strstr(l0, "archive ");
-        if (q) sscanf(q + 8, "%lld bytes, %lld", &before, &snaps_before);
+        long long snaps_before = -1, snaps = -1;
+        /* no size of the archive: the child says where it stands against
+         * the limit and how it changed, and counts its snapshots (item 37) */
+        const char *q = strrchr(l0, ',');
+        if (q) sscanf(q + 1, "%lld", &snaps_before);
+        const int was_past = strstr(l0, "the archive past the limit,") != NULL;
         q = strstr(l1, "after ");
         if (q) steps = atol(q + 6);
-        q = strstr(l2, "archive ");
-        if (q) sscanf(q + 8, "%lld bytes, %lld", &size, &snaps);
+        q = strstr(l2, "the archive ");
+        if (q) sscanf(q + 12, "%lld", &snaps);
         q = strstr(l6, "after ");
         if (q) last_step = atol(q + 6);
         const char *last = strstr(l6, "steps: ");
@@ -4198,7 +4337,11 @@ static int guard_case(int format, const char *fname){
         const int named = strstr(l1, "guard-child: refused after") && strstr(l1, "automatic archive")
                           && strstr(l1, "past 1048576") && strstr(l1, "It is stopped");
         const int stopped = strstr(l2, "its schedules stopped") != NULL;
-        const int within = size > 0 && size <= GUARD_FILE_LIMIT;
+        const int within = strstr(l2, "snapshots, within the limit") != NULL;
+        const int unchanged = strstr(l2, "the limit, its size unchanged;") != NULL;
+        const int grown = strstr(l2, "the limit, grown;") != NULL;
+        const int names_size = strstr(l9, "at that check: yes") != NULL;
+        const int clear = strstr(l10, "in the first snapshot alone: yes") != NULL;
         const int bounded = strstr(l5, "every other within its bound: yes") != NULL;
         const char *at = strstr(l3, "refusal ");
         const char *un = strstr(l4, "steps: ");
@@ -4244,31 +4387,37 @@ static int guard_case(int format, const char *fname){
             remove(out2);
         }
         const int intact = n_snap > 0 && loads == 3 * n_snap && is_last && resumes == 5;
-        int good = rc == 0 && named && stopped && intact;
-        if (kind == 2)      good = good && steps == 0 && size == before && snaps == snaps_before;
-        else if (kind == 4) good = good && steps == 0 && size > before && snaps == snaps_before + 1;
+        int good = rc == 0 && named && stopped && intact && names_size && clear;
+        if (kind == 2)      good = good && steps == 0 && was_past && unchanged && snaps == snaps_before;
+        else if (kind == 4) good = good && steps == 0 && was_past && grown && snaps == snaps_before + 1;
         else                good = good && within && bounded && same_run && replayed
                                    && (kind != 5 || strstr(which, "an add's"));
+        char held[240];
+        snprintf(held, sizeof held, "the size it names %s the archive's at that check; REBOUND's wall-clock "
+                 "fields, held at 0, %s", names_size ? "is" : "is NOT", clear ? "in its first snapshot alone"
+                 : "NOT in its first snapshot alone");
         if (!past)
-            snprintf(got, sizeof got, "%s after %ld steps (the check: %s); the archive %lld bytes, %lld snapshots, %s; %d of %d "
-                     "loads by %s, %s and %s; the last (after %ld steps) %s the run's state there, resumed as "
-                     "the run %d of 5; the run to the refusal is the run with no archive: %s; %.200s", named ?
-                     "refused by name" : "NOT refused by name", steps, which, size, snaps, stopped ? "stopped" :
-                     "NOT stopped", loads, 3 * n_snap, path_name[0], path_name[1], path_name[2], last_step,
-                     is_last && replayed ? "is" : "is NOT", resumes, same_run ? "yes" : "NO", l5 + 13);
+            snprintf(got, sizeof got, "%s after %ld steps (the check: %s); %s; the archive %lld snapshots, %s the "
+                     "limit, %s; %d of %d loads by %s, %s and %s; the last (after %ld steps) %s the run's state "
+                     "there, resumed as the run %d of 5; the run to the refusal is the run with no archive: %s; "
+                     "%.300s", named ? "refused by name" : "NOT refused by name", steps, which, held, snaps,
+                     within ? "within" : "PAST", stopped ? "stopped" : "NOT stopped", loads, 3 * n_snap,
+                     path_name[0], path_name[1], path_name[2], last_step, is_last && replayed ? "is" : "is NOT",
+                     resumes, same_run ? "yes" : "NO", l5 + 13);
         else
-            snprintf(got, sizeof got, "%s after %ld steps; the archive %lld bytes and %lld snapshots before, "
-                     "%lld and %lld after (%s), %s; %d of %d loads by %s, %s and %s; the last %s the state "
-                     "refused, resumed as it %d of 5", named ? "refused by name" : "NOT refused by name", steps,
-                     before, snaps_before, size, snaps, kind == 2 ? "untouched, as it must be" :
-                     "one snapshot more: REBOUND's first save, due before the first step, which the guard "
-                     "cannot stop", stopped ? "stopped" : "NOT stopped", loads, 3 * n_snap, path_name[0],
-                     path_name[1], path_name[2], is_last ? "is" : "is NOT", resumes);
+            snprintf(got, sizeof got, "%s after %ld steps; %s; the archive %s the limit, %lld snapshots before "
+                     "and %lld after (%s), %s; %d of %d loads by %s, %s and %s; the last %s the state refused, "
+                     "resumed as it %d of 5", named ? "refused by name" : "NOT refused by name", steps, held,
+                     was_past ? "past" : "NOT past", snaps_before, snaps, kind == 2 ? (unchanged ? "its size "
+                     "unchanged, as it must be" : "its size CHANGED") : grown ? "one snapshot more: REBOUND's "
+                     "first save, due before the first step, which the guard cannot stop" : "NOT grown",
+                     stopped ? "stopped" : "NOT stopped", loads, 3 * n_snap, path_name[0], path_name[1],
+                     path_name[2], is_last ? "is" : "is NOT", resumes);
         printf("  %-6s %s  item 30, accurate = %d, %s, the limit 1 MiB (the test hook, in a child): %s\n", fname,
                good ? "ok  " : "FAIL", acc, kind_name[kind], got);
-        if (!past && !within)
-            printf("  %-6s FAIL  item 30, that archive is %lld bytes, past the limit of %lld\n", fname, size,
-                   GUARD_FILE_LIMIT);
+        if (!clear)
+            printf("  %-6s FAIL  item 30, that case's archive carries wall time: %.300s\n", fname, l10[0] ? l10 + 13
+                   : "(the child did not say)");
         ok = good && ok;
     }
     remove(P);
@@ -4334,11 +4483,13 @@ static int guard_case(int format, const char *fname){
                 int said = 0;
                 for (size_t m = 0; r->messages && m < reb_messages_max_N; m++) said += r->messages[m] != NULL;
                 good = !refused && after > 0 && after < (64LL << 20) && snaps == 2 && said == 0;
+                /* no size: its second snapshot's counts REBOUND's
+                 * wall-clock entries (item 37) */
                 snprintf(what, sizeof what, "with a new schedule, REBOUND's first save, before the first step, "
-                         "REPLACED it (its stat() fails past 2^31 - 1): %lld bytes and %lld snapshots after; "
+                         "REPLACED it (its stat() fails past 2^31 - 1): %s 64 MiB and %lld snapshots after; "
                          "the guard, reading that, %s - it cannot tell - and %d message%s in REBOUND's store "
-                         "(the upstream report, issue 1)", after, snaps, refused ? "REFUSED" : "did not refuse",
-                         said, said == 1 ? "" : "s");
+                         "(the upstream report, issue 1)", after > 0 && after < (64LL << 20) ? "under" : "NOT under",
+                         snaps, refused ? "REFUSED" : "did not refuse", said, said == 1 ? "" : "s");
             }else{
                 good = (i == 1 ? !refused : named) && after == size;
                 snprintf(what, sizeof what, "%s; the file %lld bytes after%s%.170s",
@@ -5099,7 +5250,8 @@ int main(int argc, char **argv){
            "the limit, refused by the add's own check); an archive already "
            "past, resumed (untouched) and given a new schedule (REBOUND's first save, which the guard cannot "
            "stop); the countdown freed with its simulation; at the real limit on sparse files where a long is "
-           "4 bytes, n/a elsewhere\n");
+           "4 bytes, n/a elsewhere. Each child holds REBOUND's wall-clock fields at 0 before every save, so no "
+           "snapshot after the first writes them, and no archive's size is printed (item 37)\n");
     printf("           1, 2, 4, 5 and 6 compare the particles, t, the wide digest, and the engine's "
            "wide clock and steps (t, t_hi, t_lo, dt, dt_last) as bytes\n");
 
