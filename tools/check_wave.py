@@ -152,10 +152,23 @@
 #      is no die's, a die listed unreachable that a case reaches, a listing
 #      that is no die's, and two dies with one sentence. It prints the count
 #      on the twin and on a GPU build, this build by its run and the other
-#      by the cases its run makes. At G3b: 52 die calls in wave_main.cpp and
-#      3 in wave_gpu.inc; the twin compiles 52, 47 held by its 56 cases and 5
-#      unreachable; a GPU build compiles 54, 46 held by its 55 cases and 8
+#      by the cases its run makes. At G3b: 55 die calls in wave_main.cpp and
+#      3 in wave_gpu.inc; the twin compiles 55, 50 held by its 60 cases and 5
+#      unreachable; a GPU build compiles 57, 49 held by its 59 cases and 8
 #      unreachable.
+#   8. Malformed problem files (round 6, G3b): a corpus generated here at
+#      check time (malformed_cases(); --malformed-out DIR writes it), each
+#      file run through this program and through the port, `ias15_cft
+#      --format fp64 --arith fma`, and held in each to its outcome - its exit
+#      status and whole sentence with nothing on stdout, or a whole run of
+#      its sample lines with nothing on stderr - and every run to having
+#      ended without a signal (a negative exit status on POSIX, an
+#      exception's NTSTATUS such as 0xC0000005 on Windows). The two programs
+#      read a problem file through the same function and refuse it in the
+#      same words: each file's sentence is one, held in both. 78 files at
+#      G3b, 156 runs. At b8e8653 the port died on four of these files (a
+#      name line with no name, in an ensemble and alone; a body line with no
+#      name; 'body' alone) and this program on one (VG3's).
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
 # every record also against the host twin's, line for line. First, before
 # anything runs on it, `wave --device gpu --device-info` names the device
@@ -1222,12 +1235,13 @@ def refusals(work, wave, dev, gpu):
          "[--member K] [--device host|gpu]"),
         ("%d bodies a system" % (maxn + 1), many(maxn + 1), [], 3, "N = %d bodies per system: this program's systems hold "
          "at most %d (WAVE_MAXN, one workgroup)" % (maxn + 1, maxn)),
-        ("%d bodies a system" % (cap + 1), many(cap + 1), [], 3, "N = %d bodies per system is outside 1..%d" % (cap + 1, cap)),
+        ("%d bodies a system" % (cap + 1), many(cap + 1), [], 3, "N = %d bodies per system is outside 1..%d; memory and "
+         "time here grow as E*N^2 (README, \"Scope\")" % (cap + 1, cap)),
         ("a mass of inf", one.replace("body a 0x1p+0", "body a inf"), [], 3, "'inf' (a body's mass in {P}) is not finite: "
          "the port would take it and abort on its first flag; this program refuses it before anything runs"),
         ("a position that does not parse", one.replace("body b 0x1p-10 0x1p+0", "body b 0x1p-10 zz"), [], 3,
          "cannot parse 'zz' (a body's position in {P})"),
-        ("a short G line", one.replace("G 0x1p+0", "G"), [], 2, "a short G line in {P}"),
+        ("a short G line", one.replace("G 0x1p+0", "G"), [], 3, "a short G line in {P}: it is 'G value'"),
         ("no G line", two, [], 3, "no G line in {P}"),
         ("an unknown line", one + "foo 1\n", [], 3, "unknown line 'foo' in {P}"),
         ("a short body line", "G 0x1p+0\nbody a 0x1p+0 0x0p+0\n", [], 3, "short body line"),
@@ -1263,6 +1277,12 @@ def refusals(work, wave, dev, gpu):
         ("--pc-tol-shift 1000", one, ["--pc-tol-shift", "1000"], 3,
          "--pc-tol-shift 1000: the corrector's tolerance, 1e-16 scaled by 2^-1000, would not be exact in binary64"),
         ("--dt 0xg", one, ["--dt", "0xg"], 3, "cannot parse --dt '0xg' as a hex float"),
+        ("a name line with no name", one + "name\n", [], 3, "a short name line in {P}: it is 'name NAME'"),
+        ("--steps abc (atol's 0 until G3b)", one, ["--steps", "abc"], 3,
+         "--steps 'abc': it takes a whole number (a C long)"),
+        ("--member 1x (atoi's 1 until G3b)", ens, ["--member", "1x"], 3, "--member '1x': it takes a whole number (a C int)"),
+        ("'N 2x'", ens.replace("N 2\n", "N 2x\n"), [], 3,
+         "line 3 of {P}: 'N 2x' does not give N, the bodies a system, as a whole number"),
         ("a problem file that is not there", MISSING, [], 2, "--problem {P}: No such file or directory"),
         ("VG3's file: a second system line 'system<TAB>s1', its body lines after a space",
          ens.replace("system s1\n" + two, "system\ts1\n " + ba + " " + bb), [], 3,
@@ -1354,6 +1374,212 @@ UNREACHABLE = {
         "a GPU build's check that the kernel stopped each system's attempts at the launch's count, which it does "
         "(src/wave/wave_gpu.inc)",
 }
+
+
+# THE MALFORMED CORPUS (round 6, G3b, part 8): problem files a reader can
+# get wrong, each run through this program and the port. Each file is
+# generated here at check time, so no corpus file is committed;
+# `--malformed-out DIR` writes them for a person to read. Each case:
+# (what, the file's text, or MISSING for a path with no file; more
+# arguments; the outcome, which is the same for both programs unless a
+# pair (this program's, the port's) is given). An outcome is (rc, the
+# sentence after the program's "NAME: ", {P} for the path) or ("run", the
+# sample lines a whole run writes).
+M_BA = "body a 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n"
+M_BB = "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n"
+M_ONE = "name one\nG 0x1p+0\n" + M_BA + M_BB
+M_ENS = "name ens\nG 0x1p+0\nN 2\nsystem s0\n" + M_BA + M_BB + "system s1\n" + M_BA + M_BB
+M_ENSE = "name ens\nG 0x1p+0\nN 2\nE 2\nsystem s0\n" + M_BA + M_BB + "system s1\n" + M_BA + M_BB
+M_ZL = "zonal 0 0x1p+0 0x1p-10 0x1p-12\n"
+M_ONEZ = M_ONE + "active 2\n" + M_ZL
+M_RULE = ("; a body, system or N line starts at its first character with the word and a space, and a system with no "
+          "name is 'system' alone on its line")
+M_SCOPE = "; memory and time here grow as E*N^2 (README, \"Scope\")"
+
+
+def m_sub(text, old, new, last=False):
+    """replace one occurrence (the first, or the last), which must be there:
+    a case whose edit does not land is no case"""
+    if old not in text:
+        raise SystemExit("check_wave: the malformed case's edit %r is not in its text" % old)
+    i = text.rindex(old) if last else text.index(old)
+    return text[:i] + new + text[i + len(old):]
+
+
+def malformed_cases():
+    c = []
+    add = lambda what, text, outcome, more=(): c.append((what, text, list(more), outcome))
+    w = lambda ln, word, why: (3, "line %d of {P}: '%s' %s%s" % (ln, word, why, M_RULE))
+    TAB, SP, CR, ALONE, NOEND = ("has a tab after it", "comes after a space, a tab or a carriage return",
+                                 "has a carriage return after it", "is alone on its line",
+                                 "ends the line, with no line end after it")
+    run2, run1 = ("run", 6), ("run", 3)
+    add("VG3's file: 'system<TAB>s1', its two body lines after a space",
+        m_sub(M_ENS, "system s1\n" + M_BA + M_BB, "system\ts1\n " + M_BA + " " + M_BB, last=True), w(7, "system", TAB))
+    # each word: a tab after it, a space before it, a tab before it, alone.
+    # Lines read by the second pass alone (name, G, E, active, zonal) are
+    # split there at any blank, as the port reads them; a body, system or N
+    # line must be what the first pass counts.
+    words = (("name", M_ENS, "name ens\n", 1, (run2, run2, run2, (3, "a short name line in {P}: it is 'name NAME'"))),
+             ("G", M_ENS, "G 0x1p+0\n", 2, (run2, run2, run2, (3, "a short G line in {P}: it is 'G value'"))),
+             ("N", M_ENS, "N 2\n", 3, None),
+             ("E", M_ENSE, "E 2\n", 4, (run2, run2, run2, (3, "E line disagrees with the system count"))),
+             ("system", M_ENS, "system s0\n", 4, None),
+             ("system", M_ENS, "system s1\n", 7, None),
+             ("body", M_ENS, M_BA, 5, None),
+             ("active", M_ONEZ, "active 2\n", 5, (run1, run1, run1, (3, "'active ' in {P}: it takes the count of massive "
+                                                                     "bodies a system, 1 to N = 2"))),
+             ("zonal", M_ONEZ, M_ZL, 6, (run1, run1, run1, (3, "a short zonal line in {P}: it is 'zonal k R J2 J4'"))))
+    for word, base, line, ln, outs in words:
+        edits = (("a tab after the word", line.replace(word + " ", word + "\t", 1), TAB),
+                 ("a space before it", " " + line, SP), ("a tab before it", "\t" + line, SP),
+                 ("the word alone", word + "\n", ALONE))
+        for k, (how, new, why) in enumerate(edits):
+            if outs is None:
+                out = w(ln, word, why)
+                if word == "system" and how == "the word alone":
+                    out = run2                                   # a system with no name
+            else:
+                out = outs[k]
+            add("%s (line %d): %s" % (word, ln, how), m_sub(base, line, new), out)
+    add("body (the last, line 9): a tab after the word", m_sub(M_ENS, M_BB, M_BB.replace("body ", "body\t"), last=True),
+        w(9, "body", TAB))
+    add("body (the last, line 9): the word alone", m_sub(M_ENS, M_BB, "body\n", last=True), w(9, "body", ALONE))
+    # one system
+    add("one system, body b after a space", m_sub(M_ONE, "body b ", " body b "), w(4, "body", SP))
+    add("one system, 'N<TAB>5' with 2 bodies (the port had ignored it)", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN\t5\n"),
+        w(3, "N", TAB))
+    add("one system, 'N 5' with 2 bodies", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 5\n"),
+        (3, "2 body lines for 1 system(s) of 5 bodies in {P}"))
+    add("one system, 'N -5' (read as no N line until G3b)", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN -5\n"),
+        (3, "N = -5 bodies per system is outside 1..1024" + M_SCOPE))
+    add("one system, 'N 2x' (read as 2 until G3b)", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 2x\n"),
+        (3, "line 3 of {P}: 'N 2x' does not give N, the bodies a system, as a whole number"))
+    add("one system, 'N 4294967298', 2^32 + 2 (read as 2 where a long is 4 bytes until G3b)",
+        m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 4294967298\n"),
+        (3, "N = 4294967298 bodies per system is outside 1..1024" + M_SCOPE))
+    add("one system, 'N 99999999999999999999', past a long long",
+        m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 99999999999999999999\n"),
+        (3, "line 3 of {P}: 'N 99999999999999999999' does not give N, the bodies a system, as a whole number"))
+    add("one system, 'body ' and nothing after it (the port crashed)", M_ONE + "body \n", (3, "short body line"))
+    add("one system, 'body b' and no fields", M_ONE + "body b\n", (3, "short body line"))
+    add("one system, 'body' alone before the bodies (the port crashed)", m_sub(M_ONE, M_BA, "body\n" + M_BA),
+        w(3, "body", ALONE))
+    add("one system, 'name' alone (the port crashed)", m_sub(M_ONE, "name one\n", "name\n"),
+        (3, "a short name line in {P}: it is 'name NAME'"))
+    add("one system, 'G' alone (the port parsed '(null)')", m_sub(M_ONE, "G 0x1p+0\n", "G\n"), (3, "a short G line in {P}: it is 'G value'"))
+    add("one system, 'E' alone (atol(NULL) in the port)", M_ONE + "E\n", (3, "E line disagrees with the system count"))
+    add("one system, 'E 1x'", M_ONE + "E 1x\n", (3, "E line disagrees with the system count"))
+    add("the ensemble, 'E 4294967298' (2^32 + 2: as 2 where a long is 4 bytes until G3b)",
+        m_sub(M_ENSE, "E 2\n", "E 4294967298\n"), (3, "E line disagrees with the system count"))
+    # line ends. A text-mode read on Windows turns CR LF into LF, and a POSIX
+    # read keeps the CR: a nameless system line then ends in one.
+    nameless = M_ENS.replace("system s0", "system").replace("system s1", "system")
+    add("the ensemble, CR LF line ends", M_ENS.replace("\n", "\r\n"), run2)
+    add("the ensemble, nameless system lines, CR LF line ends", nameless.replace("\n", "\r\n"),
+        run2 if os.name == "nt" else w(4, "system", CR))
+    add("the ensemble, nameless system lines, CR CR LF", nameless.replace("\n", "\r\r\n"), w(4, "system", CR))
+    add("the ensemble, CR CR LF line ends, the systems named", M_ENS.replace("\n", "\r\r\n"), run2)
+    add("the ensemble, nameless system lines 'system' and 'system '", nameless.replace("system\n" + M_BA + M_BB + "system\n",
+                                                                                       "system\n" + M_BA + M_BB + "system \n"), run2)
+    add("the ensemble, CR line ends only (one line)", M_ENS.replace("\n", "\r"),
+        (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
+    # the body count
+    add("the ensemble, a third body in system s1", M_ENS + M_BB, (3, "5 body lines for 2 system(s) of 2 bodies in {P}"))
+    add("the ensemble, system s1 of one body", M_ENS[:-len(M_BB)], (3, "3 body lines for 2 system(s) of 2 bodies in {P}"))
+    s31 = m_sub(M_ENS[:-len(M_BB)], "system s1\n", M_BB + "system s1\n")
+    add("the ensemble, systems of 3 and 1 bodies", s31, (3, "system 0 has 3 bodies, not 2"))
+    add("the ensemble, a body before the first system", m_sub(M_ENS, "system s0\n", M_BA + "system s0\n"),
+        (3, "5 body lines for 2 system(s) of 2 bodies in {P}"))
+    add("one system, 'N 2' and one body line", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 2\n")[:-len(M_BB)],
+        (3, "1 body lines for 1 system(s) of 2 bodies in {P}"))
+    # --member
+    add("--member 0 of a file with no system lines", M_ONE, (3, "read 0 bodies, expected 2"), ["--member", "0"])
+    add("--member 0 of systems of 3 and 1 bodies", s31, (3, "too many body lines"), ["--member", "0"])
+    add("--member 1 of systems of 3 and 1 bodies", s31, (3, "system 0 has 3 bodies, not 2"), ["--member", "1"])
+    add("--member 0, a third system 'system<TAB>s2' (the port had run system 0)",
+        M_ENS + "system\ts2\n " + M_BA + " " + M_BB, w(10, "system", TAB), ["--member", "0"])
+    add("--member 1 of the ensemble", M_ENS, run1, ["--member", "1"])
+    # odd files
+    add("an empty file", "", (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
+    add("only a comment", "# nothing\n", (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
+    add("a UTF-8 byte order mark before 'name'", "﻿" + M_ONE, (3, "unknown line '﻿name' in {P}"))
+    add("a body line of 3000 characters", m_sub(M_ONE, M_BB, M_BB[:-1] + " " + "x" * 3000 + "\n"),
+        (3, "line 4 of {P} is longer than 2047 characters"))
+    add("a name line of 3000 characters, its 2048th character the start of 'system s9' (the port had read two lines)",
+        m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "system s9\n"), (3, "line 1 of {P} is longer than 2047 characters"))
+    add("a name line of exactly 2047 characters", m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n"), run1)
+    add("a NUL after 'body'", m_sub(M_ONE, "body b ", "body\0b "), w(4, "body", NOEND))
+    add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
+    return c
+
+
+def malformed_write(out):
+    """--malformed-out DIR: the corpus as files, and expect.txt beside them"""
+    os.makedirs(out, exist_ok=True)
+    lines = []
+    for n, (what, text, more, outcome) in enumerate(malformed_cases()):
+        p = os.path.join(out, "m%02d.txt" % n)
+        if text is not MISSING:
+            with open(p, "wb") as f:
+                f.write(text.encode("utf-8"))
+        lines.append("m%02d %s%s: %s" % (n, what, " " + " ".join(more) if more else "", outcome))
+    with open(os.path.join(out, "expect.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print("check_wave: %d malformed files and expect.txt in %s" % (len(lines), out))
+
+
+def signal_of(rc):
+    """a run that ended in a signal: a negative rc on POSIX (subprocess's -N),
+    an exception's NTSTATUS on Windows (0xC0000005 is 3221225477)"""
+    return rc < 0 or rc >= 0xC0000000
+
+
+def malformed(work, wave, dev, cft):
+    """PART 8 (round 6, G3b): the malformed corpus through this program and
+    through the port, each file held to its outcome in each - rc and whole
+    sentence with nothing on stdout, or a whole run of its sample lines with
+    nothing on stderr - and every run to having ended without a signal."""
+    cases = malformed_cases()
+    a = ["--dt", "0.01", "--steps", "2", "--sample", "1", "--quiet"]
+    progs = (("wave", [wave] + list(dev)), ("ias15_cft", [cft, "--format", "fp64", "--arith", "fma"]))
+    signals, runs = [], 0
+    for n, (what, text, more, outcome) in enumerate(cases):
+        p = os.path.join(work, "malformed_%02d.txt" % n)
+        if text is MISSING:
+            if os.path.exists(p):
+                os.remove(p)
+        else:
+            with open(p, "wb") as f:
+                f.write(text.encode("utf-8"))
+        outs = outcome if isinstance(outcome, list) else [outcome, outcome]
+        said, ok = [], True
+        for (name, cmd), want in zip(progs, outs):
+            q = subprocess.run(cmd + ["--problem", p] + a + more, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            runs += 1
+            rc, out, err = q.returncode, q.stdout.decode("utf-8", "replace"), q.stderr.decode("utf-8", "replace").strip()
+            if signal_of(rc):
+                signals.append("m%02d %s: rc %s" % (n, name, hex(rc & 0xffffffff) if rc > 0 else rc))
+                ok = False
+                said.append("%s ended in a SIGNAL, rc %s" % (name, hex(rc) if rc > 0 else rc))
+                continue
+            if want[0] == "run":
+                good = rc == 0 and err == "" and len(sample_lines(out)) == want[1]
+                said.append("%s runs, rc %d, %d sample lines%s" % (name, rc, len(sample_lines(out)), "" if good else
+                            ": WANTED a whole run of %d sample lines and nothing on stderr, got \"%s\"" % (want[1], err[:200])))
+            else:
+                sentence = "%s: %s" % (name, want[1].replace("{P}", p))
+                good = rc == want[0] and err == sentence and out == ""
+                said.append("%s rc %d%s" % (name, rc, "" if good else ", \"%s\": WANTED rc %d, \"%s\" and nothing on "
+                                            "stdout (%d bytes)" % (err[:300], want[0], sentence[:300], len(out))))
+            ok = ok and good
+        same = outs[0] == outs[1]
+        verdict(ok, "m%02d %s%s: %s; %s" % (
+            n, what, " (%s)" % " ".join(more) if more else "", ", ".join(said),
+            ("a whole run in both" if outs[0][0] == "run" else "the same sentence in both, \"%s\"" % outs[0][1]) if same
+            else "this program %s, the port %s" % outs))
+    verdict(not signals, "no run of the %d files ended in a signal: %d runs, this program's and the port's%s"
+            % (len(cases), runs, "" if not signals else ": NOT SO: " + "; ".join(signals)))
 
 
 def c_source(path):
@@ -1483,7 +1709,7 @@ def die_calls():
 def fmt_regex(fmt):
     """A printf format as a regular expression its output must match whole."""
     out, i = [], 0
-    for m in re.finditer(r"%[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z|j|t|L)?([diouxXeEfgGsc%])", fmt):
+    for m in re.finditer(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|h|ll|l|z|j|t|L)?([diouxXeEfgGsc%])", fmt):
         out.append(re.escape(fmt[i:m.start()]))
         out.append({"d": r"-?\d+", "i": r"-?\d+", "u": r"\d+", "o": r"[0-7]+", "x": r"[0-9a-f]+", "X": r"[0-9A-F]+",
                     "s": r".*", "c": r".", "%": "%"}.get(m.group(1), r"[-+0-9.a-zA-Z]+"))
@@ -1572,7 +1798,12 @@ def main():
                                                  "(default: the GPU build's own --device host)")
     ap.add_argument("--corpus", default=None)
     ap.add_argument("--expect", default=None, help="on a GPU: text its device line must contain, or nothing runs")
+    ap.add_argument("--malformed-out", default=None, help="write part 8's malformed problem files and their outcomes "
+                                                          "to this directory, and run nothing")
     args = ap.parse_args()
+    if args.malformed_out:
+        malformed_write(os.path.abspath(args.malformed_out))
+        return 0
     B = os.path.abspath(args.build)
     gpu = args.device == "gpu"
     wave = os.path.abspath(args.wave or os.path.join(B, ("wave" if gpu else "wave_host") + EXE))
@@ -1959,6 +2190,10 @@ def main():
     # 7. the refusals -------------------------------------------------------
     print("7. the refusals: each by name, rc and sentence, before anything runs")
     refusals(work, wave, dev, gpu)
+
+    # 8. the malformed corpus ------------------------------------------------
+    print("8. malformed problem files: this program and the port, each by name, and neither by a signal")
+    malformed(work, wave, dev, cft)
 
     if FAILS:
         print("RESULT: FAIL: %d check(s) failed; the work is kept in %s" % (len(FAILS), work))

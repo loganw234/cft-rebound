@@ -39,6 +39,7 @@
  * leaves every build line of it, host and GPU, as it was. */
 #include "../../include/cft_rebound_version.h"
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <time.h>
 #include <string>
@@ -101,7 +102,7 @@ struct Problem {
 
 static double hexval_or_die(const char *s, const char *what, const char *path){
     double v;
-    if (!s) die(2, "a short %s line in %s", what, path);
+    if (!s) die(3, "a short %s line in %s: it is '%s value'", what, path, what);    /* rc 3, as every refusal of a file's content (G3b) */
     if (!wave_from_hex(s, &v)) die(3, "cannot parse '%s' (%s in %s)", s, what, path);
     if (!is_finite(v)) die(3, "'%s' (%s in %s) is not finite: the port would take it and abort on its first flag; "
                            "this program refuses it before anything runs", s, what, path);
@@ -120,13 +121,25 @@ static double hexval_or_die(const char *s, const char *what, const char *path){
  * counting would not count, so the second pass meets exactly the lines the
  * first counted. It returns the word, with strtok left after it for the
  * line's fields, or NULL for a line both passes skip (a # line, a blank
- * line, a line of spaces); *nval is an N line's count as the port reads it,
- * atol() after "N ". `orig` is the line before strtok cut it. */
-static char *problem_word(char *line, const char *orig, size_t ln, const char *path, long *nval){
+ * line, a line of spaces); *nval is an N line's count, which must be a
+ * whole number, read as a long long on every host (atol() had read "N 2x"
+ * as 2, "N -5" as no N line, and "N 4294967298" as 2 where a long is 4
+ * bytes). `orig` is the line before strtok cut it. The port reads its files
+ * through the same function (src/ias15_cft.c), and refuses each of these
+ * lines in the same words. */
+static char *problem_word(char *line, const char *orig, size_t ln, const char *path, long long *nval){
     if (line[0] == '#' || line[0] == '\n') return NULL;
-    const int counted = !strncmp(line, "body ", 5) || !strncmp(line, "system ", 7) || !strcmp(line, "system\n") ||
-                        !strncmp(line, "N ", 2);
-    *nval = !strncmp(line, "N ", 2) ? atol(line + 2) : 0;
+    const int isN = !strncmp(line, "N ", 2);
+    const int counted = !strncmp(line, "body ", 5) || !strncmp(line, "system ", 7) || !strcmp(line, "system\n") || isN;
+    if (isN){
+        const char *s = line + 2;
+        char *end = NULL;
+        errno = 0;
+        *nval = strtoll(s, &end, 10);
+        if (end == s || errno == ERANGE || (*end && !strchr(" \t\r\n", *end)))
+            die(3, "line %zu of %s: 'N %.*s' does not give N, the bodies a system, as a whole number", ln, path,
+                (int)strcspn(s, "\r\n"), s);
+    }
     char *w = strtok(line, " \t\r\n");
     if (w && !counted && (!strcmp(w, "body") || !strcmp(w, "system") || !strcmp(w, "N"))){
         const size_t at = (size_t)(w - line);
@@ -140,13 +153,16 @@ static char *problem_word(char *line, const char *orig, size_t ln, const char *p
     return w;
 }
 
-/* read_problem() (src/ias15_cft.c:1095), line for line in what it takes and
- * refuses, but for three things (round 6, G3b): the file is read once, and
- * both passes read its lines from memory, each through problem_word(); a
- * line longer than the port's buffer, which both programs would read as two
- * lines, is refused; and every index the second pass writes is bounded by
- * what the first pass counted, so a disagreement between them is a refusal
- * by name, never a write past what was sized. */
+/* read_problem() (src/ias15_cft.c), line for line in what it takes and
+ * refuses, in the same words. Round 6's G3b made both programs read a file
+ * the same new way: the file is read once, and both passes read its lines
+ * from memory, each through problem_word(); a line longer than the buffer,
+ * which both would have read as two lines, is refused; every index the
+ * second pass writes is bounded by what the first pass counted, so a
+ * disagreement between them is a refusal by name, never a write past what
+ * was sized; and a name, G or E line with no value, or a body line with no
+ * name, is refused by name. check_wave's part 8 holds the two programs to
+ * one outcome on each of its malformed files. */
 static Problem read_problem(const char *path, int member){
     std::vector<std::string> L;          /* the file's lines, as fgets gives them */
     char line[2048];
@@ -163,21 +179,24 @@ static Problem read_problem(const char *path, int member){
         }
     if (!f || ferror(f)) die(2, "--problem %s: %s", path, strerror(errno));
     fclose(f);
-    long nb = 0, ns = 0, nline = -1, nval = 0;
+    long nb = 0, ns = 0;
+    long long nline = 0, nval = 0;
+    int haveN = 0;
     for (size_t i = 0; i < L.size(); i++){
         memcpy(line, L[i].c_str(), L[i].size() + 1);
         const char *w = problem_word(line, L[i].c_str(), i + 1, path, &nval);
         if (!w) continue;
         if (!strcmp(w, "body")) nb++;
         else if (!strcmp(w, "system")) ns++;
-        else if (!strcmp(w, "N")) nline = nval;
+        else if (!strcmp(w, "N")){ nline = nval; haveN = 1; }
     }
     Problem P;
     P.Efile = ns ? (int)ns : 1;
-    if (nline < 0){ if (P.Efile > 1) die(3, "an ensemble file needs an N line (bodies per system)"); nline = nb; }
-    /* held as read, before it is an int: atol's long, which on an LP64 host
-     * holds 2^32 + 2, would have been taken as 2 */
-    if (nline < 1 || nline > CFT_MAX_BODIES) die(3, "N = %ld bodies per system is outside 1..%d", nline, CFT_MAX_BODIES);
+    if (!haveN){ if (P.Efile > 1) die(3, "an ensemble file needs an N line (bodies per system)"); nline = nb; }
+    /* held as read, before it is an int; the port's sentence */
+    if (nline < 1 || nline > CFT_MAX_BODIES)
+        die(3, "N = %lld bodies per system is outside 1..%d; memory and time here grow as E*N^2 (README, \"Scope\")",
+            nline, CFT_MAX_BODIES);
     P.N = (int)nline;
     if (P.N > WAVE_MAXN) die(3, "N = %d bodies per system: this program's systems hold at most %d (WAVE_MAXN, one workgroup)",
                              P.N, WAVE_MAXN);
@@ -193,12 +212,19 @@ static Problem read_problem(const char *path, int member){
         memcpy(line, L[i].c_str(), L[i].size() + 1);
         char *tok = problem_word(line, L[i].c_str(), i + 1, path, &nval);
         if (!tok) continue;
-        if (!strcmp(tok, "name")){ const char *t = strtok(NULL, " \t\r\n"); P.name = std::string(t ? t : "").substr(0, 63); }
+        if (!strcmp(tok, "name")){
+            const char *t = strtok(NULL, " \t\r\n");
+            if (!t) die(3, "a short name line in %s: it is 'name NAME'", path);     /* round 6, G3b: the port's */
+            P.name = std::string(t).substr(0, 63);
+        }
         else if (!strcmp(tok, "G")){ P.G = hexval_or_die(strtok(NULL, " \t\r\n"), "G", path); have_G = 1; }
         else if (!strcmp(tok, "N")){ }
         else if (!strcmp(tok, "E")){
             const char *t = strtok(NULL, " \t\r\n");
-            if (!t || atol(t) != P.Efile) die(3, "E line disagrees with the system count");
+            char *end = NULL;
+            errno = 0;
+            const long long e = t ? strtoll(t, &end, 10) : -1;       /* read as the N line's count is */
+            if (!t || *end || errno == ERANGE || e != P.Efile) die(3, "E line disagrees with the system count");
         }
         else if (!strcmp(tok, "system")){
             if (cur >= 0 && in_cur != P.N) die(3, "system %ld has %ld bodies, not %d", cur, in_cur, P.N);
@@ -466,6 +492,20 @@ static int zonal_selftest_from(const char *path, Consts &K, int gpu){
     return 0;
 }
 
+/* An integer argument (round 6, G3b): a whole decimal number that the
+ * argument's type holds, or a refusal by name. atol() and atoi() - the
+ * port's reading, which this program had copied - read "--steps abc" as 0
+ * steps and "--member 1x" as member 1 (VG3, MEASURED). The port still reads
+ * them so; this program's arguments are its own. */
+static long long int_arg(const char *name, const char *s, long long lo, long long hi, const char *type){
+    char *end = NULL;
+    errno = 0;
+    const long long v = strtoll(s, &end, 10);
+    if (end == s || *end || errno == ERANGE || v < lo || v > hi)
+        die(3, "%s '%s': it takes a whole number (a C %s)", name, s, type);
+    return v;
+}
+
 /* ---- main -------------------------------------------------------------- */
 int main(int argc, char **argv){
     const char *problem = NULL, *dt_txt = "0.01", *eps_txt = "1e-9", *device = "host", *att_dir = NULL;
@@ -480,11 +520,11 @@ int main(int argc, char **argv){
         else if (!strcmp(a, "--problem") && more) problem = argv[++i];
         else if (!strcmp(a, "--dt") && more) dt_txt = argv[++i];
         else if (!strcmp(a, "--epsilon") && more) eps_txt = argv[++i];
-        else if (!strcmp(a, "--steps") && more) steps = atol(argv[++i]);
-        else if (!strcmp(a, "--sample") && more) sample = atol(argv[++i]);
-        else if (!strcmp(a, "--max-iter") && more) max_iter = atoi(argv[++i]);
-        else if (!strcmp(a, "--pc-tol-shift") && more) tol_shift = atoi(argv[++i]);
-        else if (!strcmp(a, "--member") && more) member = atoi(argv[++i]);
+        else if (!strcmp(a, "--steps") && more) steps = (long)int_arg(a, argv[++i], LONG_MIN, LONG_MAX, "long");
+        else if (!strcmp(a, "--sample") && more) sample = (long)int_arg(a, argv[++i], LONG_MIN, LONG_MAX, "long");
+        else if (!strcmp(a, "--max-iter") && more) max_iter = (int)int_arg(a, argv[++i], INT_MIN, INT_MAX, "int");
+        else if (!strcmp(a, "--pc-tol-shift") && more) tol_shift = (int)int_arg(a, argv[++i], INT_MIN, INT_MAX, "int");
+        else if (!strcmp(a, "--member") && more) member = (int)int_arg(a, argv[++i], INT_MIN, INT_MAX, "int");
         else if (!strcmp(a, "--device") && more) device = argv[++i];
         else if (!strcmp(a, "--attempts-dir") && more) att_dir = argv[++i];
         else if (!strcmp(a, "--key-engine") && more) key_engine = argv[++i];
