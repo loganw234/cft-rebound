@@ -40,6 +40,10 @@ compiled into libcft_rebound.
   5. UP TO DATE (with --up-to-date GOALS): `make -q GOALS` returns 0 in
      the built tree, so a second `make` has nothing to do; and after a
      `make programs`, which rewrites every programs/*.cfta, it still does.
+     `make -n GOALS` lists no command. Then the first gravity .cfta is made
+     newer than the header that holds its image, as in a tree built before
+     1.0: one `make GOALS` must settle that, with neither file's bytes
+     changed, and `make -q GOALS` return 0 again.
 
 Exit 0 when every check passes; each line says what it held. --keep keeps
 the work directory.
@@ -51,6 +55,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
@@ -102,6 +107,19 @@ def run(cmd, env=None, cwd=None):
     return p.returncode, p.stdout.decode("utf-8", "replace")
 
 
+def make_env():
+    """The environment make is run in. On Windows, without
+    NoDefaultCurrentDirectoryInExePath, as an MSYS2 shell runs make: started
+    from bash, make's children do not see it, but Python spells every name in
+    capitals and make's children then do, and tools/embed_programs.py's
+    relative cft-asm path is then not found (FileNotFoundError, MEASURED, R6)."""
+    return {k: v for k, v in os.environ.items() if k.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH"}
+
+
+def run_make(cmd):
+    return run(cmd, env=make_env())
+
+
 def files_under(d):
     out = []
     for root, _, names in os.walk(d):
@@ -136,7 +154,7 @@ def printed(log):
 
 
 def install(make, stage, what="install"):
-    rc, log = run(make + ["--no-print-directory", what, "DESTDIR=" + stage.replace("\\", "/")])
+    rc, log = run_make(make + ["--no-print-directory", what, "DESTDIR=" + stage.replace("\\", "/")])
     return rc, log
 
 
@@ -276,15 +294,37 @@ def main():
     if a.goals:
         goals = a.goals.split()
         print("check_install: up to date after itself (%s)" % " ".join(goals), flush=True)
-        rc, out = run(make + ["-q"] + goals)
+        rc, out = run_make(make + ["-q"] + goals)
         verdict(rc == 0, "`make -q %s` in the built tree: rc %d (0: nothing to do)" % (" ".join(goals), rc))
-        rc, out = run(make + ["--no-print-directory", "programs"])
-        rc2, out2 = run(make + ["-q"] + goals)
-        verdict(rc == 0 and rc2 == 0, "and again after `make programs` rewrote every programs/*.cfta: rc %d" % rc2)
-        rc, out = run(make + ["-n"] + goals)
+        rc, out = run_make(make + ["--no-print-directory", "programs"])
+        rc2, out2 = run_make(make + ["-q"] + goals)
+        if not verdict(rc == 0 and rc2 == 0, "and again after `make programs` rewrote every programs/*.cfta: "
+                       "rc %d" % rc2) and rc:
+            print(out[-2000:])
+        rc, out = run_make(make + ["-n"] + goals)
         cmds = [l for l in out.splitlines() if l.strip() and not l.startswith("make")]
         verdict(rc == 0 and cmds == [], "`make -n %s` lists no command%s" % (" ".join(goals),
                 "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
+        # A tree built before these rules: a gravity .cfta newer than the header
+        # that already holds its image. One make must settle it, bytes unchanged.
+        rc, out = run_make(make + ["--no-print-directory", "-s", "--eval",
+                              "check-install-gravity-cfta: ; @echo $(GRAVITY_CFTA)", "check-install-gravity-cfta"])
+        cfta = out.split()[0] if rc == 0 and out.split() else None
+        header = os.path.join(a.build, "gravity_images.h")
+        if verdict(cfta is not None and cfta.endswith(".cfta") and os.path.exists(header),
+                   "the gravity programs, read from the Makefile: %s, the first of %d" % (cfta, len(out.split()))):
+            before = open(cfta, "rb").read(), open(header, "rb").read()
+            now = time.time()
+            os.utime(cfta, (now, now))
+            newer = os.path.getmtime(cfta) > os.path.getmtime(header)
+            rc, out = run_make(make + ["--no-print-directory"] + goals)
+            rc2, out2 = run_make(make + ["-q"] + goals)
+            same = (open(cfta, "rb").read(), open(header, "rb").read()) == before
+            if not verdict(newer and rc == 0 and rc2 == 0 and same,
+                           "%s made newer than the header, as a tree built before 1.0 has it: one `make` settles "
+                           "it (rc %d), then `make -q` rc %d, both files' bytes %s"
+                           % (cfta, rc, rc2, "unchanged" if same else "CHANGED")) and rc:
+                print(out[-2000:])
 
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
