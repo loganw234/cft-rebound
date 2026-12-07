@@ -676,19 +676,32 @@ static void case_long_line(enum cft_rebound_format format, size_t n){
  * same way, each in a child, with the line each path prints in full:
  *
  *   - after a status of 0, a record the call cannot use: none (an empty
- *     file), a sample line of the wrong length, a word that is not hex.
+ *     file), a sample line too short or too long, a word that is not hex.
  *     A wrapper hands on a record this file writes and exits 0, so the
- *     program never runs;
+ *     program never runs. Too long is VR7c's line, a third body's words
+ *     for two bodies, which the call accepted until round 6's batch 3:
+ *     rc 0, r written, t_hi and t_lo the third body's x and y;
  *   - the same empty record with opt.verbose set, whose echo of the command
  *     must not begin "cft_rebound: " (VR7c's finding 1);
  *   - the four returns before the program runs: nsteps < 0, a simulation
  *     the API refuses, a command line too long, a workdir it cannot write.
  *
+ * In these the call's stderr is its own, the wrapper printing nothing
+ * (MEASURED on both CI systems at ec3a1b6), so the whole of it is held:
+ * exactly one line, or two with the echo. A second line not beginning
+ * "cft_rebound: " is then caught too (VR7c's plant). Where the program or
+ * the shell prints first, only the lines beginning "cft_rebound: " are
+ * counted, and the program's own are held by what they say.
+ *
+ * "r unchanged" is every byte of struct reb_simulation and of its
+ * particles: not what its other pointers point at (the integrator's
+ * state, ODEs and the like), which the call does not write either.
+ *
  * Three paths stay unheld, each right by reading (VR7c's finding 1): the
  * software backend's cft_open() failing, and memory running out reading
  * the record or for its values. Nothing reaches them but malloc failing. */
 enum fail_case { FC_MISSING, FC_ARTIFACT, FC_MIDRUN, FC_AFTER,
-                 FC_EMPTY, FC_SHORT, FC_BADHEX, FC_VERBOSE,
+                 FC_EMPTY, FC_SHORT, FC_LONG, FC_BADHEX, FC_VERBOSE,
                  FC_NEGATIVE, FC_REFUSED, FC_LONGCMD, FC_NODIR,
                  FC_CONTROL, FC_N };
 static const struct { const char *name, *what; } FAIL_CASES[FC_N] = {
@@ -698,6 +711,7 @@ static const struct { const char *name, *what; } FAIL_CASES[FC_N] = {
     { "after-record",     "a program that writes its whole record and then exits 3" },
     { "empty-record",     "a program that exits 0 and writes no record: an empty file" },
     { "short-record",     "a program that exits 0 with a sample line of 9 words, where 2 bodies make 21" },
+    { "long-record",      "a program that exits 0 with a sample line of 27 words, a third body's, where 2 bodies make 21" },
     { "bad-hex",          "a program that exits 0 with a whole record, one of whose words is not hex" },
     { "verbose",          "the empty record with opt.verbose set: the command is echoed first" },
     { "negative-steps",   "nsteps = -1, before anything runs" },
@@ -714,6 +728,7 @@ static const struct { const char *name, *what; } FAIL_CASES[FC_N] = {
  * 2 bodies make 3 words of label, 4 values, 6 a body and the 2 after the bar */
 #define BAD_WORD      "not-hex"
 #define SHORT_WORDS   9
+#define LONG_WORDS    27
 #define KEPLER_WORDS  (3 + 4 + 6 * 2 + 2)
 
 /* What the wrapper of the empty, short, bad-hex and verbose cases hands on
@@ -724,6 +739,13 @@ static const char *record_text(int c){
         case FC_SHORT:
             return "# cft-rebound ias15 record v1\n"
                    "sample 1 10 0x1p-1 0x1.999999999999ap-5 0x1.999999999999ap-5 -0x1p-11 | 0x1p-1 0x0p+0\n";
+        case FC_LONG:   /* VR7c's line (scratchpad\vr7c\probe\longrec.txt): body 2's x and y 3 and 7 */
+            return "# cft-rebound ias15 record v1\n"
+                   "sample 1 10 0x1p-1 0x1.999999999999ap-5 0x1.999999999999ap-5 -0x1p-11"
+                   " 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0"
+                   " 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0"
+                   " 0x1.8p+1 0x1.cp+2 0x0p+0 0x0p+0 0x0p+0 0x0p+0 | 0x1p-1 0x0p+0\n"
+                   "# steps_done=10 iterations_max_exceeded=0 steps_rejected=0\n";
         case FC_BADHEX:
             return "# cft-rebound ias15 record v1\n"
                    "sample 1 10 0x1p-1 0x1.999999999999ap-5 0x1.999999999999ap-5 -0x1p-11"
@@ -811,6 +833,7 @@ static int failure_child(int c){
         case FC_AFTER:
         case FC_EMPTY:
         case FC_SHORT:
+        case FC_LONG:
         case FC_BADHEX:   r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; break;
         case FC_VERBOSE:  r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; opt.verbose = 1; break;
         case FC_NEGATIVE: r = build(kepler, 2, 0.05, 0.0, 2); steps = -1; break;
@@ -1183,6 +1206,8 @@ static void case_failure(int c){
                 case FC_VERBOSE:  snprintf(want, sizeof want, "cft_rebound: no record in %s", recp); break;
                 case FC_SHORT:    snprintf(want, sizeof want, "cft_rebound: record has %d fields, expected %d",
                                            SHORT_WORDS, KEPLER_WORDS); break;
+                case FC_LONG:     snprintf(want, sizeof want, "cft_rebound: record has %d fields, expected %d",
+                                           LONG_WORDS, KEPLER_WORDS); break;
                 case FC_BADHEX:   snprintf(want, sizeof want, "cft_rebound: cannot read \"%s\" from the record",
                                            BAD_WORD); break;
                 case FC_NEGATIVE: snprintf(want, sizeof want, "cft_rebound: nsteps must not be negative"); break;
@@ -1214,6 +1239,13 @@ static void case_failure(int c){
         }
         if (own && n_prog){
             printf("  FAIL %s: no program runs in this case, and \"%s\" was printed\n", name, prog_line);
+            failures++; ok = 0;
+        }
+        /* the call's own failure: its stderr is the call's alone, and the
+         * whole of it is held, not only the lines that begin "cft_rebound: " */
+        if (own && n_lines != (c == FC_VERBOSE ? 2 : 1)){
+            printf("  FAIL %s: %d stderr line(s) in all, where the call prints its one line%s and\n"
+                   "       nothing else\n", name, n_lines, c == FC_VERBOSE ? ", after its echo," : "");
             failures++; ok = 0;
         }
         switch (c){
@@ -1265,6 +1297,7 @@ static void case_failure(int c){
                     failures++; ok = 0;
                 }
                 break;
+            case FC_LONG:
             case FC_BADHEX:
                 if (samples != 1 || !tail || atol(tail + 13) != KEPLER_STEPS){
                     printf("  FAIL %s: the record is not the one line and trailer the wrapper handed on\n", name);
@@ -1285,6 +1318,7 @@ static void case_failure(int c){
         if (ok && own){
             const char *did = c == FC_EMPTY   ? "the wrapper exited 0 and handed on an empty record"
                             : c == FC_SHORT   ? "the wrapper exited 0 and handed on one sample line, 9 words"
+                            : c == FC_LONG    ? "the wrapper exited 0 and handed on a whole record, 27 words a line"
                             : c == FC_BADHEX  ? "the wrapper exited 0 and handed on a whole record, 21 words a line"
                             : c == FC_VERBOSE ? "and the command echoed before it, on its own prefix"
                             :                   "nothing ran, and no record or problem file is left";
