@@ -683,9 +683,12 @@ $(ASM): $(CFTLIB)
 # died on FileNotFoundError (MEASURED, R6). The path is not written into
 # the header, so its bytes do not change with it. tools/check_install.py
 # runs this rule with that variable set, and fails on a relative path here.
+# Quoted (item 12): the absolute path holds the tree's own, and a tree under
+# C:\Users\First Last\ split it at the space - "unrecognized arguments",
+# where the relative path never had one (VR6, MEASURED).
 $(B)/gravity_images.h: tools/embed_programs.py $(GRAVITY_CFTA) $(ASM)
 	@mkdir -p $(B)
-	$(PYTHON) tools/embed_programs.py --asm $(abspath $(ASM)) --name gravity --out $@ $(GRAVITY_CFTA)
+	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name gravity --out $@ $(GRAVITY_CFTA)
 	@for f in $(filter $(GRAVITY_CFTA),$?); do test "$$f" -nt $@ && { touch -r $@ "$$f" || exit 1; }; done; true
 
 .PHONY: programs
@@ -833,12 +836,12 @@ endif
 # same reason (round 6, R6, items 9 and 11): from a native Python whose
 # environment held NoDefaultCurrentDirectoryInExePath, the relative path
 # was not found (FileNotFoundError, MEASURED). The header's bytes do not
-# change with it.
+# change with it. Quoted, for a tree whose path has a space (item 12).
 CFTPROGS      := third_party/cft-fp256/programs
 NORMALABS_SRC := $(foreach f,fp64 fp128 fp256,$(CFTPROGS)/normalabs-$(f).cfta)
 $(B)/normalabs_images.h: tools/embed_programs.py $(NORMALABS_SRC) $(ASM)
 	@mkdir -p $(B)
-	$(PYTHON) tools/embed_programs.py --asm $(abspath $(ASM)) --name normalabs --out $@ $(NORMALABS_SRC)
+	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name normalabs --out $@ $(NORMALABS_SRC)
 
 # ---------------------------------------------------------------------
 # Suite legs go through tools/gate_cache.py. `check` runs them with
@@ -1228,12 +1231,15 @@ check-gpu: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) 
 	$(PYTHON) tools/check_wave.py --build $(B) --device gpu --quick --expect '$(GPU_EXPECT)'
 
 # The worked round trip, built in the tree and run against the
-# programs here rather than an installed copy.
+# programs here rather than an installed copy. The install's PREFIX is
+# absolute, since it is compiled into libcft_rebound, and quoted for a tree
+# whose path has a space; examples/ takes it relative, as it takes REBOUND,
+# since a make variable cannot hold a space (round 6, R6, item 12).
 .PHONY: example
 example: $(B)/librebound.a
-	$(MAKE) install PREFIX=$(CURDIR)/$(B)/stage
+	$(MAKE) install PREFIX='$(CURDIR)/$(B)/stage'
 	$(MAKE) -C examples clean
-	$(MAKE) -C examples PREFIX=$(CURDIR)/$(B)/stage \
+	$(MAKE) -C examples PREFIX=../$(B)/stage \
 	    REBOUND_INCLUDE=../$(REB) REBOUND_LIB=../$(B)/librebound.a
 	examples/roundtrip$(EXE)
 	examples/dropin$(EXE)
@@ -1256,6 +1262,13 @@ example: $(B)/librebound.a
 # defines CFT_IAS15_STATE_ABI, and none of 1.0's headers does; a file of
 # that name without it is not ours, and is left where it is, said too.
 WAVE_FORM     := $(if $(filter 1,$(HIP)),the kernel - HIP_PLATFORM $(HIP_PLATFORM)$(if $(HIP_ARCH), $(HIP_ARCH)),the host twin - no GPU; make HIP=1 install puts the kernel here)
+# Every installed path is quoted, for a PREFIX or DESTDIR with a space (a
+# tree under C:\Users\First Last\ stages one; round 6, R6, item 12). The
+# lines the install prints quote a directory only if it has a space, so
+# they read as they always have where it has none.
+R6_EMPTY      :=
+R6_SPACE      := $(R6_EMPTY) $(R6_EMPTY)
+shword         = $(if $(findstring $(R6_SPACE),$(1)),'$(1)',$(1))
 OLD_STATE_H    = $(DESTDIR)$(INCLUDEDIR)/cft_ias15_state.h
 REMOVE_OLD_H   = f='$(OLD_STATE_H)'; if [ -f "$$f" ]; then \
                      if grep -q CFT_IAS15_STATE_ABI "$$f"; then rm -f "$$f" && echo && \
@@ -1263,22 +1276,22 @@ REMOVE_OLD_H   = f='$(OLD_STATE_H)'; if [ -f "$$f" ]; then \
                      else echo; echo "left $$f where it is: no install of cft-rebound wrote it (no CFT_IAS15_STATE_ABI)"; fi; fi
 .PHONY: install uninstall
 install: all $(CFTLIB) $(WAVE_INSTALL)
-	$(INSTALL) -d $(DESTDIR)$(INCLUDEDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(BINDIR)
-	$(INSTALL) -m 644 $(PUBLIC_H) $(DESTDIR)$(INCLUDEDIR)/
-	$(INSTALL) -m 644 $(B)/libcft_rebound.a $(DESTDIR)$(LIBDIR)/
-	$(INSTALL) -m 644 $(B)/libcft_ias15.a $(DESTDIR)$(LIBDIR)/
-	$(INSTALL) -m 755 $(B)/ias15_cft$(EXE) $(DESTDIR)$(BINDIR)/
-	$(INSTALL) -m 755 $(WAVE_INSTALL) $(DESTDIR)$(BINDIR)/wave$(EXE)
-	$(INSTALL) -m 644 $(CFT)/include/cft.h $(CFT)/include/cft_config.h $(CFT)/include/cft.hpp $(DESTDIR)$(INCLUDEDIR)/
-	$(INSTALL) -m 644 $(CFTLIB) $(DESTDIR)$(LIBDIR)/
+	$(INSTALL) -d '$(DESTDIR)$(INCLUDEDIR)' '$(DESTDIR)$(LIBDIR)' '$(DESTDIR)$(BINDIR)'
+	$(INSTALL) -m 644 $(PUBLIC_H) '$(DESTDIR)$(INCLUDEDIR)/'
+	$(INSTALL) -m 644 $(B)/libcft_rebound.a '$(DESTDIR)$(LIBDIR)/'
+	$(INSTALL) -m 644 $(B)/libcft_ias15.a '$(DESTDIR)$(LIBDIR)/'
+	$(INSTALL) -m 755 $(B)/ias15_cft$(EXE) '$(DESTDIR)$(BINDIR)/'
+	$(INSTALL) -m 755 $(WAVE_INSTALL) '$(DESTDIR)$(BINDIR)/wave$(EXE)'
+	$(INSTALL) -m 644 $(CFT)/include/cft.h $(CFT)/include/cft_config.h $(CFT)/include/cft.hpp '$(DESTDIR)$(INCLUDEDIR)/'
+	$(INSTALL) -m 644 $(CFTLIB) '$(DESTDIR)$(LIBDIR)/'
 	@echo
 	@echo "installed into $(DESTDIR)$(PREFIX). In your own build, beside REBOUND's headers and library:"
 	@echo "  the subprocess API (cft_rebound.h):"
-	@echo "    CFLAGS  += -I$(INCLUDEDIR) -I<REBOUND's src>$(if $(REB_USEFLAGS), $(REB_USEFLAGS))"
-	@echo "    LDLIBS  += -L$(LIBDIR) -lcft_rebound -lcft -lrebound $(LIBS)"
+	@echo "    CFLAGS  += -I$(call shword,$(INCLUDEDIR)) -I<REBOUND's src>$(if $(REB_USEFLAGS), $(REB_USEFLAGS))"
+	@echo "    LDLIBS  += -L$(call shword,$(LIBDIR)) -lcft_rebound -lcft -lrebound $(LIBS)"
 	@echo "  the C drop-in (cft_ias15.h, cft_archive.h):"
-	@echo "    CFLAGS  += -I$(INCLUDEDIR) -I<REBOUND's src>$(if $(REB_USEFLAGS), $(REB_USEFLAGS))"
-	@echo "    LDLIBS  += -L$(LIBDIR) -lcft_ias15 -lcft -lrebound $(LIBS)"
+	@echo "    CFLAGS  += -I$(call shword,$(INCLUDEDIR)) -I<REBOUND's src>$(if $(REB_USEFLAGS), $(REB_USEFLAGS))"
+	@echo "    LDLIBS  += -L$(call shword,$(LIBDIR)) -lcft_ias15 -lcft -lrebound $(LIBS)"
 	@echo "  -lrebound is your REBOUND library and <REBOUND's src> the directory of its"
 	@echo "  rebound.h, which includes its integrator_*.h; cft-rebound installs neither."
 	@echo "  Both lines are tools/check_headers.py's, which links a program by each."
@@ -1310,13 +1323,12 @@ install-python-lib: $(B)/$(SHLIB)
 	@echo "    cft_rebound.load('$(LIBDIR)/$(SHLIB)')"
 
 uninstall:
-	rm -f $(DESTDIR)$(LIBDIR)/$(SHLIB) \
-	      $(if $(CFT_SHLIB_EXTRA),$(DESTDIR)$(LIBDIR)/$(notdir $(CFT_SHLIB_EXTRA)))
-	rm -f $(addprefix $(DESTDIR)$(INCLUDEDIR)/,$(notdir $(PUBLIC_H)))
-	rm -f $(DESTDIR)$(INCLUDEDIR)/cft.h $(DESTDIR)$(INCLUDEDIR)/cft_config.h $(DESTDIR)$(INCLUDEDIR)/cft.hpp
-	rm -f $(DESTDIR)$(LIBDIR)/libcft_rebound.a $(DESTDIR)$(LIBDIR)/libcft_ias15.a \
-	      $(DESTDIR)$(LIBDIR)/libcft.a
-	rm -f $(DESTDIR)$(BINDIR)/ias15_cft$(EXE) $(DESTDIR)$(BINDIR)/wave$(EXE)
+	rm -f '$(DESTDIR)$(LIBDIR)/$(SHLIB)' \
+	      $(if $(CFT_SHLIB_EXTRA),'$(DESTDIR)$(LIBDIR)/$(notdir $(CFT_SHLIB_EXTRA))')
+	for f in $(notdir $(PUBLIC_H)) cft.h cft_config.h cft.hpp; do rm -f '$(DESTDIR)$(INCLUDEDIR)'/"$$f"; done
+	rm -f '$(DESTDIR)$(LIBDIR)/libcft_rebound.a' '$(DESTDIR)$(LIBDIR)/libcft_ias15.a' \
+	      '$(DESTDIR)$(LIBDIR)/libcft.a'
+	rm -f '$(DESTDIR)$(BINDIR)/ias15_cft$(EXE)' '$(DESTDIR)$(BINDIR)/wave$(EXE)'
 	@$(REMOVE_OLD_H)
 
 clean:

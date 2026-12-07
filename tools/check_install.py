@@ -341,13 +341,22 @@ def main():
     for n in ("Makefile", "dropin.c", "roundtrip.c"):
         shutil.copy2(os.path.join("examples", n), os.path.join(ex, n))
 
-    def fwd(p):
+    def fwd(p):     # from the copy, as `make -C` runs there
+        p = os.path.abspath(p)
+        try:
+            p = os.path.relpath(p, ex)
+        except ValueError:      # another drive
+            pass
         return p.replace("\\", "/")
+    # Each path relative to the copy where it can be, since examples/Makefile
+    # takes them unquoted, as a make variable must, and a tree under a path
+    # with a space put one in each absolute path (round 6, R6, item 12).
     # `all` by name: run inside another make, this one reads that make's
     # MAKEFLAGS, and a rule an --eval there defined would be its first target
     # (MEASURED: it ran that rule and built nothing).
-    rc, out = run_make(make + ["--no-print-directory", "-C", fwd(ex), "PREFIX=" + fwd(prefix), "CC=" + a.cc,
-                               "REBOUND_INCLUDE=" + fwd(os.path.abspath(a.reb)), "REBOUND_LIB=" + fwd(librebound), "all"])
+    rc, out = run_make(make + ["--no-print-directory", "-C", ex.replace("\\", "/"), "PREFIX=" + fwd(prefix),
+                               "CC=" + a.cc, "REBOUND_INCLUDE=" + fwd(a.reb), "REBOUND_LIB=" + fwd(librebound),
+                               "all"])
     built = [os.path.join(ex, n + EXE) for n in ("roundtrip", "dropin")]
     if not verdict(rc == 0 and all(os.path.exists(p) for p in built),
                    "make in a copy of examples/, PREFIX the stage's, builds roundtrip%s (the subprocess line) and "
