@@ -41,6 +41,7 @@
 #define CFT_GETPID _getpid
 #else
 #include <unistd.h>
+#include <sys/wait.h>
 #define CFT_GETPID getpid
 #endif
 
@@ -214,6 +215,10 @@ static char *read_line(FILE *f, char **buf, size_t *cap, int *oom){
     }
 }
 
+/* 0 with the last sample line's words in *rec; 1 if there is no file or
+ * no sample line; 2 if memory ran out, on a line or on a word. It prints
+ * nothing: the caller's one line says which (round 6, R7c, item 35 - this
+ * printed a line of its own on the way out, and the caller a second). */
 static int record_read(const char *path, struct record *rec, size_t nfields){
     FILE *f = fopen(path, "r");
     char *line;
@@ -222,30 +227,31 @@ static int record_read(const char *path, struct record *rec, size_t nfields){
     memset(rec, 0, sizeof *rec);
     if (!f) return 1;
     line = malloc(cap);
-    if (!line){ fclose(f); return 1; }
+    if (!line){ fclose(f); return 2; }
     while (read_line(f, &line, &cap, &oom)){
         if (!strncmp(line, "sample ", 7)){
             char *save = line, *t;
             size_t k = 0;
             record_free(rec);
             rec->tok = malloc(nfields * sizeof *rec->tok);
-            if (!rec->tok) break;
+            if (!rec->tok){ oom = 1; break; }
             for (t = strtok(save, " \t\r\n"); t; t = strtok(NULL, " \t\r\n")){
                 if (!strcmp(t, "|")) break;          /* the exact-time pair follows */
                 if (k >= nfields) continue;
                 rec->tok[k] = malloc(strlen(t) + 1);
-                if (!rec->tok[k]) break;
+                if (!rec->tok[k]){ oom = 1; break; }
                 strcpy(rec->tok[k], t);
                 k++;
             }
             /* the two exact-time words after the bar, appended */
-            for (t = strtok(NULL, " \t\r\n"); t && k < nfields; t = strtok(NULL, " \t\r\n")){
+            for (t = oom ? NULL : strtok(NULL, " \t\r\n"); t && k < nfields; t = strtok(NULL, " \t\r\n")){
                 rec->tok[k] = malloc(strlen(t) + 1);
-                if (!rec->tok[k]) break;
+                if (!rec->tok[k]){ oom = 1; break; }
                 strcpy(rec->tok[k], t);
                 k++;
             }
-            rec->ntok = k;
+            rec->ntok = k;                           /* the words held, freed by record_free */
+            if (oom) break;
         }else if (!strncmp(line, "# steps_done=", 13)){
             strncpy(rec->tail, line + 2, sizeof rec->tail - 1);
             rec->tail[sizeof rec->tail - 1] = 0;
@@ -254,11 +260,27 @@ static int record_read(const char *path, struct record *rec, size_t nfields){
     free(line);
     fclose(f);
     if (oom){
-        fprintf(stderr, "cft_rebound: out of memory reading a line of %s\n", path);
         record_free(rec);
-        return 1;
+        return 2;
     }
     return rec->ntok ? 0 : 1;
+}
+
+/* What system() said about the program, in words, for the one line a
+ * failure prints. POSIX hands back a wait status; cmd.exe hands back the
+ * program's own exit code, which is an NTSTATUS (0xC0000005 and the like)
+ * when the program crashed. */
+static void describe_status(int status, char *b, size_t n){
+#ifdef _WIN32
+    if (status == -1) snprintf(b, n, "could not be started: no command processor ran it");
+    else if (status < 0 || status > 255) snprintf(b, n, "exited with status 0x%08X", (unsigned)status);
+    else snprintf(b, n, "exited with status %d", status);
+#else
+    if (status == -1) snprintf(b, n, "could not be started: no shell ran it");
+    else if (WIFEXITED(status)) snprintf(b, n, "exited with status %d", WEXITSTATUS(status));
+    else if (WIFSIGNALED(status)) snprintf(b, n, "was ended by signal %d", WTERMSIG(status));
+    else snprintf(b, n, "ended with wait status %d", status);
+#endif
 }
 
 static long tail_long(const char *tail, const char *key, long dflt){
@@ -284,7 +306,13 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
     size_t i, N, nfields, nvals;
     cft_device *dev = NULL;
     cft_status st;
-    struct record rec;
+    /* Initialised here, because `out:` frees it on every path, and the
+     * program's failure reaches `out:` before record_read() fills it. From
+     * 2436833 (2026-09-10) to round 6 it was not: every failed program run
+     * freed stack garbage and crashed the caller, exit 139 (round 6, R5,
+     * MEASURED; R7c's item 35, which tests/gate_subprocess.c section 4
+     * holds, a crash failing by name in a child). */
+    struct record rec = { NULL, 0, "" };
     double *vals = NULL;
     const char **in = NULL;
     const char *bad = NULL;
@@ -403,9 +431,14 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
 #else
         status = system(cmd);
 #endif
+        /* ONE line, as the header promises: until round 6 (R7c, item 35)
+         * this was two, a "failed" line and a question. Whatever the
+         * program or the shell printed comes before it, theirs. */
         if (status != 0){
-            fprintf(stderr, "cft_rebound: %s failed (see the record file %s)\n", prog, recpath);
-            fprintf(stderr, "cft_rebound: is ias15_cft on PATH, or CFT_REBOUND_IAS15 set?\n");
+            char how[96];
+            describe_status(status, how, sizeof how);
+            fprintf(stderr, "cft_rebound: %s failed: it %s (see the record file %s; if it did not"
+                            " start, is ias15_cft on PATH, or CFT_REBOUND_IAS15 set?)\n", prog, how, recpath);
             goto out;
         }
     }
@@ -414,9 +447,16 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
      * three words of label, then every number of the line. */
     nfields = 3 + 4 + 6 * N + 2;
     nvals   = nfields - 3;
-    if (record_read(recpath, &rec, nfields)){
-        fprintf(stderr, "cft_rebound: no record in %s\n", recpath);
-        goto out;
+    {
+        const int got = record_read(recpath, &rec, nfields);
+        if (got == 2){
+            fprintf(stderr, "cft_rebound: out of memory reading the record %s\n", recpath);
+            goto out;
+        }
+        if (got){
+            fprintf(stderr, "cft_rebound: no record in %s\n", recpath);
+            goto out;
+        }
     }
     if (rec.ntok != nfields){
         fprintf(stderr, "cft_rebound: record has %lu fields, expected %lu\n",
