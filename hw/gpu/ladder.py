@@ -63,7 +63,12 @@
 # member's sample lines (A's less its "system k"), its five counters, its
 # bodies, and the run's header fields (RUN_FIELDS). With --att-a (and --att-b),
 # every member's attempts record and schedule, line for line, and (against
-# the port's) under the port's own --run-key.
+# the port's) under the port's own --run-key. compare takes --att-a and
+# --att-b together or neither, and refuses one alone (round 6, G3b: it had
+# then compared no attempts record and said nothing). compare-port FAILs
+# unless the port's member set is complete: every member 0..E-1 there, with
+# its whole record (round 6, G3b: ten of 527 members, or a set with one
+# member cut short and set aside as incomplete, had passed, VG3 MEASURED).
 #
 # THE COUNT RULE (check_wave's, VALIDATION entry 56): a comparison that
 # reports a member IDENTICAL must have compared, value by value, the record's
@@ -103,7 +108,12 @@
 # edit that must land exactly once or the mutant is refused: each must fail
 # the count rule, the planted copy, the lead tokens or the sweep - one counts
 # a middle column it never compares, which only the sweep can see, and three
-# drop a lead token (b8e8653's fault among them).
+# drop a lead token (b8e8653's fault among them). With --port DIR (the
+# port's replays of the rung), THE MEMBER SET (round 6, G3b): compare-port
+# against a copy of DIR with only its first ten members, and against a copy
+# with one member's record cut before its totals line, each made and
+# measured apart from the making, must FAIL the member set by name; and
+# compare with --att-a alone, and with --att-b alone, must refuse.
 
 import argparse
 import concurrent.futures
@@ -374,6 +384,9 @@ def structure(ra, rb, port=False):
 
 def compare(a, b, att_a=None, att_b=None, quiet_members=False):
     """compare: two wave records of one problem, every member."""
+    if bool(att_a) != bool(att_b):
+        raise Refused("--att-a and --att-b go together: with %s alone no attempts record or schedule would be "
+                      "compared" % ("--att-a" if att_a else "--att-b"))
     ra, rb = Rec(a), Rec(b)
     print("compare %s (A, %d lines) against %s (B, %d lines)" % (a, len(ra.lines), b, len(rb.lines)))
     bad, notes = structure(ra, rb)
@@ -512,6 +525,18 @@ def compare_port(a, pdir, att_a=None):
         print("  not compared: %d incomplete (still running, or stopped): %s; %d refused: %s"
               % (len(incomplete), compress(incomplete), len(refused), "; ".join(refused[:3])))
     done = [k for k in found if k not in incomplete]
+    # the member set (round 6, G3b): every member of the rung, each with the
+    # port's whole record; a partial set is not a rung compared
+    missing = sorted(set(range(ra.E)) - set(found))
+    extra = sorted(set(found) - set(range(ra.E)))
+    whole = [k for k in found if k not in incomplete and 0 <= k < ra.E]
+    verdict(not missing and not extra and not incomplete and not refused and len(whole) == ra.E,
+            "the port's member set is complete: %d of the rung's %d members have the port's whole record%s"
+            % (len(whole) - len(refused), ra.E, "" if not (missing or extra or incomplete or refused) else ": NOT SO: " +
+               "; ".join(x for x in ("missing %s" % compress(missing) if missing else "",
+                                     "incomplete %s" % compress(incomplete) if incomplete else "",
+                                     "refused %d" % len(refused) if refused else "",
+                                     "not members of the rung %s" % compress(extra) if extra else "") if x)))
     verdict(not counts_bad, "THE COUNT RULE: every member compared its record's own %d sample lines at its own width, "
             "%d values in all (%d members)%s" % (len(at), values, ident + failed,
                                                   "" if not counts_bad else ": NOT SO: " + "; ".join(counts_bad[:5])))
@@ -890,6 +915,15 @@ def cmd_controls(args):
                 "line's sample and step and by the token it names (the sample's index, the step), and holds the other %d "
                 "IDENTICAL%s" % ("the second record (B)" if order == "B" else "the first record (A)", len(lplan),
                                  E - len(lplan), "" if ok else ": NOT SO: " + why))
+    # THE MEMBER SET and THE ATTEMPTS PAIR (round 6, G3b)
+    if args.port:
+        member_set_controls(args, E)
+    for flag in ("--att-a", "--att-b"):
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "compare", args.other, args.clean, flag, args.work],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        said = next((l for l in p.stdout.splitlines() if l.startswith("ladder: REFUSED")), "")
+        verdict(p.returncode == 2 and flag in said and "go together" in said,
+                "compare with %s alone refuses, rc %d: \"%s\"" % (flag, p.returncode, said[:200] or p.stdout.strip()[-200:]))
     # the mutants: one edit each, landing exactly once, or refused
     src = open(os.path.abspath(__file__)).read()
     mutants = [
@@ -943,6 +977,55 @@ def cmd_controls(args):
                    *["it is not the plan: " + w[:120] if not k else "it is the plan" for k, w in lok],
                    "it is not the plan: " + swhy[:160] if not sok else "it is the plan" if swept else "none made"))
     return 1 if FAILS else 0
+
+
+def member_set_controls(args, E):
+    """THE MEMBER SET (round 6, G3b): two copies of the port's directory,
+    each made and then measured apart from the making - its first ten
+    members only; every member, one with its record cut before its totals
+    line, as a replay still running leaves it - against which compare-port
+    must FAIL the member set by name."""
+    src = args.port
+    files = sorted(os.listdir(src))
+    members = sorted(int(m.group(1)) for m in (re.match(r"^member(\d+)\.rec$", f) for f in files) if m)
+    if members != list(range(E)):
+        raise Refused("--port %s does not hold the rung's %d members (%d found)" % (src, E, len(members)))
+    cut = E // 2
+    for tag, keep, want in (("ten", lambda f: re.match(r"^member[0-9]\.", f) is not None, "missing %s" % compress(range(10, E))),
+                            ("cut", lambda f: True, "incomplete %d" % cut)):
+        d = os.path.join(args.work, "port_" + tag)
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        for f in files:
+            if keep(f):
+                shutil.copyfile(os.path.join(src, f), os.path.join(d, f))
+        if tag == "cut":
+            rp = os.path.join(d, "member%d.rec" % cut)
+            lines = open(rp).read().splitlines(True)
+            at = [i for i, l in enumerate(lines) if l.startswith("# steps_done=")]
+            with open(rp, "w", newline="") as f:
+                f.write("".join(lines[:at[0]] if len(at) == 1 else lines))
+        # measured apart from the making
+        got = sorted(os.listdir(d))
+        differ = [f for f in got if open(os.path.join(src, f), "rb").read() != open(os.path.join(d, f), "rb").read()]
+        if tag == "ten":
+            made = got == [f for f in files if re.match(r"^member[0-9]\.", f)] and not differ and len(got) > 10
+            what = "its first ten members only (%d files of %d)" % (len(got), len(files))
+        else:
+            a = open(os.path.join(src, "member%d.rec" % cut)).read().splitlines()
+            b = open(os.path.join(d, "member%d.rec" % cut)).read().splitlines()
+            at = [i for i, l in enumerate(a) if l.startswith("# steps_done=")]
+            made = got == files and differ == ["member%d.rec" % cut] and len(at) == 1 and b == a[:at[0]]
+            what = "every member, member %d's record cut before its totals line (%d of its %d lines kept)" % (
+                cut, len(b), len(a))
+        if not made:
+            raise Refused("the member-set copy %s is not what was made: %s" % (tag, differ[:3]))
+        p = subprocess.run([sys.executable, os.path.abspath(__file__), "compare-port", args.clean, d],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        line = next((l for l in p.stdout.splitlines() if "the port's member set is complete" in l), "")
+        verdict(p.returncode == 1 and line.startswith("  FAIL ") and want in line,
+                "the member set, a copy with %s: compare-port FAILs it by name (\"%s\"), rc %d"
+                % (what, line.strip()[:220] or "no member-set line", p.returncode))
 
 
 def make_sweep(clean, path):
@@ -1145,6 +1228,7 @@ def main():
     p.add_argument("clean")
     p.add_argument("other")
     p.add_argument("--work", required=True)
+    p.add_argument("--port", default=None, help="the port's replays of the rung (member<k>.rec): the member-set controls")
     args = ap.parse_args()
     try:
         if args.cmd == "run":
