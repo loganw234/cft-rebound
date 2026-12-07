@@ -108,8 +108,12 @@ PUBLIC_H  := $(sort $(wildcard include/*.h))
 
 # REBOUND's generic (non-Windows-MSVC) flags, plus -O2. -std=c99 also
 # pins -ffp-contract=off, so no FMA contraction changes the doubles.
+# git is silenced as the cd is: where no git checkout holds $(REB) (a tree
+# from a source archive, check_install's copy) it printed "fatal: not a git
+# repository" on every make, and the hash is "unknown" there either way
+# (round 6, R6, item 12; VR6, MEASURED).
 REB_CFLAGS := $(CSTD) $(CFLAGS) -Wpointer-arith -D_GNU_SOURCE -Wno-unknown-pragmas \
-              -DGITHASH=$(shell cd $(REB) 2>/dev/null && git rev-parse HEAD || echo unknown)
+              -DGITHASH=$(shell cd $(REB) 2>/dev/null && git rev-parse HEAD 2>/dev/null || echo unknown)
 REB_SRC := $(filter-out $(REB)/integrator_whfast512.c, $(wildcard $(REB)/*.c))
 REB_OBJ := $(patsubst $(REB)/%.c, $(B)/rebound/%.o, $(REB_SRC)) $(B)/rebound/whfast512_stub.o
 
@@ -983,11 +987,14 @@ IN_VERSION  := --input tools/check_version.py --input $(VERSION_H) --input pytho
 # link lines it links by. Its inputs are what the install copies (the
 # installed headers, both libraries, libcft and the program), REBOUND's
 # headers its programs include, the Makefile whose install rule prints the
-# lines, and the script.
+# lines, and the script. DESTDIR is quoted: in a tree under a path with a
+# space the shell split it, and make took the rest for a goal ("No rule to
+# make target 'ace/.../build/hstage'"), so every tier stopped there
+# (round 6, R6, item 12; VR6, MEASURED).
 HSTAGE      := $(B)/hstage
 $(HSTAGE)/install.log: $(PUBLIC_H) $(B)/libcft_rebound.a $(B)/libcft_ias15.a $(CFTLIB) $(B)/ias15_cft$(EXE) $(WAVE_INSTALL) Makefile
 	@rm -rf $(HSTAGE) && mkdir -p $(HSTAGE)
-	$(MAKE) --no-print-directory install DESTDIR=$(CURDIR)/$(HSTAGE) > $@.tmp && mv $@.tmp $@
+	$(MAKE) --no-print-directory install DESTDIR='$(CURDIR)/$(HSTAGE)' > $@.tmp && mv $@.tmp $@
 IN_HEADERS  := --input tools/check_headers.py --input Makefile $(patsubst %,--input %,$(PUBLIC_H)) \
                --input $(B)/libcft_rebound.a --input $(B)/libcft_ias15.a --input $(CFTLIB) --input $(B)/librebound.a \
                $(IN_PROGRAM) $(patsubst %,--input %,$(sort $(wildcard $(REB)/rebound.h $(REB)/integrator_*.h)))
@@ -998,10 +1005,11 @@ CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE)
 # left, wave beside ias15_cft, a stage left empty, the programs and a
 # drop-in program run outside the build's shell, examples/Makefile against
 # the install - and a second make that has nothing to do; and, since item
-# 12, `make all example` from clean in a copy of the tree under a path with
-# a space. Every install is staged through DESTDIR under $(B)/istage, and
-# the copy is made there too, all removed after. Its inputs, each for what
-# the leg runs or reads:
+# 12, `make all example`, the tiers' stage and install-python-lib, from
+# clean in a copy of the tree under a path with a space (the library a
+# stand-in, check_install.py says why). Every install is staged through
+# DESTDIR under $(B)/istage, and the copy is made there too, all removed
+# after. Its inputs, each for what the leg runs or reads:
 #   - the script;
 #   - the Makefile: the install and uninstall rules and the lines they
 #     print, every rule its second make must find has nothing to do, and
@@ -1321,12 +1329,16 @@ install: all $(CFTLIB) $(WAVE_INSTALL)
 # Deliberately separate from install, and not a prerequisite of it: it
 # needs a REBOUND wheel, which on Windows it must LINK, so folding it in
 # would make `make install` fail for every C-only caller without one.
+# Its paths quoted as install's are: with a PREFIX that has a space it
+# made a directory at the part before the space and put the library in a
+# relative one under the tree, then failed (round 6, R6, item 12; VR6,
+# MEASURED).
 .PHONY: install-python-lib
 install-python-lib: $(B)/$(SHLIB)
-	$(INSTALL) -d $(DESTDIR)$(LIBDIR)
-	$(INSTALL) -m 755 $(B)/$(SHLIB) $(DESTDIR)$(LIBDIR)/
+	$(INSTALL) -d '$(DESTDIR)$(LIBDIR)'
+	$(INSTALL) -m 755 $(B)/$(SHLIB) '$(DESTDIR)$(LIBDIR)/'
 	@test -z "$(CFT_SHLIB_EXTRA)" || \
-	    $(INSTALL) -m 755 $(CFT_SHLIB_EXTRA) $(DESTDIR)$(LIBDIR)/
+	    $(INSTALL) -m 755 $(CFT_SHLIB_EXTRA) '$(DESTDIR)$(LIBDIR)/'
 	@echo
 	@echo "    cft_rebound.load('$(LIBDIR)/$(SHLIB)')"
 

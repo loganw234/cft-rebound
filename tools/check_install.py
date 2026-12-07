@@ -66,8 +66,21 @@ compiled into libcft_rebound.
      space and builds and runs both examples against it; both embedded
      headers are the tree's byte for byte; the install's four printed
      lines, split as a POSIX shell splits them, hold its include and lib
-     directories one word each; and `make uninstall` with that PREFIX
-     leaves no file. About 100 s on the desktop (MEASURED, 2026-12-07).
+     directories one word each; the tiers' stage, `make
+     $(B)/hstage/install.log`, returns 0 and stages the headers, since its
+     DESTDIR is the tree's own path; `make install-python-lib` into that
+     PREFIX returns 0 and puts the library in its lib/; neither of those
+     two makes a directory at the part before the space, each charged
+     only with what it made; and `make uninstall` with that PREFIX leaves
+     no file. install-python-lib is given a stand-in
+     file of the library's name, with `-o` so that make does not build
+     it: on Windows the library links a REBOUND wheel, which nothing else
+     here needs, and what is held is the rule's paths, not the library.
+     Its name is the Makefile's, read from make's stdout alone, and a
+     probe that names anything but the library and libcft fails and
+     makes no file.
+     About 2 min on the desktop, `make all example` most of it (MEASURED,
+     2026-12-07: 127 s, 119 of them that make).
 
 A leg of all three tiers, beside check_headers (round 6, R6, item 8; the
 Makefile's IN_INSTALL names its inputs). Exit 0 when every check passes;
@@ -157,6 +170,16 @@ def make_said(line):
 
 def run_make(cmd):
     return run(cmd, env=make_env())
+
+
+def make_says(cmd):
+    """A make whose output is read as data, an --eval'd rule's echo: its
+    stdout alone, its stderr apart. Merged, a tree that no git checkout
+    holds put `fatal: not a git repository` among the names (the GITHASH
+    $(shell), before it was silenced), and each word became a file name
+    (VR6, MEASURED, round 6, R6, item 12)."""
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=make_env())
+    return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 
 def files_under(d):
@@ -267,6 +290,58 @@ def spaced_tree(make, build, work):
     verdict(" " in prefix and not bad, "the example's install there, PREFIX %s, printed its four lines with the "
             "include and lib directories one word each, split as a POSIX shell splits them%s"
             % (prefix or "NOT SAID", "" if not bad else ": NOT in " + ", ".join(bad)))
+    cfwd = copy.replace("\\", "/")
+
+    def strays():
+        """What a path split at its space makes: a directory at the part
+        before it, or one under the copy named for the part after. Each
+        check below counts only those made since it began, so a stray is
+        charged to the make that made it."""
+        return set(p for p in (os.path.join(work, "sp"), os.path.join(copy, "ace")) if os.path.exists(p))
+
+    def no_stray(new):
+        return "no directory at the part before the space" if not new else "STRAY " + " ".join(sorted(new))
+
+    # The tiers' stage, whose rule gives DESTDIR the tree's own path.
+    hlog = os.path.relpath(build).replace("\\", "/") + "/hstage/install.log"
+    before = strays()
+    rc, hout = run_make(make + ["--no-print-directory", "-C", cfwd, hlog])
+    staged = files_under(os.path.join(cb, "hstage"))
+    new = strays() - before
+    if not verdict(rc == 0 and any(f.endswith("/include/cft_rebound.h") for f in staged) and not new,
+                   "the tiers' stage there, `make %s`: rc %d, %d files under it, %s"
+                   % (hlog, rc, len(staged), no_stray(new))):
+        print("\n".join(hout.splitlines()[-10:]))
+    # install-python-lib into the same PREFIX, given a stand-in of each file
+    # it copies that this copy has not built (the docstring says why).
+    rc, said, err = make_says(make + ["--no-print-directory", "-s", "-C", cfwd, "--eval",
+                                      "check-install-shlib: ; @echo $(B)/$(SHLIB) $(CFT_SHLIB_EXTRA)",
+                                      "check-install-shlib"])
+    names = said.split() if rc == 0 else []
+    # No word but the library's name, and libcft's where it has one, is
+    # written as a file.
+    brel = os.path.relpath(build).replace("\\", "/")
+    if not verdict(1 <= len(names) <= 2 and names[0].startswith(brel + "/libcft_ias15.")
+                   and all(n.startswith("third_party/cft-fp256/host/libcft.") for n in names[1:]),
+                   "the Makefile names install-python-lib's files (rc %d): %s" % (rc, " ".join(names)[:200] or "none")):
+        print("\n".join(err.splitlines()[-5:]))
+        print("           so install-python-lib is not run here")
+        names = []
+    for n in names:
+        if not os.path.exists(os.path.join(copy, n)):
+            with open(os.path.join(copy, n), "w") as f:
+                f.write("a stand-in: check_install holds install-python-lib's paths, not this file\n")
+    if names:
+        before = strays()
+        rc, pout = run_make(make + ["--no-print-directory", "-C", cfwd] + ["--old-file=" + n for n in names] +
+                            ["install-python-lib", "PREFIX=" + prefix])
+        lib = os.path.join(cb, "stage", "lib", os.path.basename(names[0]))
+        new = strays() - before
+        if not verdict(rc == 0 and os.path.isfile(lib) and not new,
+                       "`make install-python-lib` there with that PREFIX, a stand-in for %s: rc %d, %s in its lib/, %s"
+                       % (" ".join(names), rc, os.path.basename(lib) if os.path.isfile(lib) else "NOTHING",
+                          no_stray(new))):
+            print("\n".join(pout.splitlines()[-10:]))
     stage = os.path.join(cb, "stage")
     held = files_under(stage)
     rc, uout = run_make(make + ["--no-print-directory", "-C", copy.replace("\\", "/"), "uninstall",
@@ -487,8 +562,9 @@ def main():
                 "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
         # A tree built before these rules: a gravity .cfta newer than the header
         # that already holds its image. One make must settle it, bytes unchanged.
-        rc, out = run_make(make + ["--no-print-directory", "-s", "--eval",
-                              "check-install-gravity-cfta: ; @echo $(GRAVITY_CFTA)", "check-install-gravity-cfta"])
+        rc, out, _ = make_says(make + ["--no-print-directory", "-s", "--eval",
+                                       "check-install-gravity-cfta: ; @echo $(GRAVITY_CFTA)",
+                                       "check-install-gravity-cfta"])
         cfta = out.split()[0] if rc == 0 and out.split() else None
         header = os.path.join(a.build, "gravity_images.h")
         if verdict(cfta is not None and cfta.endswith(".cfta") and os.path.exists(header),
