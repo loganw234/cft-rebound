@@ -47,6 +47,12 @@
  *      every tier; all three formats with --long-lines all, which
  *      `make check` passes.
  *
+ *   4. WHEN THE PROGRAM FAILS (round 6, R7c, item 35). Each way the
+ *      program can fail, each in a child process, so that a crash is a
+ *      FAIL by name and not this gate's own death: the call must return
+ *      non-zero, leave r byte for byte as it was, and print one line of
+ *      its own. Until round 6 every one of them crashed the caller.
+ *
  * This program needs the ias15_cft executable. It sets
  * CFT_REBOUND_IAS15 from --program, or --build, before running.
  */
@@ -63,6 +69,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #include "rebound.h"
 #include "cft_rebound.h"
@@ -71,10 +78,17 @@
 
 #ifdef _WIN32
 #include <process.h>
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>        /* section 4's child: GetModuleFileNameA, SetErrorMode */
 #define GATE_PID _getpid
 #else
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>       /* section 4's child: fork, waitpid */
+#include <fcntl.h>
+#include <signal.h>
 #define GATE_PID getpid
 #endif
 
@@ -605,6 +619,504 @@ static void case_long_line(enum cft_rebound_format format, size_t n){
 }
 
 /* ------------------------------------------------------------------ */
+/* 4. When the program fails                                            */
+/* ------------------------------------------------------------------ */
+/* include/cft_rebound.h: "On failure returns non-zero, leaves `r`
+ * untouched, and prints one line to stderr". From 2436833 (2026-09-10) to
+ * round 6 every failure of the program crashed the caller instead, exit 139
+ * (MEASURED by R5): cft_rebound_steps() declared its record uninitialised,
+ * the failure branch went to the cleanup before the record was read, and
+ * the cleanup freed stack garbage. And it printed two lines. Nothing here
+ * had the program fail after the API started it.
+ *
+ * So each way the program can fail is a case, and each runs in a CHILD:
+ * a crash is then a FAIL by name, with its signal or status, and not this
+ * gate's own death. The child builds the simulation, copies r's bytes and
+ * its particles' bytes, makes the call, and reports what came back: rc,
+ * how many of those bytes differ, and its pid, so that the parent can read
+ * the record the call left behind (the API leaves it on a failure, and its
+ * line points at it) and then remove it. The parent holds, for each case:
+ *
+ *   - the child exited 0, which it does only if the call returned;
+ *   - rc non-zero;
+ *   - r unchanged, every byte of struct reb_simulation and of its particles;
+ *   - exactly one stderr line beginning "cft_rebound: ", naming the program
+ *     and the record file; and the program's own line where the case has
+ *     one (its refusal of the artifact, its stop mid-run), or none where the
+ *     program never ran or exited cleanly;
+ *   - what the program did, from its record: nothing, its first sample line
+ *     and no trailer, or a whole run.
+ *
+ * The child's stderr is passed on to this program's own, whole, after the
+ * case's header line: a reader sees what a caller would, and on a GPU host
+ * a device line the program printed in a child stays in this driver's
+ * stderr, where tools/check_gpu.py counts its children's (DRIVERS).
+ *
+ * The child is a fork on POSIX, not this program run again through
+ * argv[0]: check_gpu.py witnesses gate_subprocess, and an argv[0] child
+ * would come back through a witness of its own with no device line and no
+ * software twin. On Windows, which has no fork and where check_gpu never
+ * runs, it is this program again through cmd.exe, as gate_real's children
+ * are, in --failure-child mode.
+ *
+ * Before the call the child fills the stack below it with 0xA5. A variable
+ * the call leaves uninitialised then holds garbage rather than whatever an
+ * earlier call happened to leave there, so the defect crashes every time
+ * and not by luck: the control (the initialiser taken out of a copy of
+ * src/cft_rebound_run.c) must FAIL each case by name, and does.
+ *
+ * And the comparison's own control, without which "r unchanged" proves
+ * nothing: the mid-run case's problem for the 12 steps it runs cleanly,
+ * which must return 0, change r, and land on t = 12 after 12 steps. */
+enum fail_case { FC_MISSING, FC_ARTIFACT, FC_MIDRUN, FC_AFTER, FC_CONTROL, FC_N };
+static const struct { const char *name, *what; } FAIL_CASES[FC_N] = {
+    { "missing-program",  "a missing program: opt.program names no file" },
+    { "artifact-refused", "an artifact refused at open: opt.artifact names no image" },
+    { "mid-run",          "a program that stops mid-run: 16 steps asked, and the 13th underflows" },
+    { "after-record",     "a program that writes its whole record and then exits 3" },
+    { "control",          "the comparison's control: the mid-run problem for the 12 steps it runs" },
+};
+#define MIDRUN_STEPS  16
+#define CONTROL_STEPS 12
+#define KEPLER_STEPS  10
+
+static const char *build_dir_arg, *program_arg;   /* main()'s, handed on to a child */
+static char case_path[1100];   /* the case's missing program, absent image or wrapper */
+
+/* Two unit masses at x = -1/2 and +1/2, flying apart at 2^336 each, G = 1,
+ * a fixed step of 1. The force's divide, of order 1/r^3, falls below
+ * binary64's normal range past r = 2^340.67, which the pair reaches in the
+ * 13th step: twelve run cleanly, and the 13th's divide raises underflow
+ * ("div raised 0x18", underflow and inexact), which the program stops on
+ * (its certificate, src/ias15_cft.c note()), with rc 3 and no trailer.
+ * Every value is a power of two; MEASURED with the program at 4f53e4d,
+ * steps 12 and 16 with a sample a step. Binary64 only: the wider formats'
+ * range carries the pair through (binary128 ran a pair eight times as
+ * fast, 2^339, for 8 steps clean, where binary64 stopped in its 2nd). */
+static struct reb_simulation *build_receding(void){
+    struct reb_simulation *r = reb_simulation_create();
+    struct reb_integrator_ias15_state *s;
+    struct reb_particle p;
+    r->G = 1.0;
+    r->dt = 1.0;
+    s = reb_simulation_set_integrator(r, "ias15");
+    if (!s){ fprintf(stderr, "gate_subprocess: ias15 missing\n"); exit(2); }
+    s->epsilon = 0.0;
+    s->adaptive_mode = 2;
+    for (int k = 0; k < 2; k++){
+        memset(&p, 0, sizeof p);
+        p.m = 1.0;
+        p.x  = k ? 0.5 : -0.5;
+        p.vx = k ? 0x1p336 : -0x1p336;
+        reb_simulation_add(r, p);
+    }
+    return r;
+}
+
+/* Fills the stack below its caller with 0xA5. Called through a volatile
+ * pointer, so that it is never inlined into its caller's frame: the call
+ * after it must find the garbage in its own. */
+static void poison_below(void){
+    volatile unsigned char pad[1 << 16];
+    for (size_t i = 0; i < sizeof pad; i++) pad[i] = 0xA5;
+}
+static void (*volatile poison_stack)(void) = poison_below;
+
+#define SIM_FIELD(f) { "r->" #f, offsetof(struct reb_simulation, f), sizeof(((struct reb_simulation *)0)->f) }
+static const struct { const char *name; size_t off, len; } SIM_FIELDS[] = {
+    SIM_FIELD(t), SIM_FIELD(dt), SIM_FIELD(dt_last_done), SIM_FIELD(steps_done),
+    SIM_FIELD(N), SIM_FIELD(particles), SIM_FIELD(G),
+};
+
+/* The child: one case's call, and what came back, on stdout. Its stdout
+ * and stderr are files the parent reads. */
+static int failure_child(int c){
+    struct reb_simulation *r, *snap;
+    struct reb_particle *psnap = NULL;
+    struct cft_rebound_options opt;
+    struct cft_rebound_result res;
+    size_t N, compared = 0, differ = 0;
+    long steps = KEPLER_STEPS;
+    char first[160] = "-";
+    uint64_t tbits;
+    int rc;
+
+    /* the pid first and alone, so that a crash leaves the parent its name
+     * for the files the call writes (cft_rebound_<pid>.problem, .record) */
+    printf("pid %d\n", (int)GATE_PID());
+    fflush(stdout);
+
+    memset(&opt, 0, sizeof opt);
+    opt.format = CFT_REBOUND_FP64;
+    opt.epsilon = 0.0;
+    opt.workdir = work_dir;
+    switch (c){
+        case FC_MISSING:  r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; break;
+        case FC_ARTIFACT: r = build(kepler, 2, 0.05, 0.0, 2); opt.artifact = case_path; break;
+        case FC_AFTER:    r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; break;
+        case FC_MIDRUN:   r = build_receding(); steps = MIDRUN_STEPS;  break;
+        default:          r = build_receding(); steps = CONTROL_STEPS; break;
+    }
+
+    /* r's bytes before the call: the struct, and the particles it points at */
+    N = r->N;
+    snap = malloc(sizeof *snap);
+    psnap = malloc(N * sizeof *psnap + 1);
+    if (!snap || !psnap){ printf("oom\n"); return 2; }
+    memcpy(snap, r, sizeof *snap);
+    memcpy(psnap, r->particles, N * sizeof *psnap);
+    memset(&res, 0x5a, sizeof res);
+
+    poison_stack();
+    rc = cft_rebound_steps(r, steps, &opt, &res);
+
+    compared = sizeof *r + N * sizeof *psnap;
+    for (size_t i = 0; i < sizeof *r; i++){
+        if (((const unsigned char *)r)[i] == ((const unsigned char *)snap)[i]) continue;
+        if (!differ++){
+            snprintf(first, sizeof first, "byte %zu of struct reb_simulation", i);
+            for (size_t f = 0; f < sizeof SIM_FIELDS / sizeof SIM_FIELDS[0]; f++)
+                if (i >= SIM_FIELDS[f].off && i < SIM_FIELDS[f].off + SIM_FIELDS[f].len)
+                    snprintf(first, sizeof first, "%s", SIM_FIELDS[f].name);
+        }
+    }
+    if (r->N == N && r->particles == snap->particles){
+        const unsigned char *a = (const unsigned char *)r->particles, *b = (const unsigned char *)psnap;
+        for (size_t i = 0; i < N * sizeof *psnap; i++)
+            if (a[i] != b[i] && !differ++)
+                snprintf(first, sizeof first, "r->particles[%zu], its byte %zu",
+                         i / sizeof *psnap, i % sizeof *psnap);
+    }
+    memcpy(&tbits, &r->t, sizeof tbits);
+    printf("rc %d\n", rc);
+    printf("bytes %lu %lu\n", (unsigned long)compared, (unsigned long)differ);
+    printf("first %s\n", first);
+    printf("t_bits %08lx%08lx\n", (unsigned long)(tbits >> 32), (unsigned long)(tbits & 0xffffffffu));
+    printf("steps_done %lu\n", (unsigned long)r->steps_done);
+    fflush(stdout);
+    free(snap); free(psnap);
+    reb_simulation_free(r);
+    return 0;
+}
+
+/* Runs case c in a child, its stdout and stderr into files. 0 when the
+ * child exited 0; otherwise how it ended, in words, into how. */
+static int run_child(int c, const char *outp, const char *errp, char *how, size_t n){
+    fflush(stdout);
+    fflush(stderr);
+#ifdef _WIN32
+    {
+        char self[1100], cmd[4600], wrapped[4700];
+        int k, st;
+        DWORD got = GetModuleFileNameA(NULL, self, sizeof self);
+        if (!got || got >= sizeof self){ snprintf(how, n, "could not be started: no path to this program"); return 1; }
+        k = snprintf(cmd, sizeof cmd, "\"%s\" --failure-child %s \"%s\"", self, FAIL_CASES[c].name,
+                     case_path[0] ? case_path : "-");
+        if (build_dir_arg) k += snprintf(cmd + k, sizeof cmd - k, " --build \"%s\"", build_dir_arg);
+        if (program_arg)   k += snprintf(cmd + k, sizeof cmd - k, " --program \"%s\"", program_arg);
+        snprintf(cmd + k, sizeof cmd - k, " > \"%s\" 2> \"%s\"", outp, errp);
+        snprintf(wrapped, sizeof wrapped, "\"%s\"", cmd);   /* cmd.exe takes off an outer pair */
+        st = system(wrapped);
+        if (st == 0) return 0;
+        {
+            const unsigned u = (unsigned)st;
+            const char *name = u == 0xC0000005u ? " (an access violation)"
+                             : u == 0xC0000374u ? " (heap corruption)"
+                             : u == 0xC0000409u ? " (a fail-fast: a stack buffer overrun or an invalid parameter)"
+                             : u == 0xC00000FDu ? " (a stack overflow)" : "";
+            if (u >= 0xC0000000u) snprintf(how, n, "ended with status 0x%08X%s", u, name);
+            else snprintf(how, n, "exited with status %d", st);
+        }
+        return 1;
+    }
+#else
+    {
+        int st;
+        pid_t pid = fork();
+        if (pid < 0){ snprintf(how, n, "could not be started: fork failed"); return 1; }
+        if (pid == 0){
+            int fo = open(outp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            int fe = open(errp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fo < 0 || fe < 0) _exit(4);
+            dup2(fo, 1); dup2(fe, 2); close(fo); close(fe);
+            st = failure_child(c);
+            fflush(stdout); fflush(stderr);
+            _exit(st);
+        }
+        if (waitpid(pid, &st, 0) != pid){ snprintf(how, n, "was lost: waitpid failed"); return 1; }
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0) return 0;
+        if (WIFEXITED(st)) snprintf(how, n, "exited with status %d", WEXITSTATUS(st));
+        else if (WIFSIGNALED(st)){
+            const int sg = WTERMSIG(st);
+            snprintf(how, n, "was killed by signal %d%s", sg,
+                     sg == SIGSEGV ? " (a segmentation fault)" : sg == SIGABRT ? " (an abort)"
+                     : sg == SIGBUS ? " (a bus error)" : "");
+        }else snprintf(how, n, "ended with wait status %d", st);
+        return 1;
+    }
+#endif
+}
+
+/* The exit-3 wrapper: the real program with exactly the API's arguments,
+ * its whole record handed on, and then a non-zero exit of its own. */
+static int write_exit3_wrapper(const char *wrap){
+    char prog[1024];
+    FILE *f = fopen(wrap, "w");
+    if (!f) return 1;
+    native_path(prog, sizeof prog, ias15_path);
+#ifdef _WIN32
+    fprintf(f, "@echo off\n\"%s\" %%*\nif errorlevel 1 exit /b 1\nexit /b 3\n", prog);
+    fclose(f);
+#else
+    fprintf(f, "#!/bin/sh\n\"%s\" \"$@\" || exit 1\nexit 3\n", prog);
+    fclose(f);
+    chmod(wrap, 0755);
+#endif
+    return 0;
+}
+
+/* The value after `key ` on its own line of text, or NULL; the rest of the
+ * text follows it, so a caller that prints it takes the line (line_of). */
+static const char *field(const char *text, const char *key){
+    const size_t k = strlen(key);
+    for (const char *p = text; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
+        if (!strncmp(p, key, k) && p[k] == ' ') return p + k + 1;
+    return NULL;
+}
+static const char *line_of(const char *text, const char *key, char *buf, size_t n){
+    const char *v = field(text, key);
+    size_t i = 0;
+    if (!v) v = "?";
+    while (v[i] && v[i] != '\n' && v[i] != '\r' && i + 1 < n){ buf[i] = v[i]; i++; }
+    buf[i] = 0;
+    return buf;
+}
+
+static void case_failure(int c){
+    const char *name = FAIL_CASES[c].name;
+    const int pid = (int)GATE_PID();
+    char outp[1100], errp[1100], how[200] = "", recp[1100], probp[1100], api[2048] = "", prog_line[2048] = "";
+    char firstb[160];
+    char *out, *err, *rtext;
+    size_t olen = 0, elen = 0, rlen = 0;
+    int crashed, reported, n_lines = 0, n_api = 0, n_prog = 0, child = -1, rc = 0, ok = 1;
+    unsigned long compared = 0, differ = 0, steps_done = 0;
+    const char *prog_path;
+    long samples = 0;
+    const char *tail = NULL;
+
+    printf("\n%s, in a child\n", FAIL_CASES[c].what);
+    case_path[0] = 0;
+    switch (c){
+        case FC_MISSING:
+            snprintf(case_path, sizeof case_path, "%s/gate_subprocess_absent_%d%s", work_dir, pid,
+#ifdef _WIN32
+                     ".exe"
+#else
+                     ""
+#endif
+                     );
+            remove(case_path);
+            break;
+        case FC_ARTIFACT:
+            snprintf(case_path, sizeof case_path, "%s/gate_subprocess_absent_%d.xclbin", work_dir, pid);
+            remove(case_path);
+            break;
+        case FC_AFTER:
+#ifdef _WIN32
+            snprintf(case_path, sizeof case_path, "%s/gate_subprocess_exit3_%d.cmd", work_dir, pid);
+#else
+            snprintf(case_path, sizeof case_path, "%s/gate_subprocess_exit3_%d.sh", work_dir, pid);
+#endif
+            if (write_exit3_wrapper(case_path)){
+                printf("  FAIL %s: cannot write the wrapper %s\n", name, case_path);
+                failures++; return;
+            }
+            {   /* cmd.exe runs a wrapper by its native path */
+                char nat[1100];
+                native_path(nat, sizeof nat, case_path);
+                snprintf(case_path, sizeof case_path, "%s", nat);
+            }
+            break;
+        default: break;
+    }
+    /* the program the call runs, as its one line must name it */
+    prog_path = (c == FC_MISSING || c == FC_AFTER) ? case_path : ias15_path;
+
+    snprintf(outp, sizeof outp, "%s/gate_subprocess_child_%d.out", work_dir, pid);
+    snprintf(errp, sizeof errp, "%s/gate_subprocess_child_%d.err", work_dir, pid);
+    remove(outp); remove(errp);
+    crashed = run_child(c, outp, errp, how, sizeof how);
+    out = slurp(outp, &olen);
+    err = slurp(errp, &elen);
+    remove(outp); remove(errp);
+    if (c == FC_AFTER) remove(case_path);
+
+    /* what the call printed, passed on whole, and its lines counted */
+    if (err && elen){
+        for (const char *p = err; *p; p++) if (*p == '\n') n_lines++;
+        if (err[elen - 1] != '\n') n_lines++;
+        printf("    its stderr, %d line(s), passed on below:\n", n_lines);
+        fflush(stdout);
+        fputs(err, stderr);
+        if (err[elen - 1] != '\n') fputc('\n', stderr);
+        fflush(stderr);
+        for (char *p = err; *p; ){
+            char *e = p + strcspn(p, "\r\n");
+            const char save = *e;
+            *e = 0;
+            if (!strncmp(p, "cft_rebound: ", 13)){ if (!n_api++) snprintf(api, sizeof api, "%s", p); }
+            else if (!strncmp(p, "ias15_cft: ", 11)){ if (!n_prog++) snprintf(prog_line, sizeof prog_line, "%s", p); }
+            p = save ? e + 1 : e;
+            if (save == '\r' && *p == '\n') p++;
+        }
+    }else printf("    its stderr: nothing\n");
+
+    if (out){
+        const char *v;
+        if ((v = field(out, "pid")))   child = atoi(v);
+        if ((v = field(out, "rc")))    rc = atoi(v);
+        if ((v = field(out, "bytes"))) sscanf(v, "%lu %lu", &compared, &differ);
+        if ((v = field(out, "steps_done"))) steps_done = strtoul(v, NULL, 10);
+    }
+
+    /* the record the call left behind (it removes it only on success), and
+     * the problem file it removes on every path it returns by */
+    if (child > 0){
+        snprintf(recp,  sizeof recp,  "%s/cft_rebound_%d.record",  work_dir, child);
+        snprintf(probp, sizeof probp, "%s/cft_rebound_%d.problem", work_dir, child);
+    }else recp[0] = probp[0] = 0;
+    rtext = recp[0] ? slurp(recp, &rlen) : NULL;
+    if (rtext){
+        for (const char *p = rtext; p && *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : NULL)
+            if (!strncmp(p, "sample ", 7)) samples++;
+        tail = strstr(rtext, "# steps_done=");
+    }
+    printf("    its record: %s", !rtext ? "none" : !rlen ? "an empty file" : "");
+    if (rtext && rlen){
+        if (tail) printf("%ld sample line(s) and its trailer, steps_done=%ld", samples, atol(tail + 13));
+        else printf("%ld sample line(s) and no trailer", samples);
+    }
+    printf("\n");
+
+    /* the call's own outcome, where the child lived to report it */
+    reported = !crashed && out && child > 0 && field(out, "rc");
+    if (crashed){
+        printf("  FAIL %s: the call crashed its caller: the child %s,\n"
+               "       where it must return non-zero with r untouched (include/cft_rebound.h)\n", name, how);
+        failures++; ok = 0;
+    }else if (!reported){
+        printf("  FAIL %s: the child exited 0 and reported nothing\n", name);
+        failures++; ok = 0;
+    }
+    if (c == FC_CONTROL){
+        if (reported){
+            const char *tb = field(out, "t_bits");
+            const int t_ok = tb && !strncmp(tb, "4028000000000000", 16);   /* 12.0 */
+            if (rc != 0){ printf("  FAIL %s: the call returned %d\n", name, rc); failures++; ok = 0; }
+            if (!differ){
+                printf("  FAIL %s: r is unchanged after %d steps: the comparison the other cases rely on\n"
+                       "       saw nothing\n", name, CONTROL_STEPS);
+                failures++; ok = 0;
+            }
+            if (!t_ok || steps_done != CONTROL_STEPS){
+                printf("  FAIL %s: t bits %.16s and steps_done %lu, where 12 steps of 1 make t = 12\n",
+                       name, tb ? tb : "?", steps_done);
+                failures++; ok = 0;
+            }
+        }
+        if (n_api){ printf("  FAIL %s: %d cft_rebound: line(s) from a call that succeeded\n", name, n_api); failures++; ok = 0; }
+        if (ok)
+            printf("  ok   %s: rc 0, %d steps, t = 12 bit for bit, and r changed in %lu of the %lu\n"
+                   "       bytes compared, the first %s: the comparison sees a change\n",
+                   name, CONTROL_STEPS, differ, compared, line_of(out, "first", firstb, sizeof firstb));
+    }else{
+        /* rc and r where the child reported them; its stderr and the
+         * program's record whether or not it lived */
+        const int api_ok = n_api == 1 && strstr(api, prog_path) && strstr(api, " failed: it ")
+                        && recp[0] && strstr(api, recp);
+        if (reported && rc == 0){ printf("  FAIL %s: the call returned 0\n", name); failures++; ok = 0; }
+        if (reported && differ){
+            printf("  FAIL %s: r changed in %lu of %lu bytes, the first %s; the header promises\n"
+                   "       it untouched\n", name, differ, compared, line_of(out, "first", firstb, sizeof firstb));
+            failures++; ok = 0;
+        }
+        if (!api_ok){
+            printf("  FAIL %s: %d stderr line(s) begin \"cft_rebound: \", where one must, naming the\n"
+                   "       program %s and the record %s: \"%.300s\"\n", name, n_api, prog_path, recp, api);
+            failures++; ok = 0;
+        }
+        switch (c){
+            case FC_MISSING:
+                if (n_prog){ printf("  FAIL %s: the program never existed, and printed \"%s\"\n", name, prog_line); failures++; ok = 0; }
+                if (rtext && (samples || tail)){ printf("  FAIL %s: a record with samples, from no program\n", name); failures++; ok = 0; }
+                break;
+            case FC_ARTIFACT:
+                if (n_prog != 1 || strncmp(prog_line, "ias15_cft: cft_open(", 20) || !strstr(prog_line, case_path)){
+                    printf("  FAIL %s: the program's refusal at open, naming %s, is not its one line: \"%s\"\n",
+                           name, case_path, prog_line);
+                    failures++; ok = 0;
+                }
+                if (samples || tail){ printf("  FAIL %s: the record has %ld sample line(s), from a refused open\n", name, samples); failures++; ok = 0; }
+                break;
+            case FC_MIDRUN:
+                if (n_prog != 1 || !strstr(prog_line, " raised 0x")){
+                    printf("  FAIL %s: the program's stop, a flag raised, is not its one line: \"%s\"\n", name, prog_line);
+                    failures++; ok = 0;
+                }
+                if (samples != 1 || tail){
+                    printf("  FAIL %s: the record has %ld sample line(s) and %s trailer, where a stop\n"
+                           "       mid-run leaves its first sample and none\n", name, samples, tail ? "a" : "no");
+                    failures++; ok = 0;
+                }
+                if (!strstr(api, "exited with status 3")){ printf("  FAIL %s: the line does not say the program's status, 3\n", name); failures++; ok = 0; }
+                break;
+            case FC_AFTER:
+                if (n_prog){ printf("  FAIL %s: the program ran cleanly, and printed \"%s\"\n", name, prog_line); failures++; ok = 0; }
+                if (samples != 2 || !tail || atol(tail + 13) != KEPLER_STEPS){
+                    printf("  FAIL %s: the record is not the whole run of %d steps the wrapper handed on\n",
+                           name, KEPLER_STEPS);
+                    failures++; ok = 0;
+                }
+                if (!strstr(api, "exited with status 3")){ printf("  FAIL %s: the line does not say the wrapper's status, 3\n", name); failures++; ok = 0; }
+                break;
+            default: break;
+        }
+        if (ok){
+            const char *did = c == FC_MISSING  ? "the program never ran"
+                            : c == FC_ARTIFACT ? "the program refused the image at open, by its path"
+                            : c == FC_MIDRUN   ? "the program wrote its first sample and stopped on a raised flag, no trailer"
+                            :                    "a whole record of 10 steps was there, and not read";
+            printf("  ok   %s: no crash, rc %d, r unchanged in all %lu bytes, one cft_rebound: line\n"
+                   "       naming the program and its record; %s\n", name, rc, compared, did);
+        }
+    }
+    free(out); free(err); free(rtext);
+    if (recp[0]) remove(recp);
+    if (probp[0]) remove(probp);      /* left only if the call never reached its cleanup */
+}
+
+/* The artifact case names its own image in place of the run's. In a run
+ * pointed at a device (CFT_REBOUND_ARTIFACT set) that is not the device the
+ * leg was pointed at, and under tools/check_gpu.py's witness the program's
+ * software replay drops --artifact and succeeds where the refusal is the
+ * case's own design. So it runs on the software backend, which every tier
+ * of every host runs, and says so by name elsewhere. */
+static void case_failures(void){
+    const char *dev = getenv("CFT_REBOUND_ARTIFACT");
+    printf("\nwhen the program fails: each way, in a child, so that a crash fails by name\n");
+    for (int c = 0; c < FC_N; c++){
+        if (c == FC_ARTIFACT && dev && dev[0]){
+            printf("\n%s\n  --   %s: not run in a run pointed at a device (CFT_REBOUND_ARTIFACT=%s):\n"
+                   "       it names its own image in place of the device's; the software backend runs it\n",
+                   FAIL_CASES[c].what, FAIL_CASES[c].name, dev);
+            continue;
+        }
+        case_failure(c);
+    }
+}
+
+/* ------------------------------------------------------------------ */
 int main(int argc, char **argv){
     const char *build_dir = NULL, *program = NULL;
     /* Which formats get a line past the old 64 KiB. One step of a
@@ -612,16 +1124,33 @@ int main(int argc, char **argv){
      * names all three and the cheaper tiers binary256's alone, which needs
      * the fewest bodies (the Makefile's legs). */
     const char *long_lines = "fp256";
+    int child = -1;           /* section 4's case, in --failure-child mode (Windows) */
+    /* Each line whole and in its place beside stderr, where section 4 passes
+     * a child's on. Microsoft's C runtime takes _IOLBF as full buffering, so
+     * on Windows nothing is buffered (round 6, R7c, item 36's reason). */
+#ifdef _WIN32
+    setvbuf(stdout, NULL, _IONBF, 0);
+#else
     setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
 
     for (int i = 1; i < argc; i++){
         if (!strcmp(argv[i], "-v")) verbose = 1;
         else if (!strcmp(argv[i], "--build") && i + 1 < argc) build_dir = argv[++i];
         else if (!strcmp(argv[i], "--program") && i + 1 < argc) program = argv[++i];
         else if (!strcmp(argv[i], "--long-lines") && i + 1 < argc) long_lines = argv[++i];
+        else if (!strcmp(argv[i], "--failure-child") && i + 2 < argc){
+            /* run_child()'s, on Windows: a case's name, and its path or "-" */
+            for (int c = 0; c < FC_N; c++) if (!strcmp(argv[i + 1], FAIL_CASES[c].name)) child = c;
+            if (child < 0){ fprintf(stderr, "gate_subprocess: no case \"%s\"\n", argv[i + 1]); return 2; }
+            snprintf(case_path, sizeof case_path, "%s", strcmp(argv[i + 2], "-") ? argv[i + 2] : "");
+            i += 2;
+        }
         else { fprintf(stderr, "usage: gate_subprocess [-v] [--build DIR] "
                                "[--program PATH] [--long-lines all|fp256|none]\n"); return 2; }
     }
+    build_dir_arg = build_dir;
+    program_arg = program;
     if (strcmp(long_lines, "all") && strcmp(long_lines, "fp256") && strcmp(long_lines, "none")){
         fprintf(stderr, "gate_subprocess: --long-lines is all, fp256 or none, not \"%s\"\n", long_lines);
         return 2;
@@ -646,12 +1175,23 @@ int main(int argc, char **argv){
     snprintf(ias15_path, sizeof ias15_path, "%s", cft_rebound_program_path(NULL));
     if (build_dir) work_dir = build_dir;
 
+#ifdef _WIN32
+    if (child >= 0){
+        /* a crash ends this child with its status, never a dialog that waits */
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+        return failure_child(child);
+    }
+#else
+    if (child >= 0){ fprintf(stderr, "gate_subprocess: --failure-child is Windows' (POSIX forks)\n"); return 2; }
+#endif
+
     printf("gate_subprocess: the subprocess API against REBOUND's own ias15,\n"
            "                 one call per run, at every step criterion\n\n");
 
     case_modes("kepler",      kepler, 2,      0.05, 1e-9, 120);
     case_modes("pythagorean", pythagorean, 3, 0.01, 1e-9, 120);
     case_refusals();
+    case_failures();
     /* Body counts with room over the measured thresholds of 505, 297 and
      * 162: case_long_line() fails rather than passes if one falls short. */
     if (!strcmp(long_lines, "all")){

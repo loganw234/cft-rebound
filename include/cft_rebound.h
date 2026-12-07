@@ -186,7 +186,10 @@ int cft_rebound_check(const struct reb_simulation *r, char *why, size_t n);
  * for all defaults; `res` may be NULL if you do not want the report.
  *
  * Returns 0 on success. On failure returns non-zero, leaves `r`
- * untouched, and prints one line to stderr saying what went wrong. */
+ * untouched, and prints one line to stderr, beginning "cft_rebound: ",
+ * saying what went wrong. When the ias15_cft program is what failed, what
+ * it or the shell printed comes before that line, theirs and not this
+ * call's. */
 int cft_rebound_steps(struct reb_simulation *r, long nsteps,
                       const struct cft_rebound_options *opt,
                       struct cft_rebound_result *res);

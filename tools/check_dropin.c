@@ -526,7 +526,19 @@ static int case_register_name(void){
 /* ------------------------------------------------------------------ */
 int main(int argc, char **argv){
     int wide = 0;
-    setvbuf(stdout, NULL, _IOLBF, 0);   /* so a pipe sees every case as it happens */
+    /* So a pipe sees every case as it happens, and a refusal REBOUND or
+     * the shim prints on stderr lands beside the case that provoked it.
+     * Microsoft's C runtime takes _IOLBF as full buffering, so on Windows
+     * stdout is unbuffered instead. Buffered, three refusals a later case
+     * provokes printed inside an earlier case's line in every Windows CI
+     * log, which then seemed to blame that case; at b4df656 the break took
+     * an ok line's first space, and a count of "  ok " lines came out one
+     * short of Linux's (round 6, R7c, item 36). */
+#ifdef _WIN32
+    setvbuf(stdout, NULL, _IONBF, 0);
+#else
+    setvbuf(stdout, NULL, _IOLBF, 0);
+#endif
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "-v")) verbose = 1;
         else if (!strcmp(argv[i], "--wide")){ wide = 1; wide_format = CFT_FP128; }
