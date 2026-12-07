@@ -152,10 +152,12 @@
 #      is no die's, a die listed unreachable that a case reaches, a listing
 #      that is no die's, and two dies with one sentence. It prints the count
 #      on the twin and on a GPU build, this build by its run and the other
-#      by the cases its run makes. At G3b: 55 die calls in wave_main.cpp and
-#      3 in wave_gpu.inc; the twin compiles 55, 50 held by its 60 cases and 5
-#      unreachable; a GPU build compiles 57, 49 held by its 59 cases and 8
-#      unreachable.
+#      by the cases its run makes. At G3b: 57 die calls in wave_main.cpp and
+#      3 in wave_gpu.inc; the twin compiles 57, 52 held by its 64 cases and 5
+#      unreachable; a GPU build compiles 59, 51 held by its 63 cases and 8
+#      unreachable. Among them: a NUL byte in a problem file, a negative
+#      --member, and an --attempts-dir it cannot write, refused before the
+#      record's first line.
 #   8. Malformed problem files (round 6, G3b): a corpus generated here at
 #      check time (malformed_cases(); --malformed-out DIR writes it), each
 #      file run through this program and through the port, `ias15_cft
@@ -165,8 +167,12 @@
 #      ended without a signal (a negative exit status on POSIX, an
 #      exception's NTSTATUS such as 0xC0000005 on Windows). The two programs
 #      read a problem file through the same function and refuse it in the
-#      same words: each file's sentence is one, held in both. 78 files at
-#      G3b, 156 runs. At b8e8653 the port died on four of these files (a
+#      same words: each file's sentence is one, held in both. 80 files at
+#      G3b, 160 runs. Two outcomes depend on the host's line ends, and are
+#      held by platform: a nameless system line and a 2047-character line,
+#      each with CR LF line ends, run on Windows, whose text mode reads CR
+#      LF as LF, and are refused elsewhere (MEASURED on Windows; BELIEVED on
+#      Linux until CI runs it). At b8e8653 the port died on four of these files (a
 #      name line with no name, in an ensemble and alone; a body line with no
 #      name; 'body' alone) and this program on one (VG3's).
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
@@ -1280,7 +1286,16 @@ def refusals(work, wave, dev, gpu):
         ("a name line with no name", one + "name\n", [], 3, "a short name line in {P}: it is 'name NAME'"),
         ("--steps abc (atol's 0 until G3b)", one, ["--steps", "abc"], 3,
          "--steps 'abc': it takes a whole number (a C long)"),
-        ("--member 1x (atoi's 1 until G3b)", ens, ["--member", "1x"], 3, "--member '1x': it takes a whole number (a C int)"),
+        ("--member 1x (atoi's 1 until G3b)", ens, ["--member", "1x"], 3,
+         "--member '1x': it takes a whole number from 0 (a C int)"),
+        ("--member -1 (the whole file until G3b; the port's still is)", ens, ["--member", "-1"], 3,
+         "--member '-1': it takes a whole number from 0 (a C int)"),
+        ("a NUL byte in a comment line", one + "# x\0y\n", [], 3,
+         "line 5 of {P} has a NUL byte, character 4: a problem file is text"),
+        ("--attempts-dir that is not there (the record and then perror's words, rc 2, until G3b)", one,
+         ["--attempts-dir", "{A}"], 2, "--attempts-dir {A}: member0.att: No such file or directory"),
+        ("--attempts-dir whose member0.key is a directory (a .key that did not open was skipped until G3b)", one,
+         ["--attempts-dir", "{K}"], 2, "--attempts-dir {K}: member0.key: {KWHY}"),
         ("'N 2x'", ens.replace("N 2\n", "N 2x\n"), [], 3,
          "line 3 of {P}: 'N 2x' does not give N, the bodies a system, as a whole number"),
         ("a problem file that is not there", MISSING, [], 2, "--problem {P}: No such file or directory"),
@@ -1304,13 +1319,27 @@ def refusals(work, wave, dev, gpu):
     ]
     cases.append(("--device gpu on a host build", one, ["--device", "gpu"], 3,
                   "--device gpu: this build has no GPU (make HIP=1 wave)"))
+    # the attempts directories: {A} is not there; {K} is, with member0.key
+    # a directory, so the .key is the file that does not open; {KWHY} is
+    # what this host's C library says when one opens a directory to write
+    att_none, att_key = os.path.join(work, "att_none"), os.path.join(work, "att_key")
+    if os.path.isdir(att_none):
+        shutil.rmtree(att_none)
+    os.makedirs(os.path.join(att_key, "member0.key"), exist_ok=True)
+    try:
+        open(os.path.join(att_key, "member0.key"), "w").close()
+        kwhy = "(this host opened a directory to write)"
+    except OSError as e:
+        kwhy = e.strerror
+    sub = lambda s: s.replace("{A}", att_none).replace("{K}", att_key).replace("{KWHY}", kwhy)
     held = []                    # (what, rc, sentence, passed; None: not run on this build): the die map's evidence
     for n, (what, text, more, want_rc, sentence) in enumerate(cases):
         if gpu and what in TWIN_ONLY:
-            held.append((what, want_rc, sentence, None))
+            held.append((what, want_rc, sub(sentence), None))
             continue
         args = list(dev)
-        more = list(more)
+        more = [sub(m) for m in more]
+        sentence = sub(sentence)
         if text is not None:
             prob = os.path.join(work, "refuse_%02d.txt" % n)
             if text is MISSING:
@@ -1509,7 +1538,18 @@ def malformed_cases():
     add("a name line of 3000 characters, its 2048th character the start of 'system s9' (the port had read two lines)",
         m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "system s9\n"), (3, "line 1 of {P} is longer than 2047 characters"))
     add("a name line of exactly 2047 characters", m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n"), run1)
-    add("a NUL after 'body'", m_sub(M_ONE, "body b ", "body\0b "), w(4, "body", NOEND))
+    add("a NUL after 'body'", m_sub(M_ONE, "body b ", "body\0b "),
+        (3, "line 4 of {P} has a NUL byte, character 5: a problem file is text"))
+    # VG3's: a NUL hid the rest of its line from the 2047-character bound,
+    # and the rest, read as a line of its own, was a body line: both ran
+    add("a NUL in a comment line, a body line hidden after it from character 2048 (both programs ran it)",
+        m_sub(M_ONE, M_BB, "# x\0" + "y" * 2043 + M_BB), (3, "line 4 of {P} has a NUL byte, character 4: a problem file is text"))
+    # the host's line ends: Windows' text mode reads CR LF as LF, so this is
+    # a 2047-character line there (VG3, MEASURED); elsewhere the CR is a
+    # 2048th character (BELIEVED, read from the code, until CI runs it)
+    add("a name line of exactly 2047 characters, CR LF line ends",
+        m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n").replace("\n", "\r\n"),
+        run1 if os.name == "nt" else (3, "line 1 of {P} is longer than 2047 characters"))
     add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
     return c
 

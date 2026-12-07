@@ -116,7 +116,8 @@ static double hexval_or_die(const char *s, const char *what, const char *path){
  * returns. A line that one reading takes and the other does not
  * ("system<TAB>s1", a body line after a space) gave this program's second
  * pass more systems than its first had sized for, and it wrote past them
- * (VG3, MEASURED: SIGSEGV, rc 139). Here both passes take each line's word
+ * (VG3, MEASURED on the Windows twin: rc 139 through Git bash; the old reader
+ * was not run on Linux). Here both passes take each line's word
  * from this one function, which refuses by name a body, system or N line the
  * counting would not count, so the second pass meets exactly the lines the
  * first counted. It returns the word, with strtok left after it for the
@@ -168,8 +169,19 @@ static Problem read_problem(const char *path, int member){
     char line[2048];
     FILE *f = fopen(path, "r");
     if (f)
-        while (fgets(line, sizeof line, f)){
+        /* A problem file is text, and a NUL byte in it is refused. The buffer
+         * is filled with a byte that is not NUL before each fgets, so the NUL
+         * fgets writes after what it read is the last one in the buffer, and
+         * a NUL before it is the file's own. strlen had stopped at one: the
+         * rest of the line was dropped, and past character 2047 it came back
+         * as a line of its own - a body line hidden there ran (VG3, MEASURED,
+         * in both programs). The port reads the same way, in the same words. */
+        while (memset(line, '\n', sizeof line), fgets(line, sizeof line, f)){
+            size_t end = sizeof line - 1;
+            while (line[end]) end--;
             const size_t n = strlen(line);
+            if (n != end)
+                die(3, "line %zu of %s has a NUL byte, character %zu: a problem file is text", L.size() + 1, path, n + 1);
             if (n == sizeof line - 1 && line[n - 1] != '\n'){
                 const int c = getc(f);           /* a line of exactly 2047 characters ends here */
                 if (c != '\n' && c != EOF)
@@ -492,17 +504,35 @@ static int zonal_selftest_from(const char *path, Consts &K, int gpu){
     return 0;
 }
 
+/* An attempts file (round 6, G3b): DIR/member<k>.<ext>, opened to be
+ * written, or a refusal by name with exit status 2, as a problem file that
+ * does not open is. main() opens every file the run will write before the
+ * record's first line, so a directory it cannot write is refused before
+ * anything is printed. Before, the whole record was printed, then perror's
+ * words alone, rc 2; and a .key that did not open was skipped without a word
+ * (VG3, MEASURED and READ). */
+static FILE *att_open(const char *dir, int mk, const char *ext){
+    const std::string path = std::string(dir) + "/member" + std::to_string(mk) + "." + ext;
+    FILE *f = fopen(path.c_str(), "w");
+    if (!f) die(2, "--attempts-dir %s: member%d.%s: %s", dir, mk, ext, strerror(errno));
+    return f;
+}
+
 /* An integer argument (round 6, G3b): a whole decimal number that the
  * argument's type holds, or a refusal by name. atol() and atoi() - the
  * port's reading, which this program had copied - read "--steps abc" as 0
- * steps and "--member 1x" as member 1 (VG3, MEASURED). The port still reads
- * them so; this program's arguments are its own. */
+ * steps and "--member 1x" as member 1 (VG3, MEASURED). --member takes 0 or
+ * more: a negative one had run the whole file (VG3, MEASURED). The port
+ * still reads them all with atol() and atoi(), and runs a negative --member
+ * as the whole file; this program's arguments are its own. A C long is 4
+ * bytes on Windows and 8 on 64-bit Linux, so --steps 3000000000 is refused
+ * on the one and taken on the other; the sentence names the type. */
 static long long int_arg(const char *name, const char *s, long long lo, long long hi, const char *type){
     char *end = NULL;
     errno = 0;
     const long long v = strtoll(s, &end, 10);
     if (end == s || *end || errno == ERANGE || v < lo || v > hi)
-        die(3, "%s '%s': it takes a whole number (a C %s)", name, s, type);
+        die(3, "%s '%s': it takes a whole number%s (a C %s)", name, s, lo == 0 ? " from 0" : "", type);
     return v;
 }
 
@@ -524,7 +554,7 @@ int main(int argc, char **argv){
         else if (!strcmp(a, "--sample") && more) sample = (long)int_arg(a, argv[++i], LONG_MIN, LONG_MAX, "long");
         else if (!strcmp(a, "--max-iter") && more) max_iter = (int)int_arg(a, argv[++i], INT_MIN, INT_MAX, "int");
         else if (!strcmp(a, "--pc-tol-shift") && more) tol_shift = (int)int_arg(a, argv[++i], INT_MIN, INT_MAX, "int");
-        else if (!strcmp(a, "--member") && more) member = (int)int_arg(a, argv[++i], INT_MIN, INT_MAX, "int");
+        else if (!strcmp(a, "--member") && more) member = (int)int_arg(a, argv[++i], 0, INT_MAX, "int");
         else if (!strcmp(a, "--device") && more) device = argv[++i];
         else if (!strcmp(a, "--attempts-dir") && more) att_dir = argv[++i];
         else if (!strcmp(a, "--key-engine") && more) key_engine = argv[++i];
@@ -586,6 +616,10 @@ int main(int argc, char **argv){
     }
     K.adaptive = 0.0 < K.eps;
     const double dt0 = text_value(dt_txt, "--dt");
+    /* every attempts file the run writes, opened before the record's first line (att_open()) */
+    if (att_dir)
+        for (int s = 0; s < P.E; s++)
+            for (const char *ext : {"att", "sched", "key"}) fclose(att_open(att_dir, member >= 0 ? member : s, ext));
     if (do_dump) dump_constants(K);
 
     const int E = P.E, N = P.N;
@@ -751,26 +785,22 @@ int main(int argc, char **argv){
             const int mk = member >= 0 ? member : s;
             const int keym = member >= 0 ? member : (E > 1 ? s : -1);
             const std::string key = run_key(P, K, keym, steps, sample, tol_shift, key_engine, dt0, &P.bodies[(size_t)s * N]);
-            char path[1024], hx[40];
-            snprintf(path, sizeof path, "%s/member%d.att", att_dir, mk);
-            FILE *fa = fopen(path, "w");
-            if (!fa){ perror(path); return 2; }
+            char hx[40];
+            FILE *fa = att_open(att_dir, mk, "att");
             fprintf(fa, "# cft-rebound attempts v1\n# run %s\n# a line a step attempt, in the order they were tried: "
                     "the dt it tried, then a where it was accepted or r where it was rejected; the last line is the dt "
                     "the run takes next, then next\n", key.c_str());
             for (const Attempt &a : log[s]){ wave_to_hex(a.dt, hx); fprintf(fa, "%s %c\n", hx, a.accepted ? 'a' : 'r'); }
             wave_to_hex(out[s].dt, hx); fprintf(fa, "%s next\n", hx);
             fclose(fa);
-            snprintf(path, sizeof path, "%s/member%d.sched", att_dir, mk);
-            FILE *fs = fopen(path, "w");
-            if (!fs){ perror(path); return 2; }
+            FILE *fs = att_open(att_dir, mk, "sched");
             fprintf(fs, "# cft-rebound corrector schedule v1\n# run %s\n# a line a step attempt, a field a system: the "
                     "corrector passes it took, c where the cap stopped it, - where it was not in the attempt\n", key.c_str());
             for (const Attempt &a : log[s]) fprintf(fs, "%d%s\n", a.iters, a.capped ? "c" : "");
             fclose(fs);
-            snprintf(path, sizeof path, "%s/member%d.key", att_dir, mk);
-            FILE *fk = fopen(path, "w");
-            if (fk){ fprintf(fk, "%s\n", key.c_str()); fclose(fk); }
+            FILE *fk = att_open(att_dir, mk, "key");
+            fprintf(fk, "%s\n", key.c_str());
+            fclose(fk);
         }
     }
     if (!quiet) fprintf(stderr, "wave: %ld steps a system, %d system(s), %.3f s on the %s, flags raised 0x%02x\n",

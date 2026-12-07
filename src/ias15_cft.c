@@ -1146,8 +1146,16 @@ static void read_problem(const char *path){
     size_t ntxt = 0, captxt = 0;
     FILE *f = fopen(path, "r");
     if (f)
-        while (fgets(line, sizeof line, f)){
+        /* a NUL byte is refused (round 6, G3b): with the buffer filled with a
+         * byte that is not NUL before each fgets, the NUL fgets writes is the
+         * last in the buffer, and one before it is the file's own; strlen had
+         * stopped there, and past character 2047 the rest came back as a line
+         * of its own (VG3, MEASURED). wave reads the same way. */
+        while (memset(line, '\n', sizeof line), fgets(line, sizeof line, f)){
+            size_t end = sizeof line - 1;
+            while (line[end]) end--;
             const size_t n = strlen(line);
+            if (n != end) die("line %zu of %s has a NUL byte, character %zu: a problem file is text", ntxt + 1, path, n + 1);
             if (n == sizeof line - 1 && line[n - 1] != '\n'){
                 const int c = getc(f);           /* a line of exactly 2047 characters ends here */
                 if (c != '\n' && c != EOF) die("line %zu of %s is longer than %d characters", ntxt + 1, path, (int)sizeof line - 1);
