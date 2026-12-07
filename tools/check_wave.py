@@ -126,16 +126,36 @@
 #      and the port's flags_seen also carries the DIVBYZERO and INVALID of
 #      the gravity pair it discards (0x3 against this program's 0x1), as the
 #      user documents state it.
-#   7. The refusals (round 6, G3): every refusal the program makes before it
-#      runs - an argument it does not take (another format or arithmetic,
-#      --cs augmented, another adaptive mode, softening, a step floor, dt
-#      files, the program engine, any argument it does not know) and a
-#      problem file it cannot hold (more bodies a system than WAVE_MAXN, a
-#      value that is not finite or does not parse, each malformed line) -
-#      each held to its exit status and its whole sentence on stderr, with
-#      nothing on stdout: nothing ran and no device was opened. These are the
-#      sentences the user documents quote; the bounds are read from the
-#      headers that set them.
+#   7. The refusals (round 6, G3; G3b): the program's die() calls, read
+#      from its source, each held by a case or listed unreachable with the
+#      reason. A case is a run that must end in one die's sentence: an
+#      argument it does not take (another format or arithmetic, --cs
+#      augmented, another adaptive mode, softening, a step floor, dt files,
+#      the program engine, any argument it does not know, a value out of
+#      range or that does not parse, an epsilon whose 5040 times overflows, a
+#      tolerance shift that is not exact), a problem file it cannot read or
+#      hold (a missing file, more bodies a system than WAVE_MAXN, a value
+#      that is not finite or does not parse, each malformed line, a body,
+#      system or N line its two passes would read apart, a line too long, a
+#      member it does not have), a --zonal-selftest-from file that is not the
+#      port's - each held to its exit status and its whole sentence on
+#      stderr, with nothing on stdout: nothing ran and no device was opened;
+#      and the flag stop, held to its whole sentence after the header and
+#      before any sample line. These are the sentences the user documents
+#      quote; the bounds are read from the headers that set them. THE DIE
+#      MAP (die_map()) then reads every die( call in src/wave/wave_main.cpp
+#      and the files it includes, and which builds compile it (WAVE_HIP: a
+#      GPU build; its absence: the twin), and holds that each is either held
+#      - a passing case's exit status and sentence are that die's and no
+#      other's - or listed in UNREACHABLE with the reason no input reaches
+#      it; one that is neither FAILs by name, as does a case whose sentence
+#      is no die's, a die listed unreachable that a case reaches, a listing
+#      that is no die's, and two dies with one sentence. It prints the count
+#      on the twin and on a GPU build, this build by its run and the other
+#      by the cases its run makes. At G3b: 52 die calls in wave_main.cpp and
+#      3 in wave_gpu.inc; the twin compiles 52, 47 held by its 56 cases and 5
+#      unreachable; a GPU build compiles 54, 46 held by its 55 cases and 8
+#      unreachable.
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
 # every record also against the host twin's, line for line. First, before
 # anything runs on it, `wave --device gpu --device-info` names the device
@@ -1148,23 +1168,35 @@ def define(path, name):
     return int(m.group(1))
 
 
+MISSING = object()        # a case's file that must not exist
+TWIN_ONLY = ("--device gpu on a host build",)   # part 7's cases a GPU build does not run
+
+
 def refusals(work, wave, dev, gpu):
-    """PART 7 (round 6, G3): every refusal the program makes before it runs,
-    each held to its exit status and its whole sentence on stderr, with
-    nothing on stdout - so nothing ran and no device was opened. These are
-    the sentences the user documents quote. The bounds are read from the
-    headers that set them: WAVE_MAXN (src/wave/wave_hd.h) and the body cap
-    (include/cft_rebound_limits.h)."""
+    """PART 7 (round 6, G3; G3b): the cases, each a run that must end in one
+    die()'s sentence, held to its exit status and its whole sentence on
+    stderr with nothing on stdout - so nothing ran and no device was opened
+    - and the flag stop, after the header; then the die map (die_map()),
+    every die( call in the source held by a passing case or listed
+    unreachable. These are the sentences the user documents quote. The
+    bounds are read from the headers that set them: WAVE_MAXN
+    (src/wave/wave_hd.h) and the body cap (include/cft_rebound_limits.h)."""
     maxn = define("src/wave/wave_hd.h", "WAVE_MAXN")
     cap = define("include/cft_rebound_limits.h", "CFT_REBOUND_MAX_BODIES")
     one = "G 0x1p+0\nbody a 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n" \
           "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n"
     two = one.split("\n", 1)[1]                         # the two body lines
+    ba, bb = two.split("\n")[0] + "\n", two.split("\n")[1] + "\n"
     ens = "G 0x1p+0\nN 2\nsystem s0\n%ssystem s1\n%s" % (two, two)
     zl = "zonal 0 0x1p+0 0x1p-10 0x1p-12"
     many = lambda n: "G 0x1p+0\n" + "".join("body p%d 0x1p+0 0x1p+%d 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n" % (i, i % 900)
                                            for i in range(n))
-    # (what, the problem file's text (None: no --problem), more arguments, rc, the sentence; {P} is the file's path)
+    # the problem-word refusal's rule (src/wave/wave_main.cpp, problem_word())
+    word = ("; a body, system or N line starts at its first character with the word and a space, and a system with no "
+            "name is 'system' alone on its line")
+    # (what, the problem file's text (None: no --problem; MISSING: a path with
+    # no file), more arguments ("{P}" among them: the file goes there, not
+    # after --problem), rc, the sentence; {P} is the file's path)
     cases = [
         ("--format fp128", one, ["--format", "fp128"], 3, "--format fp128: the wave kernel is the hardware's binary64 only "
          "(fp64); binary128 and binary256 need a divide and a square root inside a kernel, which this release does not "
@@ -1220,24 +1252,313 @@ def refusals(work, wave, dev, gpu):
          "the zonal line's body 1 is a test particle (active 1): J2 and J4 belong to one of the first N_active bodies, "
          "which act on the others"),
         ("--member 5 of 2 systems", ens, ["--member", "5"], 3, "--member 5, but {P} has 2 system(s)"),
+        # round 6, G3b: VG3's reachable refusals, and the lines the two passes
+        # of read_problem() must read alike (a crash here at b8e8653)
+        ("3 body lines for 2 systems of 2", ens[:-len(bb)], [], 3, "3 body lines for 2 system(s) of 2 bodies in {P}"),
+        ("--member 0 of systems of 3 and 1 bodies", "G 0x1p+0\nN 2\nsystem s0\n%s%ssystem s1\n%s" % (two, bb, ba),
+         ["--member", "0"], 3, "too many body lines"),
+        ("--member 0 of a file with no system lines", one, ["--member", "0"], 3, "read 0 bodies, expected 2"),
+        ("--epsilon 1e306", one, ["--epsilon", "1e306"], 3,
+         "--epsilon 1e306: epsilon*5040 raised OVERFLOW (pass --no-flag-abort to continue anyway)"),
+        ("--pc-tol-shift 1000", one, ["--pc-tol-shift", "1000"], 3,
+         "--pc-tol-shift 1000: the corrector's tolerance, 1e-16 scaled by 2^-1000, would not be exact in binary64"),
+        ("--dt 0xg", one, ["--dt", "0xg"], 3, "cannot parse --dt '0xg' as a hex float"),
+        ("a problem file that is not there", MISSING, [], 2, "--problem {P}: No such file or directory"),
+        ("VG3's file: a second system line 'system<TAB>s1', its body lines after a space",
+         ens.replace("system s1\n" + two, "system\ts1\n " + ba + " " + bb), [], 3,
+         "line 7 of {P}: 'system' has a tab after it" + word),
+        ("a body line after a space", one.replace("body b", " body b"), [], 3,
+         "line 4 of {P}: 'body' comes after a space, a tab or a carriage return" + word),
+        ("a nameless system line with a carriage return (a CR LF file as Linux reads it)",
+         ens.replace("system s1\n", "system\r\r\n"), [], 3, "line 7 of {P}: 'system' has a carriage return after it" + word),
+        ("'N' alone", ens.replace("N 2\n", "N\n"), [], 3, "line 3 of {P}: 'N' is alone on its line" + word),
+        ("'body' with no line end", one + "body", [], 3, "line 5 of {P}: 'body' ends the line, with no line end after it" + word),
+        ("a line of 3000 characters", one.replace("0x1p+0 0x0p+0\n", "0x1p+0 0x0p+0 %s\n" % ("x" * 2900)), [], 3,
+         "line 4 of {P} is longer than 2047 characters"),
+        ("--zonal-selftest-from a file that is not there", MISSING, ["--zonal-selftest-from", "{P}"], 2,
+         "--zonal-selftest-from {P}: No such file or directory"),
+        ("--zonal-selftest-from a file of no selftest", "", ["--zonal-selftest-from", "{P}"], 3,
+         "--zonal-selftest-from {P}: not ias15_cft --zonal-selftest's fp64 output (E=0 N=0 k=-1 active=-1, 0 bodies)"),
+        ("--zonal-selftest-from a body of a third system", "zst body 2 0 0 0 0 0\n", ["--zonal-selftest-from", "{P}"], 3,
+         "--zonal-selftest-from: body 2 0 is outside 2 systems of 8"),
     ]
-    if not gpu:
-        cases.append(("--device gpu on a host build", one, ["--device", "gpu"], 3,
-                      "--device gpu: this build has no GPU (make HIP=1 wave)"))
+    cases.append(("--device gpu on a host build", one, ["--device", "gpu"], 3,
+                  "--device gpu: this build has no GPU (make HIP=1 wave)"))
+    held = []                    # (what, rc, sentence, passed; None: not run on this build): the die map's evidence
     for n, (what, text, more, want_rc, sentence) in enumerate(cases):
+        if gpu and what in TWIN_ONLY:
+            held.append((what, want_rc, sentence, None))
+            continue
         args = list(dev)
+        more = list(more)
         if text is not None:
             prob = os.path.join(work, "refuse_%02d.txt" % n)
-            write(prob, "name refuse_%02d\n%s" % (n, text))
-            args += ["--problem", prob]
+            if text is MISSING:
+                if os.path.exists(prob):
+                    os.remove(prob)
+            else:
+                write(prob, ("name refuse_%02d\n%s" % (n, text)) if "{P}" not in more else text)
+            if "{P}" in more:
+                more[more.index("{P}")] = prob
+            else:
+                args += ["--problem", prob]
             sentence = sentence.replace("{P}", prob)
         rc, out, err = run([wave] + args + more)
         got = err.strip()
-        verdict(rc == want_rc and got == "wave: " + sentence and out == "",
-                "refused, %s: rc %d, \"%s\"%s" % (what, rc, got[:300], "" if (rc == want_rc and got == "wave: " + sentence
-                                                                            and out == "") else
-                                                   "; WANTED rc %d, \"wave: %s\", and nothing on stdout (%d bytes)"
-                                                   % (want_rc, sentence[:200], len(out))))
+        ok = rc == want_rc and got == "wave: " + sentence and out == ""
+        held.append((what, want_rc, sentence, ok))
+        verdict(ok, "refused, %s: rc %d, \"%s\"%s" % (what, rc, got[:300], "" if ok else
+                                                     "; WANTED rc %d, \"wave: %s\", and nothing on stdout (%d bytes)"
+                                                     % (want_rc, sentence[:200], len(out))))
+    # the flag stop: not a refusal - the header is written first - but a
+    # die() all the same: held to its whole sentence, with the header on
+    # stdout and no sample line (part 6 holds the flags; this, the words)
+    prob = os.path.join(work, "refuse_stop.txt")
+    write(prob, "name refuse_stop\nG 0x1p+0\nbody a 0x1p+0 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n"
+                "body b 0x1p+0 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n")
+    sentence = ("system 0 (refuse_stop) stopped: div raised DIVBYZERO (0x02) in the energy; every flag this system "
+                "raised: DIVBYZERO. This workload can only raise inexact; invalid, divide-by-zero, overflow or underflow "
+                "means the integration or the port is wrong (pass --no-flag-abort to continue anyway)")
+    rc, out, err = run([wave] + dev + ["--problem", prob, "--steps", "2", "--sample", "1"])
+    got = err.strip()
+    ok = rc == 3 and got == "wave: " + sentence and not sample_lines(out) and out.startswith("# cft-rebound ias15 record v1\n")
+    held.append(("the flag stop (two bodies at one position)", 3, sentence, ok))
+    verdict(ok, "the flag stop, two bodies at one position: rc %d, \"%s\"; %d header line(s) on stdout and %d sample "
+            "line(s)%s" % (rc, got[:300], sum(1 for l in out.splitlines() if l.startswith("#")), len(sample_lines(out)),
+                           "" if ok else "; WANTED rc 3, \"wave: %s\", the header and no sample line" % sentence[:200]))
+    die_map(held, gpu)
+
+
+# The die() calls no input reaches, each with the reason: the die map's
+# listing (round 6, G3b). Keyed by the call's format string, as the source
+# writes it. A die compiled only in a GPU build is listed here too.
+UNREACHABLE = {
+    "constant %s[%d]: cannot parse %s":
+        "the constants are compiled in (src/ias15_constants.h) and every one parses; part 2 holds them to the port's",
+    "constant %s[%d]: hex form %s and decimal form %s round to different binary64 bits":
+        "the constants are compiled in, and their two forms agree; part 2 holds them to the port's",
+    "the constants raised %s":
+        "1/n of small whole n and 1/0.25 raise no flag but inexact; no argument or file reaches them",
+    "system line %ld of %s is past the %ld the first pass counted: the two passes disagree":
+        "the bound on the system names: both passes read the same lines, held in memory, through problem_word(), so "
+        "the second meets exactly the system lines the first counted (G3b's control removes that and shows it fire)",
+    "the last system has %ld bodies, not %d":
+        "the first pass holds the body lines to E*N, a body line before the first system line is refused, and each "
+        "system but the last is held to N at the next system line, so the last holds N",
+    "%s: %s":
+        "a GPU build's HIP runtime call that fails (HIPCHECK, src/wave/wave_gpu.inc): a lost or busy device, memory the "
+        "GPU does not have; no argument or file reaches it",
+    "--device gpu: no GPU is visible":
+        "a GPU build on a host that shows it no GPU; check_wave's GPU line runs only after its probe opened one",
+    "system %zu made %d step attempts in a launch of %d":
+        "a GPU build's check that the kernel stopped each system's attempts at the launch's count, which it does "
+        "(src/wave/wave_gpu.inc)",
+}
+
+
+def c_source(path):
+    """A C/C++ file's text with its comments blanked, line breaks and string
+    literals kept, so that what is found in it is code."""
+    s = open(path, encoding="utf-8", errors="replace").read()
+    out, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        if s.startswith("//", i):
+            j = s.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif s.startswith("/*", i):
+            j = s.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in s[i:j]))
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and s[j] != c:
+                j += 2 if s[j] == "\\" else 1
+            out.append(s[i:j + 1])
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def call_args(text, k):
+    """The arguments of the call whose '(' is text[k], split at its top-level
+    commas, and the index past its ')'."""
+    depth, i, args, cur = 0, k, [], []
+    while i < len(text):
+        c = text[i]
+        if c in "\"'":
+            j = i + 1
+            while j < len(text) and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            cur.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if c == "(":
+            depth += 1
+            if depth == 1:
+                i += 1
+                continue
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                args.append("".join(cur).strip())
+                return args, i + 1
+        elif c == "," and depth == 1:
+            args.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    return args, i
+
+
+def die_calls():
+    """Every die( call of the wave program, read from its source: wave_main.cpp
+    and every file it includes by a quoted name (src/wave/, src/, include/),
+    each with the builds that compile it, from the #if/#ifdef/#ifndef/#else
+    lines around it and around its file's #include: under WAVE_HIP a GPU
+    build only, under !WAVE_HIP the twin only. Each is {file, line, rc, fmt,
+    twin, gpu, text}; rc and fmt are None where the call's first two
+    arguments are not an integer and a string literal."""
+    found, seen = [], set()
+
+    def walk(rel, twin, gpu):
+        if rel in seen:
+            return
+        seen.add(rel)
+        text = c_source(os.path.join(root, rel))
+        lines = text.split("\n")
+        starts = [0]
+        for l in lines:
+            starts.append(starts[-1] + len(l) + 1)
+        stack, at = [], []           # per line: (twin, gpu) where it compiles
+        for l in lines:
+            m = re.match(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$", l)
+            if m:
+                kw, rest = m.group(1), m.group(2)
+                if kw == "ifdef":
+                    stack.append("gpu" if rest.split()[:1] == ["WAVE_HIP"] else "both")
+                elif kw == "ifndef":
+                    stack.append("twin" if rest.split()[:1] == ["WAVE_HIP"] else "both")
+                elif kw == "if":
+                    r = rest.replace(" ", "")
+                    stack.append("twin" if r.startswith("!defined(WAVE_HIP)") else "gpu" if r.startswith("defined(WAVE_HIP)")
+                                 else "both")
+                elif kw == "elif" and stack:
+                    stack[-1] = "both"
+                elif kw == "else" and stack:
+                    stack[-1] = {"gpu": "twin", "twin": "gpu"}.get(stack[-1], "both")
+                elif kw == "endif" and stack:
+                    stack.pop()
+            at.append((twin and "gpu" not in stack, gpu and "twin" not in stack))
+            inc = re.match(r'^\s*#\s*include\s+"([^"]+)"', l)
+            if inc:
+                for d in (os.path.dirname(rel), "src", "include"):
+                    p = os.path.normpath(os.path.join(d, inc.group(1))).replace("\\", "/")
+                    if os.path.isfile(os.path.join(root, p)):
+                        walk(p, at[-1][0], at[-1][1])
+                        break
+        for m in re.finditer(r"\bdie\s*\(", text):
+            ln = next(i for i in range(len(lines)) if starts[i + 1] > m.start()) + 1
+            if re.search(r"\bvoid\s+$", text[max(0, m.start() - 20):m.start()]):
+                continue                                    # the definition
+            args, end = call_args(text, m.end() - 1)
+            rc = int(args[0]) if args and re.fullmatch(r"\d+", args[0]) else None
+            fmt = None
+            if rc is not None and len(args) > 1 and re.fullmatch(r'("(?:[^"\\]|\\.)*"\s*)+', args[1]):
+                fmt = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', args[1])).replace('\\"', '"').replace("\\\\", "\\")
+            found.append({"file": rel, "line": ln, "rc": rc, "fmt": fmt, "twin": at[ln - 1][0], "gpu": at[ln - 1][1],
+                          "text": re.sub(r"\s+", " ", text[m.start():end])[:160]})
+
+    walk("src/wave/wave_main.cpp", True, True)
+    return found
+
+
+def fmt_regex(fmt):
+    """A printf format as a regular expression its output must match whole."""
+    out, i = [], 0
+    for m in re.finditer(r"%[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z|j|t|L)?([diouxXeEfgGsc%])", fmt):
+        out.append(re.escape(fmt[i:m.start()]))
+        out.append({"d": r"-?\d+", "i": r"-?\d+", "u": r"\d+", "o": r"[0-7]+", "x": r"[0-9a-f]+", "X": r"[0-9A-F]+",
+                    "s": r".*", "c": r".", "%": "%"}.get(m.group(1), r"[-+0-9.a-zA-Z]+"))
+        i = m.end()
+    out.append(re.escape(fmt[i:]))
+    return re.compile("".join(out), re.S)
+
+
+def die_map(held, gpu):
+    """THE DIE MAP (round 6, G3b): every die( call in the source, held by a
+    case of this part that passed (its exit status and its sentence that
+    die's and no other's) or listed in UNREACHABLE with its reason; one that
+    is neither FAILs by name. For this build from its run; for the other
+    build from the cases its run makes (all of them but the host build's
+    --device gpu), which this run does not execute."""
+    calls = die_calls()
+    by_file = {}
+    for d in calls:
+        by_file[d["file"]] = by_file.get(d["file"], 0) + 1
+    verdict(all(d["fmt"] is not None for d in calls),
+            "the die calls, read from the source (die's own definition aside): %s; the twin compiles %d of them, a "
+            "GPU build %d%s"
+            % (", ".join("%d in %s" % (n, f) for f, n in sorted(by_file.items(), key=lambda x: x[0] != "src/wave/wave_main.cpp")),
+               sum(1 for d in calls if d["twin"]), sum(1 for d in calls if d["gpu"]),
+               "".join("; NOT READ: %s:%d %s (its exit status and sentence are not an integer and a string)"
+                       % (d["file"], d["line"], d["text"]) for d in calls if d["fmt"] is None)))
+    calls = [d for d in calls if d["fmt"] is not None]
+    listed = set(UNREACHABLE)
+    stale = sorted(listed - set(d["fmt"] for d in calls))
+    verdict(not stale, "every die listed unreachable is in the source (%d listed)%s"
+            % (len(listed), "" if not stale else ": NOT SO, no such die: " + "; ".join(stale)))
+    for build, this in (("twin", not gpu), ("gpu", gpu)):
+        name = "the twin" if build == "twin" else "a GPU build"
+        mine = [d for d in calls if d[build]]
+        keys = [(d["rc"], d["fmt"]) for d in mine]
+        dup = sorted(set(k for k in keys if keys.count(k) > 1))
+        # the cases this build's run makes, and whether each passed (the
+        # other build's: by its sentence alone, not run here)
+        cases = [(w, rc, s, ok if this else True) for w, rc, s, ok in held if build == "twin" or w not in TWIN_ONLY]
+        holder, bad = {}, []
+        for w, rc, s, ok in cases:
+            hits = [d for d in mine if d["rc"] == rc and fmt_regex(d["fmt"]).fullmatch(s)]
+            reach = [d for d in hits if d["fmt"] not in listed]
+            if not reach and hits:
+                bad.append("the case '%s' reaches a die listed unreachable (%s:%d)" % (w, hits[0]["file"], hits[0]["line"]))
+            elif len(reach) != 1:
+                bad.append("the case '%s' (rc %d) is %s" % (w, rc, "no die's sentence" if not reach else
+                                                             "the sentence of %d dies (%s)" % (len(reach), "; ".join(
+                                                                 "%s:%d" % (d["file"], d["line"]) for d in reach))))
+            elif ok:
+                holder.setdefault(id(reach[0]), []).append(w)
+        nheld = sum(1 for d in mine if id(d) in holder)
+        nun = sum(1 for d in mine if d["fmt"] in listed and id(d) not in holder)
+        neither = [d for d in mine if id(d) not in holder and d["fmt"] not in listed]
+        for d in neither:
+            bad.append("die(%d, \"%s\") at %s:%d is neither held by a case nor listed unreachable" % (
+                d["rc"], d["fmt"][:120], d["file"], d["line"]))
+        for k in dup:
+            bad.append("two die calls with one exit status and sentence, which no case can tell apart: die(%d, \"%s\")"
+                       % (k[0], k[1][:120]))
+        verdict(not bad, "the die map, %s (%s): its %d die calls are %d held by its %d cases%s, each case's exit "
+                "status and sentence that die's and no other's, and %d listed unreachable with the reason; none is "
+                "neither%s" % (name, "this run" if this else "not run here: the cases its line runs",
+                               len(mine), nheld, len(cases),
+                               " above (%d passed)" % sum(1 for c in cases if c[3]) if this else "",
+                               nun, "" if not bad else ": NOT SO: " + "; ".join(bad)))
+        if this:
+            for d in mine:
+                if d["fmt"] in listed:
+                    print("    unreachable: %s:%d die(%d, \"%s\"): %s" % (d["file"], d["line"], d["rc"], d["fmt"][:90],
+                                                                         UNREACHABLE[d["fmt"]]))
+    others = [d for d in calls if not d["twin"] and not d["gpu"]]
+    if others:
+        verdict(False, "die calls neither build compiles, by this reading of their #if lines: %s"
+                % "; ".join("%s:%d" % (d["file"], d["line"]) for d in others))
 
 
 def main():
