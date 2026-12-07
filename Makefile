@@ -828,11 +828,17 @@ endif
 # governs it and no copy drifts, and tools/check_corrector.py holds the
 # image the engine actually loads (cft_program_digest) to the SHA-256 the
 # pinned tree's own programs/MANIFEST gives it.
+#
+# cft-asm by its absolute path, as gravity's embedding has it and for the
+# same reason (round 6, R6, items 9 and 11): from a native Python whose
+# environment held NoDefaultCurrentDirectoryInExePath, the relative path
+# was not found (FileNotFoundError, MEASURED). The header's bytes do not
+# change with it.
 CFTPROGS      := third_party/cft-fp256/programs
 NORMALABS_SRC := $(foreach f,fp64 fp128 fp256,$(CFTPROGS)/normalabs-$(f).cfta)
 $(B)/normalabs_images.h: tools/embed_programs.py $(NORMALABS_SRC) $(ASM)
 	@mkdir -p $(B)
-	$(PYTHON) tools/embed_programs.py --asm $(ASM) --name normalabs --out $@ $(NORMALABS_SRC)
+	$(PYTHON) tools/embed_programs.py --asm $(abspath $(ASM)) --name normalabs --out $@ $(NORMALABS_SRC)
 
 # ---------------------------------------------------------------------
 # Suite legs go through tools/gate_cache.py. `check` runs them with
