@@ -997,12 +997,15 @@ CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE)
 # install` and `make uninstall` do - the header an install before 1.0
 # left, wave beside ias15_cft, a stage left empty, the programs and a
 # drop-in program run outside the build's shell, examples/Makefile against
-# the install - and a second make that has nothing to do. Every install is
-# staged through DESTDIR under $(B)/istage, removed after. Its inputs, each
-# for what the leg runs or reads:
+# the install - and a second make that has nothing to do; and, since item
+# 12, `make all example` from clean in a copy of the tree under a path with
+# a space. Every install is staged through DESTDIR under $(B)/istage, and
+# the copy is made there too, all removed after. Its inputs, each for what
+# the leg runs or reads:
 #   - the script;
 #   - the Makefile: the install and uninstall rules and the lines they
-#     print, and every rule its second make must find has nothing to do;
+#     print, every rule its second make must find has nothing to do, and
+#     every rule the copy runs, whose paths item 12 quoted;
 #   - examples/Makefile and the two programs' sources, which it copies and
 #     builds against the install, and dropin.c, which it also builds by the
 #     printed line and runs;
@@ -1017,7 +1020,9 @@ CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE)
 # of programs/out/*.cftp, which `make programs` writes again with the same
 # bytes, as every tier's own `programs` does, and no rule reads (MEASURED).
 # Not in the key: the tree's times, which `make -q` reads; the toolchain;
-# and this make's command line, which reaches its make through MAKEFLAGS
+# the sources the copy builds from beyond those above, since what it
+# guards is the Makefile's paths; and this make's command line, which
+# reaches its make through MAKEFLAGS
 # (PREFIX and BINDIR are in libcft_rebound's bytes, HIP in libcft's).
 # $(MAKE) is in CHECK_INSTALL and not in the recipe line, so make -n does
 # not run the leg (MEASURED). INSTALL_GOALS are what the tiers build, less
@@ -1234,13 +1239,16 @@ check-gpu: check-pins all programs wave-host $(ARCHIVE_GATES) $(VERSION_PROBES) 
 # programs here rather than an installed copy. The install's PREFIX is
 # absolute, since it is compiled into libcft_rebound, and quoted for a tree
 # whose path has a space; examples/ takes it relative, as it takes REBOUND,
-# since a make variable cannot hold a space (round 6, R6, item 12).
+# since a make variable cannot hold a space (round 6, R6, item 12). Its
+# goal named: under a make given a rule by --eval, which MAKEFLAGS carries
+# down, examples/ took that rule for its first and built nothing (MEASURED,
+# check_install's step 6 run so).
 .PHONY: example
 example: $(B)/librebound.a
 	$(MAKE) install PREFIX='$(CURDIR)/$(B)/stage'
 	$(MAKE) -C examples clean
 	$(MAKE) -C examples PREFIX=../$(B)/stage \
-	    REBOUND_INCLUDE=../$(REB) REBOUND_LIB=../$(B)/librebound.a
+	    REBOUND_INCLUDE=../$(REB) REBOUND_LIB=../$(B)/librebound.a all
 	examples/roundtrip$(EXE)
 	examples/dropin$(EXE)
 

@@ -57,6 +57,17 @@ compiled into libcft_rebound.
      changed, and `make -q GOALS` return 0 again. That make runs gravity's
      embedding, and on Windows every make here runs with
      NODEFAULTCURRENTDIRECTORYINEXEPATH=1 (make_env, item 9).
+  6. A TREE UNDER A PATH WITH A SPACE (round 6, R6, item 12). Items 9 and
+     11 gave cft-asm by its absolute path, which holds the tree's, and in a
+     tree under C:\\Users\\First Last\\ `make` split it at the space. So
+     what `make all example` reads is copied under <work>/sp ace/, from
+     clean (the clone's libcft.a and cft-asm included), and built there:
+     `make all example` returns 0, which installs with a PREFIX holding the
+     space and builds and runs both examples against it; both embedded
+     headers are the tree's byte for byte; the install's four printed
+     lines, split as a POSIX shell splits them, hold its include and lib
+     directories one word each; and `make uninstall` with that PREFIX
+     leaves no file. About 100 s on the desktop (MEASURED, 2026-12-07).
 
 A leg of all three tiers, beside check_headers (round 6, R6, item 8; the
 Makefile's IN_INSTALL names its inputs). Exit 0 when every check passes;
@@ -192,6 +203,77 @@ def staged_dir(stage, name):
         if name in names:
             return root
     return None
+
+
+# Step 6's copy: what `make all example` reads (MEASURED: it builds from
+# these alone), every .git left out, and in the pinned clone's host/ its
+# build products, so the copy builds the clone's part too, from clean.
+TREE_PARTS = ("Makefile", "src", "include", "ref", "tools", "programs", "examples", "third_party")
+CLONE_HOST = os.path.join("third_party", "cft-fp256", "host")
+CLONE_PRODUCTS = ("libcft.a", "cft-asm", "cft-asm.exe", "gen")
+
+
+def copy_tree(dst):
+    def ignore(d, names):
+        out = {n for n in names if n == ".git"}
+        rel = os.path.normcase(os.path.relpath(d))
+        if rel == os.path.normcase(CLONE_HOST) or rel.startswith(os.path.normcase(CLONE_HOST) + os.sep):
+            out |= {n for n in names if n in CLONE_PRODUCTS or n.endswith(".o")}
+        return out
+    os.makedirs(dst)
+    for part in TREE_PARTS:
+        if os.path.isdir(part):
+            shutil.copytree(part, os.path.join(dst, part), ignore=ignore)
+        else:
+            shutil.copy2(part, os.path.join(dst, part))
+
+
+def spaced_tree(make, build, work):
+    """6. A copy of the tree under a path with a space, built from clean."""
+    print("check_install: a copy of the tree under a path with a space", flush=True)
+    copy = os.path.join(work, "sp ace", "tree")
+    t0 = time.time()
+    copy_tree(copy)
+    # -j1: a parent's jobserver would race the clone's two sub-makes in a
+    # fresh tree (CLAUDE.md), and this one is fresh.
+    rc, out = run_make(make + ["--no-print-directory", "-j1", "-C", copy.replace("\\", "/"), "all", "example"])
+    behind = [l.strip() for l in out.splitlines() if l.startswith("(the program behind this call:")]
+    if not verdict(rc == 0, "`make all example` from clean in a copy under %s: rc %d in %.0f s%s"
+                   % (copy, rc, time.time() - t0, ", roundtrip's line " + behind[0] if behind else "")):
+        print("\n".join(out.splitlines()[-40:]))
+        return
+    cb = os.path.join(copy, os.path.relpath(build))
+    same = [n for n in ("gravity_images.h", "normalabs_images.h")
+            if open(os.path.join(cb, n), "rb").read() == open(os.path.join(build, n), "rb").read()]
+    verdict(len(same) == 2, "both embeddings there, cft-asm by a path with a space: gravity_images.h and "
+            "normalabs_images.h byte for byte the tree's (%d of 2)" % len(same))
+    m = re.search(r"^installed into (.*)\. In your own build", out, re.M)
+    prefix = m.group(1) if m else ""
+    words, which = {}, None
+    for line in out.splitlines():
+        if line.startswith("  the subprocess API"):
+            which = "subprocess"
+        elif line.startswith("  the C drop-in"):
+            which = "dropin"
+        w = re.match(r"^\s+(CFLAGS|LDLIBS)\s+\+=\s+(.*)$", line)
+        if w and which:
+            try:
+                words[(which, w.group(1))] = shlex.split(w.group(2).replace("<REBOUND's src>", "REB"))
+            except ValueError:      # a quote not closed
+                words[(which, w.group(1))] = []
+    want = {k: ("-I%s/include" if k[1] == "CFLAGS" else "-L%s/lib") % prefix
+            for k in [(x, y) for x in ("subprocess", "dropin") for y in ("CFLAGS", "LDLIBS")]}
+    bad = ["%s %s" % k for k in sorted(want) if want[k] not in words.get(k, [])]
+    verdict(" " in prefix and not bad, "the example's install there, PREFIX %s, printed its four lines with the "
+            "include and lib directories one word each, split as a POSIX shell splits them%s"
+            % (prefix or "NOT SAID", "" if not bad else ": NOT in " + ", ".join(bad)))
+    stage = os.path.join(cb, "stage")
+    held = files_under(stage)
+    rc, uout = run_make(make + ["--no-print-directory", "-C", copy.replace("\\", "/"), "uninstall",
+                                "PREFIX=" + prefix])
+    left = files_under(stage)
+    verdict(rc == 0 and held and not left, "`make uninstall` there with that PREFIX: rc %d, %d files before, %s"
+            % (rc, len(held), "none left" if not left else "left: " + " ".join(left)))
 
 
 def main():
@@ -423,6 +505,9 @@ def main():
                            "it (rc %d), then `make -q` rc %d, both files' bytes %s"
                            % (cfta, rc, rc2, "unchanged" if same else "CHANGED")) and rc:
                 print(out[-2000:])
+
+    # 6. a tree under a path with a space
+    spaced_tree(make, a.build, work)
 
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
