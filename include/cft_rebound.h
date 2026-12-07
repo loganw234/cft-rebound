@@ -189,8 +189,9 @@ int cft_rebound_check(const struct reb_simulation *r, char *why, size_t n);
  * untouched, and prints one line to stderr, beginning "cft_rebound: ",
  * saying what went wrong. When the ias15_cft program is what failed, what
  * it or the shell printed comes before that line, theirs and not this
- * call's. With `verbose` set, the command it runs is echoed first, on
- * success and failure alike, on a line beginning "cft_rebound runs: ". */
+ * call's. With `verbose` set, whenever the call runs the program it
+ * first echoes the command, on a line beginning "cft_rebound runs: "; a
+ * call that fails before running it echoes nothing. */
 int cft_rebound_steps(struct reb_simulation *r, long nsteps,
                       const struct cft_rebound_options *opt,
                       struct cft_rebound_result *res);
