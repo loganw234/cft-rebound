@@ -40,9 +40,11 @@
 #    is kept from both runs and held field by field (compare_archives(): what
 #    any two runs of one build differ in - REBOUND's walltime,
 #    walltime_last_steps, rand_seed and each body's pointers - set aside by
-#    name, and nothing else); and the software run of a --resume reads the
-#    archive the software backend's own run wrote, through the witness's map,
-#    never the device's, or the process FAILs. So for every process a leg
+#    name, taken out of both sides before they are paired, with the snapshot
+#    sizes in each blob footer held less their bytes, and nothing else); and
+#    the software run of a --resume reads the archive the software backend's
+#    own run wrote, through the witness's map, never the device's, or the
+#    process FAILs. So for every process a leg
 #    starts, whatever spawns it (a gate, compare_run.py, extract_particle.py,
 #    check_corrector's check_dropin, check_checkpoint's gate_real, the
 #    subprocess API's ias15_cft), this driver holds:
@@ -837,30 +839,73 @@ def read(path, binary=False):
 # set aside: on hip:N libcft refuses cft_get_image_id, as the software
 # backend does, so cft_identity says image=none on both (src/ias15_cft.c,
 # engine_identity(); READ), and a difference there is a difference.
+#
+# A set-aside field can be in one archive's snapshot and not the other's
+# (round 6, R7, item 38; G2's urgent of 2026-12-07). REBOUND's append writes
+# each field that differs from the archive's FIRST snapshot
+# (simulationarchive.c:483-495), and walltime_last_steps moves only once the
+# steps' wall time passes 0.1 s (simulation.c:595-600): on the RX it was in
+# the device's snapshot 1 and not in software's, and the archives were 44
+# bytes apart. So the set-aside fields are taken out of both sides BEFORE
+# the two lists are paired - paired first, one present on one side only
+# shifts every later field - and each blob footer's two sizes, of its own
+# snapshot (offset_prev) and the next (offset_next; simulationarchive.c:
+# 597-604), are held less the set-aside fields' bytes in those snapshots,
+# not left out. A footer that differs even so is named after the snapshot's
+# fields, which say why.
 ARCHIVE_SET_ASIDE = ("walltime", "walltime_last_steps", "rand_seed")
 CFT_WIDTH = {1: 8, 2: 16, 3: 32}      # cft_format, libcft's numbering, to an element's bytes
+
+
+def archive_records(b):
+    """[(snapshot, name, data, bytes)] in file order, bytes each record's
+    length in the file; snapshot -1 is the header and a name in <> says the
+    file broke off there."""
+    out = [(-1, "header", b[:64], 64)]
+    i, snap = 64, 0
+    while i < len(b):
+        if i + 16 > len(b):
+            out.append((snap, "<a field's head cut short>", b[i:], len(b) - i))
+            break
+        size_name, size_data = struct.unpack_from("<QQ", b, i)
+        if i + 16 + size_name + size_data > len(b):
+            out.append((snap, "<a field cut short>", b[i:], len(b) - i))
+            break
+        name = b[i + 16:i + 16 + size_name].split(b"\0")[0].decode("ascii", "replace")
+        out.append((snap, name, b[i + 16 + size_name:i + 16 + size_name + size_data], 16 + size_name + size_data))
+        i += 16 + size_name + size_data
+        if name == "end":
+            out.append((snap, "blob footer", b[i:i + 12], len(b[i:i + 12])))
+            i += 12
+            snap += 1
+    return out
 
 
 def archive_fields(b):
     """[(snapshot, name, data)] in file order; snapshot -1 is the header and a
     name in <> says the file broke off there."""
-    out = [(-1, "header", b[:64])]
-    i, snap = 64, 0
-    while i < len(b):
-        if i + 16 > len(b):
-            out.append((snap, "<a field's head cut short>", b[i:]))
-            break
-        size_name, size_data = struct.unpack_from("<QQ", b, i)
-        if i + 16 + size_name + size_data > len(b):
-            out.append((snap, "<a field cut short>", b[i:]))
-            break
-        name = b[i + 16:i + 16 + size_name].split(b"\0")[0].decode("ascii", "replace")
-        out.append((snap, name, b[i + 16 + size_name:i + 16 + size_name + size_data]))
-        i += 16 + size_name + size_data
-        if name == "end":
-            out.append((snap, "blob footer", b[i:i + 12]))
-            i += 12
-            snap += 1
+    return [(s, n, d) for s, n, d, _ in archive_records(b)]
+
+
+def set_aside(recs):
+    """archive_records() with the set-aside fields taken out, and each blob
+    footer's two sizes less the set-aside fields' bytes in the snapshots
+    they measure: [(snapshot, name, data)]."""
+    aside = {}
+    for s, n, d, ln in recs:
+        if n in ARCHIVE_SET_ASIDE:
+            aside[s] = aside.get(s, 0) + ln
+    out = []
+    for s, n, d, ln in recs:
+        if n in ARCHIVE_SET_ASIDE:
+            continue
+        if n == "blob footer" and len(d) == 12:
+            index, prev, nxt = struct.unpack("<iii", d)
+            # snapshot 0's offset_prev is 0, and the last one's offset_next
+            prev -= aside.get(s, 0) if prev else 0
+            nxt -= aside.get(s + 1, 0) if nxt else 0
+            d = struct.pack("<iii", index, prev, nxt)
+        out.append((s, n, d))
     return out
 
 
@@ -901,21 +946,23 @@ def particle_layout():
 def compare_archives(a, b):
     """None when two archives are the same but for what is set aside; else
     where they first differ, by snapshot and field name (and, in a wide field,
-    by element), with both values."""
+    by element), with both values. The set-aside fields are out of both
+    lists before they are paired, and the blob footers' sizes are held less
+    their bytes (set_aside()); a footer that differs is named only when no
+    field does."""
     if a is None or b is None:
         return "%s archive is missing" % ("the device's" if a is None else "the software backend's")
-    fa, fb = archive_fields(a), archive_fields(b)
+    fa, fb = set_aside(archive_records(a)), set_aside(archive_records(b))
     width = 0
     for snap, name, data in fa:
         if name.endswith(".cft_format") and len(data) >= 4:
             width = CFT_WIDTH.get(struct.unpack_from("<i", data)[0], 0)
     lay = particle_layout()
+    footer = None
     for k, ((sa, na, da), (sb, nb, db)) in enumerate(zip(fa, fb)):
         if (sa, na) != (sb, nb):
-            return "field %d: the device's archive has %s in snapshot %d, the software backend's %s in snapshot %d" % (
-                k, na, sa, nb, sb)
-        if na in ARCHIVE_SET_ASIDE:
-            continue
+            return ("field %d, the set-aside ones left out: the device's archive has %s in snapshot %d, the software "
+                    "backend's %s in snapshot %d" % (k, na, sa, nb, sb))
         if na == "particles" and lay and len(da) == len(db) and len(da) % lay[0] == 0:
             da, db = bytearray(da), bytearray(db)
             for p in range(0, len(da), lay[0]):
@@ -923,6 +970,10 @@ def compare_archives(a, b):
                     da[p + off:p + off + n] = db[p + off:p + off + n] = b"\0" * n
             da, db = bytes(da), bytes(db)
         if da != db:
+            if na == "blob footer" and len(da) == len(db):
+                if footer is None:
+                    footer = (sa, da, db)   # a snapshot's size: its fields, after it, say why
+                continue
             if len(da) != len(db):
                 return "snapshot %d, field %s: %d bytes on the device, %d in software" % (sa, na, len(da), len(db))
             j = next(i for i in range(len(da)) if da[i] != db[i])
@@ -931,7 +982,13 @@ def compare_archives(a, b):
             return "snapshot %d, field %s, byte %d of %d%s: device %02x, software %02x" % (
                 sa, na, j, len(da), el, da[j], db[j])
     if len(fa) != len(fb):
-        return "the device's archive has %d fields, the software backend's %d" % (len(fa), len(fb))
+        return "the device's archive has %d fields, the software backend's %d, the set-aside ones left out" % (
+            len(fa), len(fb))
+    if footer:
+        sa, da, db = footer
+        j = next(i for i in range(len(da)) if da[i] != db[i])
+        return ("snapshot %d, field blob footer, byte %d of %d, its sizes less the set-aside fields' bytes: device "
+                "%02x, software %02x" % (sa, j, len(da), da[j], db[j]))
     return None
 
 
