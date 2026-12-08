@@ -193,10 +193,12 @@
 #      differ with the format and the reason. At G3b: 33 die calls in eight
 #      functions, 27 held and 6 unreachable; 5 files differ, all at fp128 or
 #      fp256. A NUL or a Ctrl-Z (0x1A) is refused from a scan of the
-#      file's bytes, alike on every host: Windows' text mode had ended a file
+#      file's bytes, alike on every host (on ubuntu-24.04, CI 47973242553
+#      at 11e0756, READ from its log): Windows' text mode had ended a file
 #      at a Ctrl-Z, so a body line after one was dropped without a word
 #      there (VG3, MEASURED); three files hold it, LF and CR LF, and a
-#      Ctrl-Z as the last byte. Two outcomes depend on the host's line ends, and are
+#      Ctrl-Z as the last byte. Two outcomes depend on the host's line
+#      ends, and are
 #      held by platform: a nameless system line and a 2047-character line,
 #      each with CR LF line ends, run on Windows, whose text mode reads CR
 #      LF as LF, and are refused elsewhere. Both run on Windows (MEASURED).
@@ -1659,7 +1661,8 @@ def malformed_cases():
     # line after it was dropped without a word - a file of three bodies ran
     # with two (VG3, MEASURED on the Windows twin) - where Linux read the
     # byte as text (BELIEVED, read from the code). Refused alike on both
-    # hosts (Linux BELIEVED until CI runs these files), by the line and
+    # hosts (on ubuntu-24.04, CI 47973242553 at 11e0756, READ from its log),
+    # by the line and
     # character each host's reading counts: the line ends before it, and
     # the bytes since the last, CR LF or LF
     zc = M_ONE + "# x\x1ay\n" + "body c 0x1p-10 0x0p+0 0x1p+1 0x0p+0 -0x1p-1 0x0p+0 0x0p+0\n"
