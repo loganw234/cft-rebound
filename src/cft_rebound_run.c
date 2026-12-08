@@ -215,28 +215,38 @@ static char *read_line(FILE *f, char **buf, size_t *cap, int *oom){
     }
 }
 
-/* 0 with the last sample line's words in *rec; 1 if there is no file or
+/* 0 with the last sample line's words in *rec, at most nfields of them,
+ * and in *nwords how many words that line has; 1 if there is no file or
  * no sample line; 2 if memory ran out, on a line or on a word. It prints
  * nothing: the caller's one line says which (round 6, R7c, item 35 - this
- * printed a line of its own on the way out, and the caller a second). */
-static int record_read(const char *path, struct record *rec, size_t nfields){
+ * printed a line of its own on the way out, and the caller a second).
+ *
+ * Every word is counted, kept or not. Until round 6 the count stopped
+ * where the keeping did, so a line with more words than nfields - a third
+ * body's for two - passed the caller's count, its first nfields words
+ * were read as the run, and the exact-time pair after the bar was dropped
+ * (MEASURED by VR7c: rc 0, r written, t_hi and t_lo the third body's x and
+ * y). The program never writes one; another version of it might. */
+static int record_read(const char *path, struct record *rec, size_t nfields, size_t *nwords){
     FILE *f = fopen(path, "r");
     char *line;
     size_t cap = 1 << 16;
     int oom = 0;
     memset(rec, 0, sizeof *rec);
+    *nwords = 0;
     if (!f) return 1;
     line = malloc(cap);
     if (!line){ fclose(f); return 2; }
     while (read_line(f, &line, &cap, &oom)){
         if (!strncmp(line, "sample ", 7)){
             char *save = line, *t;
-            size_t k = 0;
+            size_t k = 0, words = 0;
             record_free(rec);
             rec->tok = malloc(nfields * sizeof *rec->tok);
             if (!rec->tok){ oom = 1; break; }
             for (t = strtok(save, " \t\r\n"); t; t = strtok(NULL, " \t\r\n")){
                 if (!strcmp(t, "|")) break;          /* the exact-time pair follows */
+                words++;
                 if (k >= nfields) continue;
                 rec->tok[k] = malloc(strlen(t) + 1);
                 if (!rec->tok[k]){ oom = 1; break; }
@@ -244,13 +254,16 @@ static int record_read(const char *path, struct record *rec, size_t nfields){
                 k++;
             }
             /* the two exact-time words after the bar, appended */
-            for (t = oom ? NULL : strtok(NULL, " \t\r\n"); t && k < nfields; t = strtok(NULL, " \t\r\n")){
+            for (t = oom ? NULL : strtok(NULL, " \t\r\n"); t; t = strtok(NULL, " \t\r\n")){
+                words++;
+                if (k >= nfields) continue;
                 rec->tok[k] = malloc(strlen(t) + 1);
                 if (!rec->tok[k]){ oom = 1; break; }
                 strcpy(rec->tok[k], t);
                 k++;
             }
             rec->ntok = k;                           /* the words held, freed by record_free */
+            *nwords = words;                         /* the words the line has */
             if (oom) break;
         }else if (!strncmp(line, "# steps_done=", 13)){
             strncpy(rec->tail, line + 2, sizeof rec->tail - 1);
@@ -303,7 +316,7 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
     char probpath[1024], recpath[1024], cmd[4096];
     const char *dir, *prog, *art;
     FILE *f;
-    size_t i, N, nfields, nvals;
+    size_t i, N, nfields, nvals, nwords = 0;
     cft_device *dev = NULL;
     cft_status st;
     /* Initialised here, because `out:` frees it on every path, and the
@@ -419,7 +432,10 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
         k += sprintf(cmd + k, " > \"%s\"", recpath);
         (void)k;
     }
-    if (opt->verbose) fprintf(stderr, "cft_rebound: %s\n", cmd);
+    /* Not "cft_rebound: ", which begins the one line a failure prints: with
+     * this echo it began two, and a caller who took the first got the
+     * command, not the failure (round 6, VR7c's finding 1; R7c). */
+    if (opt->verbose) fprintf(stderr, "cft_rebound runs: %s\n", cmd);
     {
         /* cmd.exe eats the outer pair of quotes when the string starts
          * with one, so a quoted program path needs a second pair. */
@@ -448,7 +464,7 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
     nfields = 3 + 4 + 6 * N + 2;
     nvals   = nfields - 3;
     {
-        const int got = record_read(recpath, &rec, nfields);
+        const int got = record_read(recpath, &rec, nfields, &nwords);
         if (got == 2){
             fprintf(stderr, "cft_rebound: out of memory reading the record %s\n", recpath);
             goto out;
@@ -458,9 +474,10 @@ int cft_rebound_steps(struct reb_simulation *r, long nsteps,
             goto out;
         }
     }
-    if (rec.ntok != nfields){
+    /* every word of the line counted, so too long fails as too short does */
+    if (nwords != nfields){
         fprintf(stderr, "cft_rebound: record has %lu fields, expected %lu\n",
-                (unsigned long)rec.ntok, (unsigned long)nfields);
+                (unsigned long)nwords, (unsigned long)nfields);
         goto out;
     }
 

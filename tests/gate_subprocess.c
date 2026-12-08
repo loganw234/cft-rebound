@@ -667,18 +667,95 @@ static void case_long_line(enum cft_rebound_format format, size_t n){
  *
  * And the comparison's own control, without which "r unchanged" proves
  * nothing: the mid-run case's problem for the 12 steps it runs cleanly,
- * which must return 0, change r, and land on t = 12 after 12 steps. */
-enum fail_case { FC_MISSING, FC_ARTIFACT, FC_MIDRUN, FC_AFTER, FC_CONTROL, FC_N };
+ * which must return 0, change r, and land on t = 12 after 12 steps.
+ *
+ * Those four cases are the program exiting non-zero. The call also fails
+ * on its own, and until round 6's batch 2 no case reached those paths:
+ * VR7c planted a write to r on the "no record" path and on the field-count
+ * path, and a second line on the first, and all three passed. So, held the
+ * same way, each in a child, with the line each path prints in full:
+ *
+ *   - after a status of 0, a record the call cannot use: none (an empty
+ *     file), a sample line too short or too long, a word that is not hex.
+ *     A wrapper hands on a record this file writes and exits 0, so the
+ *     program never runs. Too long is VR7c's line, a third body's words
+ *     for two bodies, which the call accepted until round 6's batch 3:
+ *     rc 0, r written, t_hi and t_lo the third body's x and y;
+ *   - the same empty record with opt.verbose set, whose echo of the command
+ *     must not begin "cft_rebound: " (VR7c's finding 1);
+ *   - the four returns before the program runs: nsteps < 0, a simulation
+ *     the API refuses, a command line too long, a workdir it cannot write.
+ *
+ * In these the call's stderr is its own, the wrapper printing nothing
+ * (MEASURED on both CI systems at ec3a1b6), so the whole of it is held:
+ * exactly one line, or two with the echo. A second line not beginning
+ * "cft_rebound: " is then caught too (VR7c's plant). Where the program or
+ * the shell prints first, only the lines beginning "cft_rebound: " are
+ * counted, and the program's own are held by what they say.
+ *
+ * "r unchanged" is every byte of struct reb_simulation and of its
+ * particles: not what its other pointers point at (the integrator's
+ * state, ODEs and the like), which the call does not write either.
+ *
+ * Three paths stay unheld, each right by reading (VR7c's finding 1): the
+ * software backend's cft_open() failing, and memory running out reading
+ * the record or for its values. Nothing reaches them but malloc failing. */
+enum fail_case { FC_MISSING, FC_ARTIFACT, FC_MIDRUN, FC_AFTER,
+                 FC_EMPTY, FC_SHORT, FC_LONG, FC_BADHEX, FC_VERBOSE,
+                 FC_NEGATIVE, FC_REFUSED, FC_LONGCMD, FC_NODIR,
+                 FC_CONTROL, FC_N };
 static const struct { const char *name, *what; } FAIL_CASES[FC_N] = {
     { "missing-program",  "a missing program: opt.program names no file" },
     { "artifact-refused", "an artifact refused at open: opt.artifact names no image" },
     { "mid-run",          "a program that stops mid-run: 16 steps asked, and the 13th underflows" },
     { "after-record",     "a program that writes its whole record and then exits 3" },
+    { "empty-record",     "a program that exits 0 and writes no record: an empty file" },
+    { "short-record",     "a program that exits 0 with a sample line of 9 words, where 2 bodies make 21" },
+    { "long-record",      "a program that exits 0 with a sample line of 27 words, a third body's, where 2 bodies make 21" },
+    { "bad-hex",          "a program that exits 0 with a whole record, one of whose words is not hex" },
+    { "verbose",          "the empty record with opt.verbose set: the command is echoed first" },
+    { "negative-steps",   "nsteps = -1, before anything runs" },
+    { "refused",          "a simulation the API refuses (r->additional_forces), before anything runs" },
+    { "long-command",     "a program path of 3,950 characters, too long for the command line" },
+    { "no-workdir",       "opt.workdir names a directory that does not exist" },
     { "control",          "the comparison's control: the mid-run problem for the 12 steps it runs" },
 };
 #define MIDRUN_STEPS  16
 #define CONTROL_STEPS 12
 #define KEPLER_STEPS  10
+#define LONG_PROGRAM  3950
+/* the bad-hex record's odd word, and the short record's length: kepler's
+ * 2 bodies make 3 words of label, 4 values, 6 a body and the 2 after the bar */
+#define BAD_WORD      "not-hex"
+#define SHORT_WORDS   9
+#define LONG_WORDS    27
+#define KEPLER_WORDS  (3 + 4 + 6 * 2 + 2)
+
+/* What the wrapper of the empty, short, bad-hex and verbose cases hands on
+ * as its record: written by the parent, read by the wrapper, kept by the
+ * call (it removes the record only on success) for the parent to read. */
+static const char *record_text(int c){
+    switch (c){
+        case FC_SHORT:
+            return "# cft-rebound ias15 record v1\n"
+                   "sample 1 10 0x1p-1 0x1.999999999999ap-5 0x1.999999999999ap-5 -0x1p-11 | 0x1p-1 0x0p+0\n";
+        case FC_LONG:   /* VR7c's line (scratchpad\vr7c\probe\longrec.txt): body 2's x and y 3 and 7 */
+            return "# cft-rebound ias15 record v1\n"
+                   "sample 1 10 0x1p-1 0x1.999999999999ap-5 0x1.999999999999ap-5 -0x1p-11"
+                   " 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0"
+                   " 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0"
+                   " 0x1.8p+1 0x1.cp+2 0x0p+0 0x0p+0 0x0p+0 0x0p+0 | 0x1p-1 0x0p+0\n"
+                   "# steps_done=10 iterations_max_exceeded=0 steps_rejected=0\n";
+        case FC_BADHEX:
+            return "# cft-rebound ias15 record v1\n"
+                   "sample 1 10 0x1p-1 0x1.999999999999ap-5 0x1.999999999999ap-5 -0x1p-11"
+                   " 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0"
+                   " " BAD_WORD " 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0 | 0x1p-1 0x0p+0\n"
+                   "# steps_done=10 iterations_max_exceeded=0 steps_rejected=0\n";
+        default:
+            return "";
+    }
+}
 
 static const char *build_dir_arg, *program_arg;   /* main()'s, handed on to a child */
 static char case_path[1100];   /* the case's missing program, absent image or wrapper */
@@ -753,7 +830,23 @@ static int failure_child(int c){
     switch (c){
         case FC_MISSING:  r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; break;
         case FC_ARTIFACT: r = build(kepler, 2, 0.05, 0.0, 2); opt.artifact = case_path; break;
-        case FC_AFTER:    r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; break;
+        case FC_AFTER:
+        case FC_EMPTY:
+        case FC_SHORT:
+        case FC_LONG:
+        case FC_BADHEX:   r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; break;
+        case FC_VERBOSE:  r = build(kepler, 2, 0.05, 0.0, 2); opt.program  = case_path; opt.verbose = 1; break;
+        case FC_NEGATIVE: r = build(kepler, 2, 0.05, 0.0, 2); steps = -1; break;
+        case FC_REFUSED:  r = build(kepler, 2, 0.05, 0.0, 2); r->additional_forces = nop_forces; break;
+        case FC_LONGCMD:{
+            static char longp[LONG_PROGRAM + 1];
+            size_t k = (size_t)snprintf(longp, sizeof longp, "%s/", work_dir);
+            while (k < LONG_PROGRAM) longp[k++] = 'a';
+            longp[k] = 0;
+            r = build(kepler, 2, 0.05, 0.0, 2); opt.program = longp;
+            break;
+        }
+        case FC_NODIR:    r = build(kepler, 2, 0.05, 0.0, 2); opt.workdir  = case_path; break;
         case FC_MIDRUN:   r = build_receding(); steps = MIDRUN_STEPS;  break;
         default:          r = build_receding(); steps = CONTROL_STEPS; break;
     }
@@ -875,6 +968,24 @@ static int write_exit3_wrapper(const char *wrap){
     return 0;
 }
 
+/* The record wrapper: no program, the API's arguments ignored, the file
+ * `text` handed on as the record, and an exit of 0. */
+static int write_record_wrapper(const char *wrap, const char *text){
+    char nat[1100];
+    FILE *f = fopen(wrap, "w");
+    if (!f) return 1;
+    native_path(nat, sizeof nat, text);
+#ifdef _WIN32
+    fprintf(f, "@echo off\ntype \"%s\"\nexit /b 0\n", nat);
+    fclose(f);
+#else
+    fprintf(f, "#!/bin/sh\ncat \"%s\"\nexit 0\n", nat);
+    fclose(f);
+    chmod(wrap, 0755);
+#endif
+    return 0;
+}
+
 /* The value after `key ` on its own line of text, or NULL; the rest of the
  * text follows it, so a caller that prints it takes the line (line_of). */
 static const char *field(const char *text, const char *key){
@@ -896,17 +1007,44 @@ static void case_failure(int c){
     const char *name = FAIL_CASES[c].name;
     const int pid = (int)GATE_PID();
     char outp[1100], errp[1100], how[200] = "", recp[1100], probp[1100], api[2048] = "", prog_line[2048] = "";
+    char echo[2048] = "", textp[1100] = "", want[1300] = "";
     char firstb[160];
     char *out, *err, *rtext;
     size_t olen = 0, elen = 0, rlen = 0;
-    int crashed, reported, n_lines = 0, n_api = 0, n_prog = 0, child = -1, rc = 0, ok = 1;
+    int crashed, reported, n_lines = 0, n_api = 0, n_prog = 0, n_echo = 0, echo_first = 0;
+    int child = -1, rc = 0, ok = 1;
     unsigned long compared = 0, differ = 0, steps_done = 0;
     const char *prog_path;
+    const int own = c >= FC_EMPTY && c <= FC_NODIR;      /* the call's own failure, not the program's */
+    const int wrapped = c >= FC_EMPTY && c <= FC_VERBOSE;  /* a record wrapper runs, exit 0 */
     long samples = 0;
     const char *tail = NULL;
 
     printf("\n%s, in a child\n", FAIL_CASES[c].what);
     case_path[0] = 0;
+    if (wrapped){
+        FILE *f;
+        snprintf(textp, sizeof textp, "%s/gate_subprocess_record_%d.txt", work_dir, pid);
+#ifdef _WIN32
+        snprintf(case_path, sizeof case_path, "%s/gate_subprocess_record_%d.cmd", work_dir, pid);
+#else
+        snprintf(case_path, sizeof case_path, "%s/gate_subprocess_record_%d.sh", work_dir, pid);
+#endif
+        f = fopen(textp, "w");
+        if (!f || fputs(record_text(c), f) < 0 || fclose(f) || write_record_wrapper(case_path, textp)){
+            printf("  FAIL %s: cannot write the wrapper %s or its record %s\n", name, case_path, textp);
+            failures++; return;
+        }
+        {   /* cmd.exe runs a wrapper by its native path */
+            char nat[1100];
+            native_path(nat, sizeof nat, case_path);
+            snprintf(case_path, sizeof case_path, "%s", nat);
+        }
+    }
+    /* a directory never made: were one left there, the call would write
+     * its problem and the case would FAIL by its line, by name */
+    if (c == FC_NODIR)
+        snprintf(case_path, sizeof case_path, "%s/gate_subprocess_nodir_%d", work_dir, pid);
     switch (c){
         case FC_MISSING:
             snprintf(case_path, sizeof case_path, "%s/gate_subprocess_absent_%d%s", work_dir, pid,
@@ -950,7 +1088,8 @@ static void case_failure(int c){
     out = slurp(outp, &olen);
     err = slurp(errp, &elen);
     remove(outp); remove(errp);
-    if (c == FC_AFTER) remove(case_path);
+    if (c == FC_AFTER || wrapped) remove(case_path);
+    if (wrapped) remove(textp);
 
     /* what the call printed, passed on whole, and its lines counted */
     if (err && elen){
@@ -966,6 +1105,9 @@ static void case_failure(int c){
             const char save = *e;
             *e = 0;
             if (!strncmp(p, "cft_rebound: ", 13)){ if (!n_api++) snprintf(api, sizeof api, "%s", p); }
+            else if (!strncmp(p, "cft_rebound runs: ", 18)){
+                if (!n_echo++){ snprintf(echo, sizeof echo, "%s", p); echo_first = !n_api; }
+            }
             else if (!strncmp(p, "ias15_cft: ", 11)){ if (!n_prog++) snprintf(prog_line, sizeof prog_line, "%s", p); }
             p = save ? e + 1 : e;
             if (save == '\r' && *p == '\n') p++;
@@ -983,8 +1125,9 @@ static void case_failure(int c){
     /* the record the call left behind (it removes it only on success), and
      * the problem file it removes on every path it returns by */
     if (child > 0){
-        snprintf(recp,  sizeof recp,  "%s/cft_rebound_%d.record",  work_dir, child);
-        snprintf(probp, sizeof probp, "%s/cft_rebound_%d.problem", work_dir, child);
+        const char *dir = c == FC_NODIR ? case_path : work_dir;
+        snprintf(recp,  sizeof recp,  "%s/cft_rebound_%d.record",  dir, child);
+        snprintf(probp, sizeof probp, "%s/cft_rebound_%d.problem", dir, child);
     }else recp[0] = probp[0] = 0;
     rtext = recp[0] ? slurp(recp, &rlen) : NULL;
     if (rtext){
@@ -1008,6 +1151,27 @@ static void case_failure(int c){
     }else if (!reported){
         printf("  FAIL %s: the child exited 0 and reported nothing\n", name);
         failures++; ok = 0;
+    }
+    /* the echo: one, first, naming the program, with opt.verbose set; none
+     * without it. Its own prefix, so a failure's one line is still one. */
+    if (c == FC_VERBOSE){
+        if (n_echo != 1 || !echo_first || !strstr(echo, case_path)){
+            printf("  FAIL %s: %d line(s) begin \"cft_rebound runs: \", where one must, first, naming\n"
+                   "       the program %s: \"%.300s\"\n", name, n_echo, case_path, echo);
+            failures++; ok = 0;
+        }
+    }else if (n_echo){
+        printf("  FAIL %s: the command echoed without opt.verbose: \"%.300s\"\n", name, echo);
+        failures++; ok = 0;
+    }
+    /* the call removes its problem file on every path it returns by */
+    if (reported && probp[0]){
+        FILE *pf = fopen(probp, "r");
+        if (pf){
+            fclose(pf);
+            printf("  FAIL %s: the call returned and left its problem file %s\n", name, probp);
+            failures++; ok = 0;
+        }
     }
     if (c == FC_CONTROL){
         if (reported){
@@ -1033,17 +1197,55 @@ static void case_failure(int c){
     }else{
         /* rc and r where the child reported them; its stderr and the
          * program's record whether or not it lived */
-        const int api_ok = n_api == 1 && strstr(api, prog_path) && strstr(api, " failed: it ")
-                        && recp[0] && strstr(api, recp);
+        int api_ok, exact = 1;
+        if (own){
+            /* the call's own failure: the line its path prints, in full
+             * where nothing in it varies but the paths */
+            switch (c){
+                case FC_EMPTY:
+                case FC_VERBOSE:  snprintf(want, sizeof want, "cft_rebound: no record in %s", recp); break;
+                case FC_SHORT:    snprintf(want, sizeof want, "cft_rebound: record has %d fields, expected %d",
+                                           SHORT_WORDS, KEPLER_WORDS); break;
+                case FC_LONG:     snprintf(want, sizeof want, "cft_rebound: record has %d fields, expected %d",
+                                           LONG_WORDS, KEPLER_WORDS); break;
+                case FC_BADHEX:   snprintf(want, sizeof want, "cft_rebound: cannot read \"%s\" from the record",
+                                           BAD_WORD); break;
+                case FC_NEGATIVE: snprintf(want, sizeof want, "cft_rebound: nsteps must not be negative"); break;
+                case FC_REFUSED:  snprintf(want, sizeof want, "cft_rebound: r->additional_forces is not supported");
+                                  exact = 0; break;
+                case FC_LONGCMD:  snprintf(want, sizeof want, "cft_rebound: the command line would not fit in ");
+                                  exact = 0; break;
+                default:          snprintf(want, sizeof want, "cft_rebound: cannot write %s", probp); break;
+            }
+            api_ok = n_api == 1 && recp[0]
+                  && (exact ? !strcmp(api, want) : !strncmp(api, want, strlen(want)));
+        }else
+            api_ok = n_api == 1 && strstr(api, prog_path) && strstr(api, " failed: it ")
+                  && recp[0] && strstr(api, recp);
         if (reported && rc == 0){ printf("  FAIL %s: the call returned 0\n", name); failures++; ok = 0; }
         if (reported && differ){
             printf("  FAIL %s: r changed in %lu of %lu bytes, the first %s; the header promises\n"
                    "       it untouched\n", name, differ, compared, line_of(out, "first", firstb, sizeof firstb));
             failures++; ok = 0;
         }
-        if (!api_ok){
+        if (!api_ok && own){
+            printf("  FAIL %s: %d stderr line(s) begin \"cft_rebound: \", where one must, %s\n"
+                   "       \"%s\": \"%.300s\"\n", name, n_api, exact ? "and be" : "beginning", want, api);
+            failures++; ok = 0;
+        }else if (!api_ok){
             printf("  FAIL %s: %d stderr line(s) begin \"cft_rebound: \", where one must, naming the\n"
                    "       program %s and the record %s: \"%.300s\"\n", name, n_api, prog_path, recp, api);
+            failures++; ok = 0;
+        }
+        if (own && n_prog){
+            printf("  FAIL %s: no program runs in this case, and \"%s\" was printed\n", name, prog_line);
+            failures++; ok = 0;
+        }
+        /* the call's own failure: its stderr is the call's alone, and the
+         * whole of it is held, not only the lines that begin "cft_rebound: " */
+        if (own && n_lines != (c == FC_VERBOSE ? 2 : 1)){
+            printf("  FAIL %s: %d stderr line(s) in all, where the call prints its one line%s and\n"
+                   "       nothing else\n", name, n_lines, c == FC_VERBOSE ? ", after its echo," : "");
             failures++; ok = 0;
         }
         switch (c){
@@ -1080,9 +1282,49 @@ static void case_failure(int c){
                 }
                 if (!strstr(api, "exited with status 3")){ printf("  FAIL %s: the line does not say the wrapper's status, 3\n", name); failures++; ok = 0; }
                 break;
+            case FC_EMPTY:
+            case FC_VERBOSE:
+                if (!rtext || rlen){
+                    printf("  FAIL %s: the record is %s, not the empty file the wrapper handed on\n",
+                           name, rtext ? "not empty" : "not there");
+                    failures++; ok = 0;
+                }
+                break;
+            case FC_SHORT:
+                if (samples != 1 || tail){
+                    printf("  FAIL %s: the record has %ld sample line(s) and %s trailer, not the one short\n"
+                           "       line and no trailer the wrapper handed on\n", name, samples, tail ? "a" : "no");
+                    failures++; ok = 0;
+                }
+                break;
+            case FC_LONG:
+            case FC_BADHEX:
+                if (samples != 1 || !tail || atol(tail + 13) != KEPLER_STEPS){
+                    printf("  FAIL %s: the record is not the one line and trailer the wrapper handed on\n", name);
+                    failures++; ok = 0;
+                }
+                break;
+            case FC_NEGATIVE:
+            case FC_REFUSED:
+            case FC_LONGCMD:
+            case FC_NODIR:
+                if (rtext){
+                    printf("  FAIL %s: the call returns before it runs anything, and left a record %s\n", name, recp);
+                    failures++; ok = 0;
+                }
+                break;
             default: break;
         }
-        if (ok){
+        if (ok && own){
+            const char *did = c == FC_EMPTY   ? "the wrapper exited 0 and handed on an empty record"
+                            : c == FC_SHORT   ? "the wrapper exited 0 and handed on one sample line, 9 words"
+                            : c == FC_LONG    ? "the wrapper exited 0 and handed on a whole record, 27 words a line"
+                            : c == FC_BADHEX  ? "the wrapper exited 0 and handed on a whole record, 21 words a line"
+                            : c == FC_VERBOSE ? "and the command echoed before it, on its own prefix"
+                            :                   "nothing ran, and no record or problem file is left";
+            printf("  ok   %s: no crash, rc %d, r unchanged in all %lu bytes, one cft_rebound: line,\n"
+                   "       \"%.150s%s\"; %s\n", name, rc, compared, api, strlen(api) > 150 ? "..." : "", did);
+        }else if (ok){
             const char *did = c == FC_MISSING  ? "the program never ran"
                             : c == FC_ARTIFACT ? "the program refused the image at open, by its path"
                             : c == FC_MIDRUN   ? "the program wrote its first sample and stopped on a raised flag, no trailer"
@@ -1106,6 +1348,9 @@ static void case_failures(void){
     const char *dev = getenv("CFT_REBOUND_ARTIFACT");
     printf("\nwhen the program fails: each way, in a child, so that a crash fails by name\n");
     for (int c = 0; c < FC_N; c++){
+        if (c == FC_EMPTY)
+            printf("\nwhen the call fails on its own: a record it cannot use after an exit of 0, and\n"
+                   "the returns before it runs the program; each in a child, the line its path prints\n");
         if (c == FC_ARTIFACT && dev && dev[0]){
             printf("\n%s\n  --   %s: not run in a run pointed at a device (CFT_REBOUND_ARTIFACT=%s):\n"
                    "       it names its own image in place of the device's; the software backend runs it\n",
