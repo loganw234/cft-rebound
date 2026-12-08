@@ -143,7 +143,7 @@ last() { tail -n "${2:-1}" "$1" 2>/dev/null | tr '\n' ' ' | cut -c1-"${3:-300}";
     # problem posed was the one meant (bit-identity is not validity).
     log "  $label: software ${sw}s, card ${card}s, ratio $(awk -v a="$sw" -v b="$card" 'BEGIN { printf "%.2f", (b > 0) ? a / b : 0 }'); $same; $(grep -oE 'mean_pc_iterations=[0-9.]+' "$T/time-card.txt" | head -n 1); routes $(routes "$T/time-card.txt")"
   }
-  log "wall clock, --engine program --arith fma (docs/HARDWARE.md's form), card vs software:"
+  log "wall clock, --engine program --arith fma (docs/history/HARDWARE.md's form), card vs software:"
   time_one "kepler N=2 fp64 200 steps"   --format fp64  --problem data/problems/kepler.txt --steps 200 --engine program --arith fma --max-iter 60
   time_one "kepler N=2 fp128 200 steps"  --format fp128 --problem data/problems/kepler.txt --steps 200 --engine program --arith fma --max-iter 60
   time_one "outer N=6 fp128 100 steps"   --format fp128 --problem data/problems/outer.txt  --steps 100 --engine program --arith fma --max-iter 60
