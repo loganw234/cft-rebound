@@ -5,8 +5,8 @@
 # hw/gpu/release_gate.sh - the GPU release gate (round 6, G2), run from the
 # Windows desktop, once per release candidate: on each GPU, `make HIP=1
 # check-gpu` in full, GPU_LEGS and GPU_SKIP cleared, as the recipe spells
-# it (check_wave's line with it), then the lead's seam script
-# (p1p2_seam.py), each built from bundles at the commit asked for; the logs
+# it (check_wave's line with it), then the seam script
+# (hw/gpu/p1p2_seam.py), each built from bundles at the commit asked for; the logs
 # collected; a summary for each host, and the gate's verdict from both
 # (hw/gpu/gate_summary.py). The host half is hw/gpu/gate_host.sh. What
 # docs/VALIDATION.md's entry 59 did by hand.
@@ -59,9 +59,9 @@
 # summary, and releases its bookings.
 #
 # Config: $GATE_DIR/config.sh sets FP256_BUNDLE, REBOUND_BUNDLE, MPMATH_TGZ
-# (local files, the pins' bundles and mpmath 1.3.0), SEAM (p1p2_seam.py),
-# PY (the desktop's Python), TIMESHEET (timesheet.py), RX_HOST (ssh's
-# name for nvidia-box), WIN_TEMP (the Windows temporary directory, which
+# (local files, the pins' bundles and mpmath 1.3.0), PY (the desktop's
+# Python), TIMESHEET (timesheet.py), RX_HOST (ssh's name for
+# nvidia-box), WIN_TEMP (the Windows temporary directory, which
 # go.sh spells out as TMP and TEMP) and, optionally, GATE_REPO (the
 # repository the summary reads check_gpu.py's legs from, at the commit),
 # URGENT_DIR (where each new FAIL line goes to the lead as an urgent while
@@ -69,7 +69,11 @@
 # the run on that host, one 'LEG|CITE|TEXT' a line (gate_summary.py
 # --known), copied into the run's directory at prepare. A known FAIL is
 # marked, never hidden, and its urgent is still sent, titled as known only
-# when every FAIL verdict in its log is a known one.
+# when every FAIL verdict in its log is a known one. The seam script is the
+# tree's, hw/gpu/p1p2_seam.py beside this script: a SEAM the config still
+# sets must be that file byte for byte, or prepare refuses. Its sha256 goes
+# into the run's src/SHA256SUMS and launcher.log, the host's README
+# (scripts_sha256) and the summary.
 
 set -u
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -133,6 +137,15 @@ cmd_prepare() {
     [ -f "$b/cft-rebound.bundle" ] || { echo "REFUSED: no bundles for $full (release_gate.sh bundles $full)"; exit 2; }
     case "$MODE" in gate|subset|control+gate|control+subset) ;; *) echo "REFUSED: mode $MODE"; exit 2;; esac
     case "$MODE" in *subset) [ -f "$PLAN" ] || { echo "REFUSED: a subset needs its plan"; exit 2; };; esac
+    # the seam script is the tree's, beside this one; a SEAM the config still
+    # sets must be that file byte for byte
+    local seam=$here/p1p2_seam.py seam_sha
+    [ -f "$seam" ] || { echo "REFUSED: no p1p2_seam.py beside this script: $seam"; exit 2; }
+    seam_sha=$(sha256sum < "$seam" | cut -c1-64)
+    if [ -n "${SEAM:-}" ] && [ "$(sha256sum < "$SEAM" 2>/dev/null | cut -c1-64)" != "$seam_sha" ]; then
+        echo "REFUSED: config.sh's SEAM ($SEAM) is not the tree's p1p2_seam.py byte for byte (sha256 $seam_sha): unset SEAM, or make it the tree's"
+        exit 2
+    fi
     local END
     END=$(date -d "$UNTIL" '+%F %H:%M %z') || exit 2
     RUN=$KIND-${full:0:7}-$(date +%m%d-%H%M)
@@ -165,7 +178,8 @@ cmd_prepare() {
     echo "reachable: $KIND at $(now)" >> "$RD/launcher.log"
     cp -f "$b"/cft-rebound.bundle "$b"/cft-fp256.bundle "$b"/rebound.bundle "$b"/mpmath-1.3.0-desktop.tgz "$RD/src/"
     cp -f "$here/gate_host.sh" "$here/gate_summary.py" "$here/release_gate.sh" "$RD/src/"
-    cp -f "$SEAM" "$RD/src/p1p2_seam.py"
+    cp -f "$seam" "$RD/src/p1p2_seam.py"
+    echo "seam: the tree's p1p2_seam.py, sha256 $seam_sha" >> "$RD/launcher.log"
     [ -n "$PLAN" ] && cp -f "$PLAN" "$RD/src/plan.txt"
     (cd "$RD/src" && sha256sum cft-rebound.bundle cft-fp256.bundle rebound.bundle mpmath-1.3.0-desktop.tgz \
         gate_host.sh gate_summary.py p1p2_seam.py > SHA256SUMS)
@@ -282,8 +296,9 @@ watch_fails() {   # each new FAIL line in the run's logs: an urgent to the lead 
 host_stop() {   # host_stop SCOPE WHY: the run's own session on its host stopped, by gate_host.sh stop's rule
     # (only the session the run recorded at its start, while it is still the
     # run's; anything else is reported, never signalled). Its lines, and
-    # plainly whether it stopped anything; exit 0 when it did, or found the
-    # session with nothing of it left.
+    # plainly whether it stopped anything; exit 0 when it did, or when
+    # nothing of the session was left (found with nothing left, or ended).
+    # One call: a failed one is next tried by the give-up stop at END+20.
     local out rc said
     case "$KIND" in
     wsl) out=$(WSL_T=150 wslx bash "$(mnt "$RD")/src/gate_host.sh" stop "$WSL_W" "$RUN" "$1" "$2" 2>&1); rc=$?;;
@@ -292,7 +307,7 @@ host_stop() {   # host_stop SCOPE WHY: the run's own session on its host stopped
          out=$(rssh "bash $RW/runs/$RUN/src/gate_host.sh stop $RW $RUN $1 '$said'" 150 2>&1); rc=$?;;
     esac
     case $rc in
-    0) said="the run's session was found and nothing of it was left to stop";;
+    0) said="nothing of the run's session was left to stop (found with nothing of it left, or ended: its stop line says which)";;
     1) said="the run's own processes were signalled, as listed";;
     124|137) said="the call to the host timed out: NOTHING is known to have been stopped";;
     *) said="NOTHING was signalled: the run's processes are NOT known to be stopped";;
@@ -363,11 +378,11 @@ cmd_run() {
         while kill -0 $p 2>/dev/null; do
             if [ $stopped = 0 ] && [ "$(date +%s)" -ge $stopat ]; then
                 stopped=1
-                echo "stop: the desktop's clock is at 10 minutes before the booking's end, $(now), and the run is still going: its own session stopped (gate_host.sh stop, scope run)" >> "$RD/launcher.log"
+                echo "stop: the desktop's clock is at 10 minutes before the booking's end, $(now), and the run is still going: its own session asked to stop, once (gate_host.sh stop, scope run; its rc below)" >> "$RD/launcher.log"
                 host_stop run "the desktop clock: 10 minutes before the booking ends" >> "$RD/launcher.log" 2>&1
             fi
             if [ "$(date +%s)" -gt $giveup ]; then
-                echo "gave up: wsl.exe had not returned 20 minutes after the booking's end, $(now): the run's whole session stopped (gate_host.sh stop, scope all), then wsl.exe killed here" >> "$RD/launcher.log"
+                echo "gave up: wsl.exe had not returned 20 minutes after the booking's end, $(now): the run's whole session asked to stop, once (gate_host.sh stop, scope all; its rc below), then wsl.exe killed here" >> "$RD/launcher.log"
                 host_stop all "the launcher gave up, 20 minutes after the booking ends" >> "$RD/launcher.log" 2>&1 \
                     || echo "  the run's session was NOT stopped: its processes in the VM are NOT known to be stopped" >> "$RD/launcher.log"
                 kill $p 2>/dev/null; taskkill //F //PID "$wp" > /dev/null 2>&1
@@ -410,7 +425,7 @@ cmd_run() {
                 watch_fails
                 case "$last" in "G2 DONE"*) break;; esac
                 if [ "$(date +%s)" -gt $giveup ]; then
-                    echo "gave up: no G2 DONE from nvidia-box 20 minutes after the booking's end, $(now) (last README line: $last): the run's whole session stopped (gate_host.sh stop, scope all)" >> "$RD/launcher.log"
+                    echo "gave up: no G2 DONE from nvidia-box 20 minutes after the booking's end, $(now) (last README line: $last): the run's whole session asked to stop, once (gate_host.sh stop, scope all; its rc below)" >> "$RD/launcher.log"
                     host_stop all "the launcher gave up, 20 minutes after the booking ends" >> "$RD/launcher.log" 2>&1 \
                         || echo "  the run's session was NOT stopped: its processes on nvidia-box are NOT known to be stopped" >> "$RD/launcher.log"
                     rc=4; break
