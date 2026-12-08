@@ -117,7 +117,98 @@
 #   6. Flags: a problem made to raise each of INVALID, DIVBYZERO, OVERFLOW
 #      and UNDERFLOW stops the port (rc 3) and stops this program (rc 3),
 #      naming the flag; and with --no-flag-abort both run on and report
-#      the same four flags.
+#      the same four flags. Then two test particles of A's ring at one
+#      position (round 6, G3): the port's gravity forms the test-test pair
+#      and discards it, this program never forms it, but both form every
+#      pair's energy term at sample 0, so both stop there, before any line,
+#      on the same flag - INVALID massless, DIVBYZERO of F's mass; with
+#      --no-flag-abort both run on, every sample line and counter the same,
+#      and the port's flags_seen also carries the DIVBYZERO and INVALID of
+#      the gravity pair it discards (0x3 against this program's 0x1), as the
+#      user documents state it.
+#   7. The refusals (round 6, G3; G3b): the program's die() calls, read
+#      from its source, each held by a case or listed unreachable with the
+#      reason. A case is a run that must end in one die's sentence: an
+#      argument it does not take (another format or arithmetic, --cs
+#      augmented, another adaptive mode, softening, a step floor, dt files,
+#      the program engine, any argument it does not know, a value out of
+#      range or that does not parse, an epsilon whose 5040 times overflows, a
+#      tolerance shift that is not exact), a problem file it cannot read or
+#      hold (a missing file, more bodies a system than WAVE_MAXN, a value
+#      that is not finite or does not parse, each malformed line, a body,
+#      system or N line its two passes would read apart, a line too long, a
+#      member it does not have), a --zonal-selftest-from file that is not the
+#      port's - each held to its exit status and its whole sentence on
+#      stderr, with nothing on stdout: nothing ran and no device was opened;
+#      and the flag stop, held to its whole sentence after the header and
+#      before any sample line. These are the sentences the user documents
+#      quote; the bounds are read from the headers that set them. THE DIE
+#      MAP (die_map()) then reads every die( call in src/wave/wave_main.cpp
+#      and the files it includes, and which builds compile it (WAVE_HIP: a
+#      GPU build; its absence: the twin), and holds that each is either held
+#      - a passing case's exit status and sentence are that die's and no
+#      other's - or listed in UNREACHABLE with the reason no input reaches
+#      it; one that is neither FAILs by name, as does a case whose sentence
+#      is no die's, a die listed unreachable that a case reaches, a listing
+#      that is no die's, and two dies with one sentence. It prints the count
+#      on the twin and on a GPU build, this build by its run and the other
+#      by the cases its run makes. At G3b: 57 die calls in wave_main.cpp and
+#      3 in wave_gpu.inc; the twin compiles 57, 52 held by its 66 cases and 5
+#      unreachable; a GPU build compiles 59, 51 held by its 65 cases and 8
+#      unreachable. Among them: a NUL byte or a Ctrl-Z (0x1A) in a problem
+#      file, a negative --member, and an --attempts-dir it cannot write -
+#      its .att, .sched and .key each a case - refused before the record's
+#      first line. THE ATTEMPTS FILES KEPT (att_kept()): a run that is
+#      refused, or stops on a flag before it writes its records, leaves
+#      every file in its --attempts-dir byte for byte as it was, and makes
+#      none; five scenarios, two of them VG3's, and an empty file there
+#      before, which stays.
+#   8. Malformed problem files (round 6, G3b): a corpus generated here at
+#      check time (malformed_cases(); --malformed-out DIR writes it), each
+#      file run through this program and through the port, `ias15_cft
+#      --format fp64 --arith fma` (fp128 or fp256 where a file says), and
+#      held in each to its outcome - its exit status and whole sentence with
+#      nothing on stdout, or a whole run of its sample lines with nothing on
+#      stderr - and every run to having ended without a signal (a negative
+#      exit status on POSIX, an exception's NTSTATUS such as 0xC0000005 on
+#      Windows). The two programs read a problem file through the same
+#      function and refuse it in the same words: each file's sentence is
+#      one, held in both, but where the port's format is not binary64. 118
+#      files at G3b, 236 runs. A value that does not parse is refused at
+#      every format with its field and file named, and one not finite in the
+#      program's format with that format named; the port had said only
+#      "cannot parse '1x': invalid argument", and run a value not finite
+#      until its first flag (VG3, MEASURED). Every value field has a file,
+#      a position and a velocity at their first and last coordinates. Wave
+#      holds binary64: a value binary64 cannot hold that binary128 and
+#      binary256 can (0x1p+2000, 0x1.fffffffffffff8p+1023) it refuses, and
+#      the port runs at those formats, held so by name. THE PORT READER'S
+#      DIE MAP (port_die_map()) then reads every die( call in the port's
+#      read_problem() and every function of src/ias15_cft.c it calls,
+#      transitively, and holds that each is held by a file that passed -
+#      the port's exit status 3 and its sentence that die's and no other's -
+#      or listed in PORT_UNREACHABLE with the reason; one that is neither
+#      FAILs by name, as part 7's map does for this program. It prints each
+#      die with the files that hold it, and each file whose two outcomes
+#      differ with the format and the reason. At G3b: 33 die calls in eight
+#      functions, 27 held and 6 unreachable; 5 files differ, all at fp128 or
+#      fp256. A NUL or a Ctrl-Z (0x1A) is refused from a scan of the
+#      file's bytes, alike on every host (on ubuntu-24.04, CI 47973242553
+#      at 11e0756, READ from its log): Windows' text mode had ended a file
+#      at a Ctrl-Z, so a body line after one was dropped without a word
+#      there (VG3, MEASURED); three files hold it, LF and CR LF, and a
+#      Ctrl-Z as the last byte. Two outcomes depend on the host's line
+#      ends, and are
+#      held by platform: a nameless system line and a 2047-character line,
+#      each with CR LF line ends, run on Windows, whose text mode reads CR
+#      LF as LF, and are refused elsewhere. Both run on Windows (MEASURED).
+#      On Linux both are refused in both programs, on ubuntu-24.04: the
+#      nameless system line by CI 47904546472 at 30a01ca, and the
+#      2047-character line, as longer than 2047 characters, by CI
+#      47950600712 at 5d715d2 (each READ from its log). At b8e8653 the
+#      port died on four of these files (a name line with no name, in an
+#      ensemble and alone; a body line with no name; 'body' alone) and this
+#      program on one (VG3's).
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
 # every record also against the host twin's, line for line. First, before
 # anything runs on it, `wave --device gpu --device-info` names the device
@@ -209,6 +300,27 @@ def massive_test_particles(src, dst, n_active, mass):
         elif t[:1] == ["body"]:
             if k >= n_active:
                 t[2] = float(mass).hex()
+                l = " ".join(t)
+            k += 1
+        out.append(l)
+    write(dst, "\n".join(out) + "\n")
+
+
+def coincident_test_particles(src, dst, n_active):
+    """src with system 0's second test particle (body n_active + 1) given the
+    first's (body n_active) position and velocity, its name and mass kept:
+    two test particles at one position, at the start and, in one field, at
+    every step after it."""
+    out, sysidx, k, first = [], -1, 0, None
+    for l in open(src).read().splitlines():
+        t = l.split()
+        if t[:1] == ["system"]:
+            sysidx, k = sysidx + 1, 0
+        elif t[:1] == ["body"]:
+            if sysidx == 0 and k == n_active:
+                first = t[3:9]
+            elif sysidx == 0 and k == n_active + 1:
+                t[3:9] = first
                 l = " ".join(t)
             k += 1
         out.append(l)
@@ -1063,6 +1175,1015 @@ def coverage(tag, text, clean, measured, left_out):
 
 
 # ---- the gate ---------------------------------------------------------------------
+def coincident(work, ring, heavy, cft, wave, dev):
+    """Part 6's last case: two test particles of A's ring (`ring`, and F's
+    `heavy`) at one position, through the port and this program (main()'s
+    comment above the call says why)."""
+    same = os.path.join(work, "ring_coincident.txt")
+    coincident_test_particles(ring, same, 7)
+    samem = os.path.join(work, "ring_coincident_massive.txt")
+    coincident_test_particles(heavy, samem, 7)
+    a = ["--dt", "600", "--steps", "4", "--sample", "2", "--quiet"]
+    port = [cft, "--format", "fp64", "--arith", "fma", "--engine", "loop"]
+    for what, prob, fname, bit in (("massless", same, "INVALID", 1), ("of mass 2^-20", samem, "DIVBYZERO", 2)):
+        r1, o1, e1 = run(port + ["--problem", prob] + a)
+        r2, o2, e2 = run([wave] + dev + ["--problem", prob] + a)
+        m1 = re.search(r"raised 0x([0-9a-f]+)", e1)
+        stop = "system 0 (w00000) stopped: div raised %s (0x%02x) in the energy" % (fname, bit)
+        verdict(r1 == 3 and r2 == 3 and m1 is not None and int(m1.group(1), 16) & 0xf == bit and stop in e2 and
+                not sample_lines(o1) and not sample_lines(o2),
+                "two test particles at one position, %s (wave 0's bodies 7 and 8): both stop at sample 0, before any "
+                "line, on %s: the port rc %d, \"%s\"; this program rc %d, \"%s\"" % (
+                    what, fname, r1, m1.group(0) if m1 else e1.strip()[-80:], r2,
+                    re.sub(r"; every flag.*", "", e2.strip())[:200]))
+    r1, o1, e1 = run(port + ["--no-flag-abort", "--problem", same] + a)
+    r2, o2, e2 = run([wave] + dev + ["--no-flag-abort", "--problem", same] + a)
+    f1 = re.search(r"flags_seen=0x([0-9a-f]+)", o1)
+    f2 = re.search(r"flags_raised=0x([0-9a-f]+)", o2)
+    c1 = {s: {k: c.get(k) for k in COUNTERS} for s, c in trailers(o1)[0].items()}
+    c2 = {s: {k: c.get(k) for k in COUNTERS} for s, c in trailers(o2)[0].items()}
+    n = len(sample_lines(o1))
+    verdict(r1 == 0 and r2 == 0 and n == 3 * 3 and sample_lines(o1) == sample_lines(o2) and len(c1) == 3 and c1 == c2
+            and f1 is not None and f2 is not None and int(f1.group(1), 16) & 0xf == 0x3 and int(f2.group(1), 16) == 0x1,
+            "two massless test particles at one position with --no-flag-abort: both run on, %d of %d sample lines and "
+            "%d members' counters the same; the flag words differ as stated: the port's flags_seen=0x%s (the gravity "
+            "pair it discards adds DIVBYZERO and INVALID), this program's flags_raised=0x%s (the energy's INVALID)"
+            % (sum(1 for x, y in zip(sample_lines(o1), sample_lines(o2)) if x == y), n, len(c1),
+               f1.group(1) if f1 else "?", f2.group(1) if f2 else "?"))
+
+
+def define(path, name):
+    """A #define's integer, read from the header that sets it (never typed
+    here): a test that breaks when the definition moves is working."""
+    m = re.search(r"^#\s*define\s+%s\s+(\d+)" % name, open(os.path.join(root, path)).read(), re.M)
+    if not m:
+        raise SystemExit("check_wave: no #define %s in %s" % (name, path))
+    return int(m.group(1))
+
+
+MISSING = object()        # a case's file that must not exist
+TWIN_ONLY = ("--device gpu on a host build",)   # part 7's cases a GPU build does not run
+
+
+def refusals(work, wave, dev, gpu):
+    """PART 7 (round 6, G3; G3b): the cases, each a run that must end in one
+    die()'s sentence, held to its exit status and its whole sentence on
+    stderr with nothing on stdout - so nothing ran and no device was opened
+    - and the flag stop, after the header; then the die map (die_map()),
+    every die( call in the source held by a passing case or listed
+    unreachable. These are the sentences the user documents quote. The
+    bounds are read from the headers that set them: WAVE_MAXN
+    (src/wave/wave_hd.h) and the body cap (include/cft_rebound_limits.h)."""
+    maxn = define("src/wave/wave_hd.h", "WAVE_MAXN")
+    cap = define("include/cft_rebound_limits.h", "CFT_REBOUND_MAX_BODIES")
+    one = "G 0x1p+0\nbody a 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n" \
+          "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n"
+    two = one.split("\n", 1)[1]                         # the two body lines
+    ba, bb = two.split("\n")[0] + "\n", two.split("\n")[1] + "\n"
+    ens = "G 0x1p+0\nN 2\nsystem s0\n%ssystem s1\n%s" % (two, two)
+    zl = "zonal 0 0x1p+0 0x1p-10 0x1p-12"
+    many = lambda n: "G 0x1p+0\n" + "".join("body p%d 0x1p+0 0x1p+%d 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n" % (i, i % 900)
+                                           for i in range(n))
+    # the problem-word refusal's rule (src/wave/wave_main.cpp, problem_word())
+    word = ("; a body, system or N line starts at its first character with the word and a space, and a system with no "
+            "name is 'system' alone on its line")
+    # (what, the problem file's text (None: no --problem; MISSING: a path with
+    # no file), more arguments ("{P}" among them: the file goes there, not
+    # after --problem), rc, the sentence; {P} is the file's path)
+    cases = [
+        ("--format fp128", one, ["--format", "fp128"], 3, "--format fp128: the wave kernel is the hardware's binary64 only "
+         "(fp64); binary128 and binary256 need a divide and a square root inside a kernel, which this release does not "
+         "have"),
+        ("--arith rebound", one, ["--arith", "rebound"], 3,
+         "--arith rebound: the wave kernel is the port's FMA form only (--arith fma)"),
+        ("--cs augmented", one, ["--cs", "augmented"], 3,
+         "--cs augmented: the wave kernel carries Kahan's add_cs only (--cs kahan)"),
+        ("--adaptive-mode 1", one, ["--adaptive-mode", "1"], 3, "--adaptive-mode 1: the wave kernel is PRS23 only (2)"),
+        ("--softening", one, ["--softening", "0x1p-10"], 3, "--softening: not built in the wave kernel"),
+        ("--min-dt", one, ["--min-dt", "0x1p-10"], 3, "--min-dt: not built in the wave kernel"),
+        ("--dt-file", one, ["--dt-file", "x"], 3, "--dt-file: not built in the wave kernel"),
+        ("--engine", one, ["--engine", "program"], 3, "--engine: not built in the wave kernel"),
+        ("an argument it does not have", one, ["--trace-pc", "1"], 3, "unknown argument --trace-pc"),
+        ("--device cpu", one, ["--device", "cpu"], 3, "--device cpu: host or gpu"),
+        ("--sample 0", one, ["--sample", "0"], 3, "--steps 1000 --sample 0"),
+        ("--steps -1", one, ["--steps", "-1"], 3, "--steps -1 --sample 100"),
+        ("--max-iter 0", one, ["--max-iter", "0"], 3, "--max-iter 0"),
+        ("--pc-tol-shift -1", one, ["--pc-tol-shift", "-1"], 3, "--pc-tol-shift -1: negative"),
+        ("--dt 1e", one, ["--dt", "1e"], 3, "cannot parse --dt '1e'"),
+        ("--epsilon x", one, ["--epsilon", "x"], 3, "cannot parse --epsilon 'x'"),
+        ("no --problem", None, [], 2, "usage: wave --problem FILE [--dt DT] [--epsilon EPS] [--steps N] [--sample K] "
+         "[--member K] [--device host|gpu]"),
+        ("%d bodies a system" % (maxn + 1), many(maxn + 1), [], 3, "N = %d bodies per system: this program's systems hold "
+         "at most %d (WAVE_MAXN, one workgroup)" % (maxn + 1, maxn)),
+        ("%d bodies a system" % (cap + 1), many(cap + 1), [], 3, "N = %d bodies per system is outside 1..%d; memory and "
+         "time here grow as E*N^2 (README, \"Scope\")" % (cap + 1, cap)),
+        ("a mass of inf", one.replace("body a 0x1p+0", "body a inf"), [], 3,
+         "'inf' (a body's mass in {P}) is not finite in binary64"),
+        ("a position that does not parse", one.replace("body b 0x1p-10 0x1p+0", "body b 0x1p-10 zz"), [], 3,
+         "cannot parse 'zz' (a body's position in {P})"),
+        ("a short G line", one.replace("G 0x1p+0", "G"), [], 3, "a short G line in {P}: it is 'G value'"),
+        ("no G line", two, [], 3, "no G line in {P}"),
+        ("an unknown line", one + "foo 1\n", [], 3, "unknown line 'foo' in {P}"),
+        ("a short body line", "G 0x1p+0\nbody a 0x1p+0 0x0p+0\n", [], 3, "short body line"),
+        ("an ensemble without N", "G 0x1p+0\nsystem s0\n%ssystem s1\n%s" % (two, two), [], 3,
+         "an ensemble file needs an N line (bodies per system)"),
+        ("an E line of 3 for 2 systems", ens.replace("N 2\n", "N 2\nE 3\n"), [], 3, "E line disagrees with the system count"),
+        ("systems of 1 and 3 bodies", "G 0x1p+0\nN 2\nsystem s0\n%ssystem s1\n%s%s" % (
+            two.split("\n")[0] + "\n", two, two.split("\n")[0] + "\n"), [], 3, "system 0 has 1 bodies, not 2"),
+        ("a body before the first system line", "G 0x1p+0\nN 2\n%ssystem s0\nsystem s1\n%s" % (two, two), [], 3,
+         "body line before the first system line in {P}"),
+        ("two active lines", one + "active 1\nactive 1\n", [], 3, "a second active line in {P}: a problem has one N_active"),
+        ("active of two fields", one + "active 1 2\n", [], 3, "'active 1 2' in {P}: the line is 'active n', one field"),
+        ("active 0", one + "active 0\n", [], 3, "'active 0' in {P}: it takes the count of massive bodies a system, 1 to N = 2"),
+        ("two zonal lines", one + zl + "\n" + zl + "\n", [], 3, "a second zonal line in {P}: a problem has one oblate body, "
+         "and the first zonal line named body 0"),
+        ("a zonal line of five fields", one + zl + " x\n", [], 3,
+         "a zonal line in {P} with a fifth field 'x': it is 'zonal k R J2 J4'"),
+        ("a short zonal line", one + "zonal 0 0x1p+0\n", [], 3, "a short zonal line in {P}: it is 'zonal k R J2 J4'"),
+        ("zonal on body 5 of 2", one + zl.replace("zonal 0", "zonal 5") + "\n", [], 3,
+         "'zonal 5' in {P}: k is a body of each system, 0 to 1"),
+        ("zonal on a test particle", one + "active 1\n" + zl.replace("zonal 0", "zonal 1") + "\n", [], 3,
+         "the zonal line's body 1 is a test particle (active 1): J2 and J4 belong to one of the first N_active bodies, "
+         "which act on the others"),
+        ("--member 5 of 2 systems", ens, ["--member", "5"], 3, "--member 5, but {P} has 2 system(s)"),
+        # round 6, G3b: VG3's reachable refusals, and the lines the two passes
+        # of read_problem() must read alike (a crash here at b8e8653)
+        ("3 body lines for 2 systems of 2", ens[:-len(bb)], [], 3, "3 body lines for 2 system(s) of 2 bodies in {P}"),
+        ("--member 0 of systems of 3 and 1 bodies", "G 0x1p+0\nN 2\nsystem s0\n%s%ssystem s1\n%s" % (two, bb, ba),
+         ["--member", "0"], 3, "too many body lines"),
+        ("--member 0 of a file with no system lines", one, ["--member", "0"], 3, "read 0 bodies, expected 2"),
+        ("--epsilon 1e306", one, ["--epsilon", "1e306"], 3,
+         "--epsilon 1e306: epsilon*5040 raised OVERFLOW (pass --no-flag-abort to continue anyway)"),
+        ("--pc-tol-shift 1000", one, ["--pc-tol-shift", "1000"], 3,
+         "--pc-tol-shift 1000: the corrector's tolerance, 1e-16 scaled by 2^-1000, would not be exact in binary64"),
+        ("--dt 0xg", one, ["--dt", "0xg"], 3, "cannot parse --dt '0xg' as a hex float"),
+        ("a name line with no name", one + "name\n", [], 3, "a short name line in {P}: it is 'name NAME'"),
+        ("--steps abc (atol's 0 until G3b)", one, ["--steps", "abc"], 3,
+         "--steps 'abc': it takes a whole number (a C long)"),
+        ("--member 1x (atoi's 1 until G3b)", ens, ["--member", "1x"], 3,
+         "--member '1x': it takes a whole number from 0 (a C int)"),
+        ("--member -1 (the whole file until G3b; the port's still is)", ens, ["--member", "-1"], 3,
+         "--member '-1': it takes a whole number from 0 (a C int)"),
+        ("a NUL byte in a comment line", one + "# x\0y\n", [], 3,
+         "line 5 of {P} has a NUL byte, character 4: a problem file is text"),
+        ("a Ctrl-Z byte (0x1A) in a comment line (where Windows' text mode had ended the file, until G3b)",
+         one + "# x\x1ay\n", [], 3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"),
+        ("--attempts-dir that is not there (the record and then perror's words, rc 2, until G3b)", one,
+         ["--attempts-dir", "{A}"], 2, "--attempts-dir {A}: member0.att: No such file or directory"),
+        ("--attempts-dir whose member0.key is a directory (a .key that did not open was skipped until G3b)", one,
+         ["--attempts-dir", "{K}"], 2, "--attempts-dir {K}: member0.key: {KWHY}"),
+        ("--attempts-dir whose member0.sched is a directory", one, ["--attempts-dir", "{S}"], 2,
+         "--attempts-dir {S}: member0.sched: {KWHY}"),
+        ("'N 2x'", ens.replace("N 2\n", "N 2x\n"), [], 3,
+         "line 3 of {P}: 'N 2x' does not give N, the bodies a system, as a whole number"),
+        ("a problem file that is not there", MISSING, [], 2, "--problem {P}: No such file or directory"),
+        ("VG3's file: a second system line 'system<TAB>s1', its body lines after a space",
+         ens.replace("system s1\n" + two, "system\ts1\n " + ba + " " + bb), [], 3,
+         "line 7 of {P}: 'system' has a tab after it" + word),
+        ("a body line after a space", one.replace("body b", " body b"), [], 3,
+         "line 4 of {P}: 'body' comes after a space, a tab or a carriage return" + word),
+        ("a nameless system line with a carriage return (a CR LF file as Linux reads it)",
+         ens.replace("system s1\n", "system\r\r\n"), [], 3, "line 7 of {P}: 'system' has a carriage return after it" + word),
+        ("'N' alone", ens.replace("N 2\n", "N\n"), [], 3, "line 3 of {P}: 'N' is alone on its line" + word),
+        ("'body' with no line end", one + "body", [], 3, "line 5 of {P}: 'body' ends the line, with no line end after it" + word),
+        ("a line of 3000 characters", one.replace("0x1p+0 0x0p+0\n", "0x1p+0 0x0p+0 %s\n" % ("x" * 2900)), [], 3,
+         "line 4 of {P} is longer than 2047 characters"),
+        ("--zonal-selftest-from a file that is not there", MISSING, ["--zonal-selftest-from", "{P}"], 2,
+         "--zonal-selftest-from {P}: No such file or directory"),
+        ("--zonal-selftest-from a file of no selftest", "", ["--zonal-selftest-from", "{P}"], 3,
+         "--zonal-selftest-from {P}: not ias15_cft --zonal-selftest's fp64 output (E=0 N=0 k=-1 active=-1, 0 bodies)"),
+        ("--zonal-selftest-from a body of a third system", "zst body 2 0 0 0 0 0\n", ["--zonal-selftest-from", "{P}"], 3,
+         "--zonal-selftest-from: body 2 0 is outside 2 systems of 8"),
+    ]
+    cases.append(("--device gpu on a host build", one, ["--device", "gpu"], 3,
+                  "--device gpu: this build has no GPU (make HIP=1 wave)"))
+    # the attempts directories: {A} is not there; {K} is, with member0.key
+    # a directory, so the .key is the file that does not open, and {S} with
+    # member0.sched one; {KWHY} is what this host's C library says when one
+    # opens a directory to write
+    att_none, att_key = os.path.join(work, "att_none"), os.path.join(work, "att_key")
+    att_sched = os.path.join(work, "att_sched")
+    if os.path.isdir(att_none):
+        shutil.rmtree(att_none)
+    os.makedirs(os.path.join(att_key, "member0.key"), exist_ok=True)
+    os.makedirs(os.path.join(att_sched, "member0.sched"), exist_ok=True)
+    try:
+        open(os.path.join(att_key, "member0.key"), "w").close()
+        kwhy = "(this host opened a directory to write)"
+    except OSError as e:
+        kwhy = e.strerror
+    sub = lambda s: s.replace("{A}", att_none).replace("{K}", att_key).replace("{S}", att_sched).replace("{KWHY}", kwhy)
+    held = []                    # (what, rc, sentence, passed; None: not run on this build): the die map's evidence
+    for n, (what, text, more, want_rc, sentence) in enumerate(cases):
+        if gpu and what in TWIN_ONLY:
+            held.append((what, want_rc, sub(sentence), None))
+            continue
+        args = list(dev)
+        more = [sub(m) for m in more]
+        sentence = sub(sentence)
+        if text is not None:
+            prob = os.path.join(work, "refuse_%02d.txt" % n)
+            if text is MISSING:
+                if os.path.exists(prob):
+                    os.remove(prob)
+            else:
+                write(prob, ("name refuse_%02d\n%s" % (n, text)) if "{P}" not in more else text)
+            if "{P}" in more:
+                more[more.index("{P}")] = prob
+            else:
+                args += ["--problem", prob]
+            sentence = sentence.replace("{P}", prob)
+        rc, out, err = run([wave] + args + more)
+        got = err.strip()
+        ok = rc == want_rc and got == "wave: " + sentence and out == ""
+        held.append((what, want_rc, sentence, ok))
+        verdict(ok, "refused, %s: rc %d, \"%s\"%s" % (what, rc, got[:300], "" if ok else
+                                                     "; WANTED rc %d, \"wave: %s\", and nothing on stdout (%d bytes)"
+                                                     % (want_rc, sentence[:200], len(out))))
+    # the flag stop: not a refusal - the header is written first - but a
+    # die() all the same: held to its whole sentence, with the header on
+    # stdout and no sample line (part 6 holds the flags; this, the words)
+    prob = os.path.join(work, "refuse_stop.txt")
+    write(prob, "name refuse_stop\nG 0x1p+0\nbody a 0x1p+0 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n"
+                "body b 0x1p+0 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n")
+    sentence = ("system 0 (refuse_stop) stopped: div raised DIVBYZERO (0x02) in the energy; every flag this system "
+                "raised: DIVBYZERO. This workload can only raise inexact; invalid, divide-by-zero, overflow or underflow "
+                "means the integration or the port is wrong (pass --no-flag-abort to continue anyway)")
+    rc, out, err = run([wave] + dev + ["--problem", prob, "--steps", "2", "--sample", "1"])
+    got = err.strip()
+    ok = rc == 3 and got == "wave: " + sentence and not sample_lines(out) and out.startswith("# cft-rebound ias15 record v1\n")
+    held.append(("the flag stop (two bodies at one position)", 3, sentence, ok))
+    verdict(ok, "the flag stop, two bodies at one position: rc %d, \"%s\"; %d header line(s) on stdout and %d sample "
+            "line(s)%s" % (rc, got[:300], sum(1 for l in out.splitlines() if l.startswith("#")), len(sample_lines(out)),
+                           "" if ok else "; WANTED rc 3, \"wave: %s\", the header and no sample line" % sentence[:200]))
+    att_kept(work, wave, dev, prob, sentence, ens, kwhy)
+    die_map(held, gpu)
+
+
+def att_kept(work, wave, dev, stop, stop_sentence, ens, kwhy):
+    """PART 7 (round 6, G3b): an attempts directory's files, kept. A run
+    that is refused, or that stops before it writes its records, leaves every
+    file there byte for byte as it was, and makes none. Each scenario starts
+    from a whole run's files (or from none), runs again into the same
+    directory, and holds the listing and every file's bytes. 667ea81 opened
+    each file to write before the run, which emptied a previous run's files
+    when the run then stopped on a flag, and emptied member0.att when
+    member0.sched was a directory (VG3, MEASURED); and it made the files it
+    checked, empty, when the run was refused."""
+    ensp = os.path.join(work, "keep_ens.txt")
+    write(ensp, "name keep_ens\n" + ens)
+    steps = ["--steps", "2", "--sample", "1"]
+
+    def snap(d):
+        return {f: (open(os.path.join(d, f), "rb").read() if os.path.isfile(os.path.join(d, f)) else "a directory")
+                for f in sorted(os.listdir(d))}
+
+    scenarios = (
+        ("a run that stops on a flag, after a whole run's files (VG3's)",
+         ["--problem", stop, "--no-flag-abort"], None, ["--problem", stop], 3, stop_sentence),
+        ("member0.sched a directory, after a whole run's files (VG3's)",
+         ["--problem", ensp], "member0.sched", ["--problem", ensp], 2, "--attempts-dir {D}: member0.sched: " + kwhy),
+        ("member1.key a directory, after a whole run's files",
+         ["--problem", ensp], "member1.key", ["--problem", ensp], 2, "--attempts-dir {D}: member1.key: " + kwhy),
+        ("member0.key a directory and no other file: none made",
+         None, "member0.key", ["--problem", ensp], 2, "--attempts-dir {D}: member0.key: " + kwhy),
+        # VG3's mutant W9 took an empty file for one the check had made,
+        # and removed it: a file that was there stays, empty or not
+        ("an empty member0.att there before, and a run that stops on a flag",
+         None, None, ["--problem", stop], 3, stop_sentence, "member0.att"))
+    for n, (what, first, dirname, again, want_rc, sentence, *empty) in enumerate(scenarios):
+        d = os.path.join(work, "att_kept_%d" % n)
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        os.makedirs(d)
+        setup = ""
+        if first is not None:
+            rc0, out0, err0 = run([wave] + dev + first + steps + ["--attempts-dir", d, "--quiet"])
+            made = snap(d)
+            if rc0 != 0 or not made or not all(made.values()):
+                setup = "; the first run did not leave its files: rc %d, %s" % (rc0, sorted(made))
+        if dirname is not None:
+            if os.path.isfile(os.path.join(d, dirname)):
+                os.remove(os.path.join(d, dirname))
+            os.makedirs(os.path.join(d, dirname))
+        for f in empty:
+            open(os.path.join(d, f), "wb").close()
+        before = snap(d)
+        rc, out, err = run([wave] + dev + again + steps + ["--attempts-dir", d])
+        after = snap(d)
+        got = err.strip()
+        want = "wave: " + sentence.replace("{D}", d)
+        changed = ["%s: %s" % (f, "made" if f not in before else "gone" if f not in after else
+                               "%d bytes, was %d" % (len(after[f]), len(before[f])) if isinstance(after[f], bytes)
+                               and isinstance(before[f], bytes) else "changed")
+                   for f in sorted(set(before) | set(after)) if before.get(f) != after.get(f)]
+        ok = not setup and rc == want_rc and got == want and not changed
+        verdict(ok, "the attempts files kept, %s: rc %d, \"%s\"; %d file(s) there, each its bytes as before, none made%s"
+                % (what, rc, got[:160], len(before), "" if ok else "; NOT SO: %s%s%s" % (
+                    ", ".join(changed) or "the files kept", setup,
+                    "" if rc == want_rc and got == want else "; WANTED rc %d, \"%s\"" % (want_rc, want[:160]))))
+
+
+# The die() calls no input reaches, each with the reason: the die map's
+# listing (round 6, G3b). Keyed by the call's format string, as the source
+# writes it. A die compiled only in a GPU build is listed here too.
+UNREACHABLE = {
+    "constant %s[%d]: cannot parse %s":
+        "the constants are compiled in (src/ias15_constants.h) and every one parses; part 2 holds them to the port's",
+    "constant %s[%d]: hex form %s and decimal form %s round to different binary64 bits":
+        "the constants are compiled in, and their two forms agree; part 2 holds them to the port's",
+    "the constants raised %s":
+        "1/n of small whole n and 1/0.25 raise no flag but inexact; no argument or file reaches them",
+    "system line %ld of %s is past the %ld the first pass counted: the two passes disagree":
+        "the bound on the system names: both passes read the same lines, held in memory, through problem_word(), so "
+        "the second meets exactly the system lines the first counted (G3b's control removes that and shows it fire)",
+    "the last system has %ld bodies, not %d":
+        "the first pass holds the body lines to E*N, a body line before the first system line is refused, and each "
+        "system but the last is held to N at the next system line, so the last holds N",
+    "%s: %s":
+        "a GPU build's HIP runtime call that fails (HIPCHECK, src/wave/wave_gpu.inc): a lost or busy device, memory the "
+        "GPU does not have; no argument or file reaches it",
+    "--device gpu: no GPU is visible":
+        "a GPU build on a host that shows it no GPU; check_wave's GPU line runs only after its probe opened one",
+    "system %zu made %d step attempts in a launch of %d":
+        "a GPU build's check that the kernel stopped each system's attempts at the launch's count, which it does "
+        "(src/wave/wave_gpu.inc)",
+}
+
+
+# THE MALFORMED CORPUS (round 6, G3b, part 8): problem files a reader can
+# get wrong, each run through this program and the port. Each file is
+# generated here at check time, so no corpus file is committed;
+# `--malformed-out DIR` writes them for a person to read. Each case:
+# (what, the file's text, or MISSING for a path with no file; more
+# arguments; the outcome, which is the same for both programs unless a
+# pair (this program's, the port's) is given). An outcome is (rc, the
+# sentence after the program's "NAME: ", {P} for the path) or ("run", the
+# sample lines a whole run writes).
+M_BA = "body a 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0 0x0p+0\n"
+M_BB = "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0 0x0p+0\n"
+M_ONE = "name one\nG 0x1p+0\n" + M_BA + M_BB
+M_ENS = "name ens\nG 0x1p+0\nN 2\nsystem s0\n" + M_BA + M_BB + "system s1\n" + M_BA + M_BB
+M_ENSE = "name ens\nG 0x1p+0\nN 2\nE 2\nsystem s0\n" + M_BA + M_BB + "system s1\n" + M_BA + M_BB
+M_ZL = "zonal 0 0x1p+0 0x1p-10 0x1p-12\n"
+M_ONEZ = M_ONE + "active 2\n" + M_ZL
+M_RULE = ("; a body, system or N line starts at its first character with the word and a space, and a system with no "
+          "name is 'system' alone on its line")
+M_SCOPE = "; memory and time here grow as E*N^2 (README, \"Scope\")"
+
+
+def m_sub(text, old, new, last=False):
+    """replace one occurrence (the first, or the last), which must be there:
+    a case whose edit does not land is no case"""
+    if old not in text:
+        raise SystemExit("check_wave: the malformed case's edit %r is not in its text" % old)
+    i = text.rindex(old) if last else text.index(old)
+    return text[:i] + new + text[i + len(old):]
+
+
+def malformed_cases():
+    c = []
+    add = lambda what, text, outcome, more=(), pfmt="fp64": c.append((what, text, list(more), outcome, pfmt))
+    w = lambda ln, word, why: (3, "line %d of {P}: '%s' %s%s" % (ln, word, why, M_RULE))
+    TAB, SP, CR, ALONE, NOEND = ("has a tab after it", "comes after a space, a tab or a carriage return",
+                                 "has a carriage return after it", "is alone on its line",
+                                 "ends the line, with no line end after it")
+    run2, run1 = ("run", 6), ("run", 3)
+    add("VG3's file: 'system<TAB>s1', its two body lines after a space",
+        m_sub(M_ENS, "system s1\n" + M_BA + M_BB, "system\ts1\n " + M_BA + " " + M_BB, last=True), w(7, "system", TAB))
+    # each word: a tab after it, a space before it, a tab before it, alone.
+    # Lines read by the second pass alone (name, G, E, active, zonal) are
+    # split there at any blank, as the port reads them; a body, system or N
+    # line must be what the first pass counts.
+    words = (("name", M_ENS, "name ens\n", 1, (run2, run2, run2, (3, "a short name line in {P}: it is 'name NAME'"))),
+             ("G", M_ENS, "G 0x1p+0\n", 2, (run2, run2, run2, (3, "a short G line in {P}: it is 'G value'"))),
+             ("N", M_ENS, "N 2\n", 3, None),
+             ("E", M_ENSE, "E 2\n", 4, (run2, run2, run2, (3, "E line disagrees with the system count"))),
+             ("system", M_ENS, "system s0\n", 4, None),
+             ("system", M_ENS, "system s1\n", 7, None),
+             ("body", M_ENS, M_BA, 5, None),
+             ("active", M_ONEZ, "active 2\n", 5, (run1, run1, run1, (3, "'active ' in {P}: it takes the count of massive "
+                                                                     "bodies a system, 1 to N = 2"))),
+             ("zonal", M_ONEZ, M_ZL, 6, (run1, run1, run1, (3, "a short zonal line in {P}: it is 'zonal k R J2 J4'"))))
+    for word, base, line, ln, outs in words:
+        edits = (("a tab after the word", line.replace(word + " ", word + "\t", 1), TAB),
+                 ("a space before it", " " + line, SP), ("a tab before it", "\t" + line, SP),
+                 ("the word alone", word + "\n", ALONE))
+        for k, (how, new, why) in enumerate(edits):
+            if outs is None:
+                out = w(ln, word, why)
+                if word == "system" and how == "the word alone":
+                    out = run2                                   # a system with no name
+            else:
+                out = outs[k]
+            add("%s (line %d): %s" % (word, ln, how), m_sub(base, line, new), out)
+    add("body (the last, line 9): a tab after the word", m_sub(M_ENS, M_BB, M_BB.replace("body ", "body\t"), last=True),
+        w(9, "body", TAB))
+    add("body (the last, line 9): the word alone", m_sub(M_ENS, M_BB, "body\n", last=True), w(9, "body", ALONE))
+    # one system
+    add("one system, body b after a space", m_sub(M_ONE, "body b ", " body b "), w(4, "body", SP))
+    add("one system, 'N<TAB>5' with 2 bodies (the port had ignored it)", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN\t5\n"),
+        w(3, "N", TAB))
+    add("one system, 'N 5' with 2 bodies", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 5\n"),
+        (3, "2 body lines for 1 system(s) of 5 bodies in {P}"))
+    add("one system, 'N -5' (read as no N line until G3b)", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN -5\n"),
+        (3, "N = -5 bodies per system is outside 1..1024" + M_SCOPE))
+    add("one system, 'N 2x' (read as 2 until G3b)", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 2x\n"),
+        (3, "line 3 of {P}: 'N 2x' does not give N, the bodies a system, as a whole number"))
+    add("one system, 'N 4294967298', 2^32 + 2 (read as 2 where a long is 4 bytes until G3b)",
+        m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 4294967298\n"),
+        (3, "N = 4294967298 bodies per system is outside 1..1024" + M_SCOPE))
+    add("one system, 'N 99999999999999999999', past a long long",
+        m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 99999999999999999999\n"),
+        (3, "line 3 of {P}: 'N 99999999999999999999' does not give N, the bodies a system, as a whole number"))
+    add("one system, 'body ' and nothing after it (the port crashed)", M_ONE + "body \n", (3, "short body line"))
+    add("one system, 'body b' and no fields", M_ONE + "body b\n", (3, "short body line"))
+    add("one system, 'body' alone before the bodies (the port crashed)", m_sub(M_ONE, M_BA, "body\n" + M_BA),
+        w(3, "body", ALONE))
+    add("one system, 'name' alone (the port crashed)", m_sub(M_ONE, "name one\n", "name\n"),
+        (3, "a short name line in {P}: it is 'name NAME'"))
+    add("one system, 'G' alone (the port parsed '(null)')", m_sub(M_ONE, "G 0x1p+0\n", "G\n"), (3, "a short G line in {P}: it is 'G value'"))
+    add("one system, 'E' alone (atol(NULL) in the port)", M_ONE + "E\n", (3, "E line disagrees with the system count"))
+    add("one system, 'E 1x'", M_ONE + "E 1x\n", (3, "E line disagrees with the system count"))
+    add("the ensemble, 'E 4294967298' (2^32 + 2: as 2 where a long is 4 bytes until G3b)",
+        m_sub(M_ENSE, "E 2\n", "E 4294967298\n"), (3, "E line disagrees with the system count"))
+    # line ends. A text-mode read on Windows turns CR LF into LF, and a POSIX
+    # read keeps the CR: a nameless system line then ends in one.
+    nameless = M_ENS.replace("system s0", "system").replace("system s1", "system")
+    add("the ensemble, CR LF line ends", M_ENS.replace("\n", "\r\n"), run2)
+    add("the ensemble, nameless system lines, CR LF line ends", nameless.replace("\n", "\r\n"),
+        run2 if os.name == "nt" else w(4, "system", CR))
+    add("the ensemble, nameless system lines, CR CR LF", nameless.replace("\n", "\r\r\n"), w(4, "system", CR))
+    add("the ensemble, CR CR LF line ends, the systems named", M_ENS.replace("\n", "\r\r\n"), run2)
+    add("the ensemble, nameless system lines 'system' and 'system '", nameless.replace("system\n" + M_BA + M_BB + "system\n",
+                                                                                       "system\n" + M_BA + M_BB + "system \n"), run2)
+    add("the ensemble, CR line ends only (one line)", M_ENS.replace("\n", "\r"),
+        (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
+    # the body count
+    add("the ensemble, a third body in system s1", M_ENS + M_BB, (3, "5 body lines for 2 system(s) of 2 bodies in {P}"))
+    add("the ensemble, system s1 of one body", M_ENS[:-len(M_BB)], (3, "3 body lines for 2 system(s) of 2 bodies in {P}"))
+    s31 = m_sub(M_ENS[:-len(M_BB)], "system s1\n", M_BB + "system s1\n")
+    add("the ensemble, systems of 3 and 1 bodies", s31, (3, "system 0 has 3 bodies, not 2"))
+    add("the ensemble, a body before the first system", m_sub(M_ENS, "system s0\n", M_BA + "system s0\n"),
+        (3, "5 body lines for 2 system(s) of 2 bodies in {P}"))
+    add("one system, 'N 2' and one body line", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\nN 2\n")[:-len(M_BB)],
+        (3, "1 body lines for 1 system(s) of 2 bodies in {P}"))
+    # --member
+    add("--member 0 of a file with no system lines", M_ONE, (3, "read 0 bodies, expected 2"), ["--member", "0"])
+    add("--member 0 of systems of 3 and 1 bodies", s31, (3, "too many body lines"), ["--member", "0"])
+    add("--member 1 of systems of 3 and 1 bodies", s31, (3, "system 0 has 3 bodies, not 2"), ["--member", "1"])
+    add("--member 0, a third system 'system<TAB>s2' (the port had run system 0)",
+        M_ENS + "system\ts2\n " + M_BA + " " + M_BB, w(10, "system", TAB), ["--member", "0"])
+    add("--member 1 of the ensemble", M_ENS, run1, ["--member", "1"])
+    # odd files
+    add("an empty file", "", (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
+    add("only a comment", "# nothing\n", (3, "N = 0 bodies per system is outside 1..1024" + M_SCOPE))
+    add("a UTF-8 byte order mark before 'name'", "\ufeff" + M_ONE, (3, "unknown line '\ufeffname' in {P}"))
+    add("a body line of 3000 characters", m_sub(M_ONE, M_BB, M_BB[:-1] + " " + "x" * 3000 + "\n"),
+        (3, "line 4 of {P} is longer than 2047 characters"))
+    add("a name line of 3000 characters, its 2048th character the start of 'system s9' (the port had read two lines)",
+        m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "system s9\n"), (3, "line 1 of {P} is longer than 2047 characters"))
+    add("a name line of exactly 2047 characters", m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n"), run1)
+    add("a NUL after 'body'", m_sub(M_ONE, "body b ", "body\0b "),
+        (3, "line 4 of {P} has a NUL byte, character 5: a problem file is text"))
+    # VG3's: a NUL hid the rest of its line from the 2047-character bound,
+    # and the rest, read as a line of its own, was a body line: both ran
+    add("a NUL in a comment line, a body line hidden after it from character 2048 (both programs ran it)",
+        m_sub(M_ONE, M_BB, "# x\0" + "y" * 2043 + M_BB), (3, "line 4 of {P} has a NUL byte, character 4: a problem file is text"))
+    # the host's line ends: Windows' text mode reads CR LF as LF, so this is
+    # a 2047-character line there (VG3, MEASURED); elsewhere the CR is a
+    # 2048th character, and both programs refuse the line (ubuntu-24.04,
+    # CI 47950600712 at 5d715d2, READ from its log)
+    add("a name line of exactly 2047 characters, CR LF line ends",
+        m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n").replace("\n", "\r\n"),
+        run1 if os.name == "nt" else (3, "line 1 of {P} is longer than 2047 characters"))
+    # a Ctrl-Z (0x1A): Windows' text mode ended the file at it, so a body
+    # line after it was dropped without a word - a file of three bodies ran
+    # with two (VG3, MEASURED on the Windows twin) - where Linux read the
+    # byte as text (BELIEVED, read from the code). Refused alike on both
+    # hosts (on ubuntu-24.04, CI 47973242553 at 11e0756, READ from its log),
+    # by the line and
+    # character each host's reading counts: the line ends before it, and
+    # the bytes since the last, CR LF or LF
+    zc = M_ONE + "# x\x1ay\n" + "body c 0x1p-10 0x0p+0 0x1p+1 0x0p+0 -0x1p-1 0x0p+0 0x0p+0\n"
+    add("a Ctrl-Z in a comment line, a third body line after it (Windows had run two bodies)", zc,
+        (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
+    add("a Ctrl-Z in a comment line, a third body line after it, CR LF line ends", zc.replace("\n", "\r\n"),
+        (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
+    add("a Ctrl-Z alone as the file's last byte, after its last line end (Windows had run it, MEASURED; Linux read a line, BELIEVED)",
+        M_ONE + "\x1a", (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 1: a problem file is text"))
+    # a value that does not parse, or is not finite (G3b item 16): the port
+    # had said only "cannot parse '1x': invalid argument", naming neither
+    # the field nor the file, and run a value that is not finite until its
+    # first flag (VG3, MEASURED). Each field in a file of its own, and a
+    # position and a velocity at their first and last coordinates, so a
+    # field named wrongly fails by name. Finite is the format's: wave holds
+    # binary64, and the port runs at fp64 here unless a file says
+    # otherwise; the files after these hold the port at fp128 and fp256.
+    def bb(m="0x1p-10", x="0x1p+0", y="0x0p+0", z="0x0p+0", vx="0x0p+0", vy="0x1p+0", vz="0x0p+0"):
+        return M_ONE.replace(M_BB, "body b %s %s %s %s %s %s %s\n" % (m, x, y, z, vx, vy, vz))
+    cp = lambda v, what: (3, "cannot parse '%s' (%s in {P})" % (v, what))
+    nf = lambda v, what, fmt="binary64": (3, "'%s' (%s in {P}) is not finite in %s" % (v, what, fmt))
+    add("a body's mass that does not parse, '1x' (the port named neither the field nor the file until G3b)", bb(m="1x"),
+        cp("1x", "a body's mass"))
+    add("a body's x that does not parse, '1x'", bb(x="1x"), cp("1x", "a body's position"))
+    add("a body's z that does not parse, '0x1.8', no exponent", bb(z="0x1.8"), cp("0x1.8", "a body's position"))
+    add("a body's vx that does not parse, 'zz'", bb(vx="zz"), cp("zz", "a body's velocity"))
+    add("a body's vy in decimal, '1.5'", bb(vy="1.5"), cp("1.5", "a body's velocity"))
+    add("a body's vz that does not parse, '0x1p', an exponent with no digits", bb(vz="0x1p"), cp("0x1p", "a body's velocity"))
+    add("G that does not parse, '1x'", m_sub(M_ONE, "G 0x1p+0\n", "G 1x\n"), cp("1x", "G"))
+    zl = lambda r="0x1p+0", j2="0x1p-10", j4="0x1p-12": M_ONE + "active 2\nzonal 0 %s %s %s\n" % (r, j2, j4)
+    add("the zonal R that does not parse, '1x'", zl(r="1x"), cp("1x", "the zonal R"))
+    add("the zonal J2 that does not parse, '1x'", zl(j2="1x"), cp("1x", "the zonal J2"))
+    add("the zonal J4 that does not parse, '1x'", zl(j4="1x"), cp("1x", "the zonal J4"))
+    add("a body's mass of 'inf' (the port ran it to its first flag until G3b)", bb(m="inf"), nf("inf", "a body's mass"))
+    add("a body's y of 'nan'", bb(y="nan"), nf("nan", "a body's position"))
+    add("a body's vx of '-infinity'", bb(vx="-infinity"), nf("-infinity", "a body's velocity"))
+    add("G of '0x1p+1024', past binary64's range", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+1024\n"), nf("0x1p+1024", "G"))
+    add("the zonal J4 of 'inf'", zl(j4="inf"), nf("inf", "the zonal J4"))
+    hw = "0x1.fffffffffffff8p+1023"     # halfway between binary64's largest and 2^1024: to even, an infinity
+    add("a body's mass of '%s', halfway past binary64's largest, which rounds to inf" % hw, bb(m=hw), nf(hw, "a body's mass"))
+    # the port's format (G3b item 16): text that does not parse is refused
+    # at every format; a value is finite or not in the port's own format,
+    # which it names; and a value binary64 cannot hold that binary128 and
+    # binary256 can is refused by wave, which holds binary64 only, and run
+    # by the port at those formats
+    add("G of '0x1p+2000', the port at fp128, which holds it", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+2000\n"),
+        [nf("0x1p+2000", "G"), run1], pfmt="fp128")
+    add("G of '0x1p+2000', the port at fp256, which holds it", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+2000\n"),
+        [nf("0x1p+2000", "G"), run1], pfmt="fp256")
+    add("a body's mass of '%s', the port at fp128, which holds it" % hw, bb(m=hw), [nf(hw, "a body's mass"), run1],
+        pfmt="fp128")
+    add("a body's mass of 'inf', the port at fp128", bb(m="inf"),
+        [nf("inf", "a body's mass"), nf("inf", "a body's mass", "binary128")], pfmt="fp128")
+    add("a body's y of 'nan', the port at fp256", bb(y="nan"),
+        [nf("nan", "a body's position"), nf("nan", "a body's position", "binary256")], pfmt="fp256")
+    add("a body's mass that does not parse, '1x', the port at fp128", bb(m="1x"), cp("1x", "a body's mass"), pfmt="fp128")
+    add("a body's vy in decimal, '1.5', the port at fp256", bb(vy="1.5"), cp("1.5", "a body's velocity"), pfmt="fp256")
+    # the port reader's other refusals, each in a file (G3b item 16: the
+    # die map below holds every one)
+    add("no G line", m_sub(M_ONE, "G 0x1p+0\n", ""), (3, "no G line in {P}"))
+    add("an ensemble with no N line", m_sub(M_ENS, "N 2\n", ""), (3, "an ensemble file needs an N line (bodies per system)"))
+    add("--member 5 of 2 systems", M_ENS, (3, "--member 5, but {P} has 2 system(s)"), ["--member", "5"])
+    add("a body line before the first system line, the count right",
+        "name ens\nG 0x1p+0\nN 2\n" + M_BA + "system s0\n" + M_BB, (3, "body line before the first system line in {P}"))
+    add("two active lines", M_ONE + "active 1\nactive 1\n", (3, "a second active line in {P}: a problem has one N_active"))
+    add("an active line of two fields", M_ONE + "active 1 2\n", (3, "'active 1 2' in {P}: the line is 'active n', one field"))
+    add("two zonal lines", zl() + M_ZL, (3, "a second zonal line in {P}: a problem has one oblate body, and the first zonal "
+                                         "line named body 0"))
+    add("a zonal line of five fields", zl(j4="0x1p-12 x"), (3, "a zonal line in {P} with a fifth field 'x': it is 'zonal k R J2 J4'"))
+    add("a zonal line whose body is not one, 'zonal 5'", M_ONE + "active 2\nzonal 5 0x1p+0 0x1p-10 0x1p-12\n",
+        (3, "'zonal 5' in {P}: k is a body of each system, 0 to 1"))
+    # the scan's count and its order (VG3's mutants W5 and W13 passed part 8
+    # without these): a lone CR is a character of its line on every host, and
+    # the whole file is scanned before any line is read, so a NUL after a
+    # line longer than 2047 characters is refused as the NUL
+    add("a lone CR before a NUL on its line (the CR is a character)", M_ONE + "# a\rb\0\n",
+        (3, "line 5 of {P} has a NUL byte, character 6: a problem file is text"))
+    add("a NUL after a line of 3000 characters (refused as the NUL: the bytes are scanned first)",
+        m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\n# " + "y" * 3000 + "\n") + "# x\0\n",
+        (3, "line 6 of {P} has a NUL byte, character 4: a problem file is text"))
+    add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
+    # a body line of six values, one short of seven (G3b item 17: VG3's
+    # mutant Q5, the port checking six fields, passed part 8 without it,
+    # and read the missing velocity as '(null)'; 'body ' and 'body b'
+    # above have no values). Last, so no file before it is renumbered
+    add("a body line of six values, one short of seven (VG3's mutant Q5 had passed part 8 without it)",
+        m_sub(M_ONE, M_BB, "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0\n"), (3, "short body line"))
+    return c
+
+
+def malformed_write(out):
+    """--malformed-out DIR: the corpus as files, and expect.txt beside them"""
+    os.makedirs(out, exist_ok=True)
+    lines = []
+    for n, (what, text, more, outcome, pfmt) in enumerate(malformed_cases()):
+        p = os.path.join(out, "m%02d.txt" % n)
+        if text is not MISSING:
+            with open(p, "wb") as f:
+                f.write(text.encode("utf-8"))
+        lines.append("m%02d %s%s%s: %s" % (n, what, " " + " ".join(more) if more else "",
+                                            "" if pfmt == "fp64" else " (the port at --format %s)" % pfmt, outcome))
+    with open(os.path.join(out, "expect.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("\n".join(lines) + "\n")
+    print("check_wave: %d malformed files and expect.txt in %s" % (len(lines), out))
+
+
+def signal_of(rc):
+    """a run that ended in a signal: a negative rc on POSIX (subprocess's -N),
+    an exception's NTSTATUS on Windows (0xC0000005 is 3221225477)"""
+    return rc < 0 or rc >= 0xC0000000
+
+
+def malformed(work, wave, dev, cft):
+    """PART 8 (round 6, G3b): the malformed corpus through this program and
+    through the port, each file held to its outcome in each - rc and whole
+    sentence with nothing on stdout, or a whole run of its sample lines with
+    nothing on stderr - and every run to having ended without a signal."""
+    cases = malformed_cases()
+    a = ["--dt", "0.01", "--steps", "2", "--sample", "1", "--quiet"]
+    # the port at fp64 unless the file names another format (G3b item 16)
+    progs = lambda pfmt: (("wave", [wave] + list(dev)), ("ias15_cft", [cft, "--format", pfmt, "--arith", "fma"]))
+    signals, runs = [], 0
+    held, apart = [], []          # the port's refusals, for its die map; the files whose two outcomes differ
+    for n, (what, text, more, outcome, pfmt) in enumerate(cases):
+        p = os.path.join(work, "malformed_%02d.txt" % n)
+        if text is MISSING:
+            if os.path.exists(p):
+                os.remove(p)
+        else:
+            with open(p, "wb") as f:
+                f.write(text.encode("utf-8"))
+        outs = outcome if isinstance(outcome, list) else [outcome, outcome]
+        said, ok = [], True
+        for (name, cmd), want in zip(progs(pfmt), outs):
+            q = subprocess.run(cmd + ["--problem", p] + a + more, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            runs += 1
+            rc, out, err = q.returncode, q.stdout.decode("utf-8", "replace"), q.stderr.decode("utf-8", "replace").strip()
+            if signal_of(rc):
+                signals.append("m%02d %s: rc %s" % (n, name, hex(rc & 0xffffffff) if rc > 0 else rc))
+                ok = False
+                said.append("%s ended in a SIGNAL, rc %s" % (name, hex(rc) if rc > 0 else rc))
+                continue
+            if want[0] == "run":
+                good = rc == 0 and err == "" and len(sample_lines(out)) == want[1]
+                said.append("%s runs, rc %d, %d sample lines%s" % (name, rc, len(sample_lines(out)), "" if good else
+                            ": WANTED a whole run of %d sample lines and nothing on stderr, got \"%s\"" % (want[1], err[:200])))
+            else:
+                sentence = "%s: %s" % (name, want[1].replace("{P}", p))
+                good = rc == want[0] and err == sentence and out == ""
+                said.append("%s rc %d%s" % (name, rc, "" if good else ", \"%s\": WANTED rc %d, \"%s\" and nothing on "
+                                            "stdout (%d bytes)" % (err[:300], want[0], sentence[:300], len(out))))
+            ok = ok and good
+        if outs[1][0] != "run":
+            held.append(("m%02d" % n, outs[1][0], outs[1][1], ok))
+        same = outs[0] == outs[1]
+        if not same:
+            apart.append(("m%02d" % n, pfmt, outs))
+        # ASCII only, every other character as its escape: a sentence may
+        # carry a file's bytes (the BOM's U+FEFF), and under make on Windows
+        # this program's stdout is cp1252, which cannot print it (G3b: the
+        # first check-light with part 8 died there).
+        verdict(ok, ("m%02d %s%s: %s; %s" % (
+            n, what, " (%s)" % " ".join(more) if more else "", ", ".join(said),
+            ("a whole run in both" if outs[0][0] == "run" else "the same sentence in both, \"%s\"" % outs[0][1]) if same
+            else "this program %s, the port %s" % tuple("a whole run" if o[0] == "run" else "rc %d, \"%s\"" % o for o in outs)
+        )).encode("ascii", "backslashreplace").decode("ascii"))
+    verdict(not signals, "no run of the %d files ended in a signal: %d runs, this program's and the port's%s"
+            % (len(cases), runs, "" if not signals else ": NOT SO: " + "; ".join(signals)))
+    port_die_map(held, apart, sum(1 for c in cases if c[4] != "fp64"))
+
+
+# The port's problem-file reader: the die() calls part 8's map lists as no
+# file reaches, each with the reason (round 6, G3b item 16). Keyed by the
+# call's format string, as src/ias15_cft.c writes it.
+PORT_UNREACHABLE = {
+    "out of memory":
+        "an allocation the host cannot make; a file reaches it only with more lines, or more systems times N^2, than "
+        "the host's memory holds, which no test writes",
+    "system line %ld of %s is past the %ld the first pass counted: the two passes disagree":
+        "the bound on the system names: both passes read the same lines, held in memory, through problem_word(), so "
+        "the second meets exactly the system lines the first counted (wave's, part 7, is the same)",
+    "the last system has %ld bodies, not %zu":
+        "the first pass holds the body lines to E*N, a body line before the first system line is refused, and each "
+        "system but the last is held to N at the next system line, so the last holds N (wave's, part 7, is the same)",
+}
+PORT_ROOT = "read_problem"
+
+
+def c_functions(text):
+    """The function definitions of a C file's text (comments blanked by
+    c_source()): {name: [(first line, body text)]}, a name defined under
+    two #if branches listed twice."""
+    found = {}
+    for m in re.finditer(r"^[A-Za-z_][\w \t\*]*?\b([A-Za-z_]\w*)\s*\(([^;{}()]|\([^()]*\))*\)\s*\{", text, re.M):
+        if m.group(1) in ("if", "for", "while", "switch", "return", "sizeof"):
+            continue
+        depth, i = 0, m.end() - 1
+        while i < len(text):
+            c = text[i]
+            if c in "\"'":
+                j = i + 1
+                while j < len(text) and text[j] != c:
+                    j += 2 if text[j] == "\\" else 1
+                i = j + 1
+                continue
+            depth += c == "{"
+            depth -= c == "}"
+            i += 1
+            if depth == 0:
+                break
+        found.setdefault(m.group(1), []).append((text.count("\n", 0, m.start()) + 1, text[m.end() - 1:i], m.end() - 1))
+    return found
+
+
+def port_reader_dies():
+    """Every die( call in the port's read_problem() and in every function of
+    src/ias15_cft.c it calls, and they call, die itself aside: [{line, fmt,
+    fn, text}], fmt None where the first argument is not a string literal;
+    and the functions, in the order found."""
+    text = c_source(os.path.join(root, "src", "ias15_cft.c"))
+    fns = c_functions(text)
+    order, todo = [], [PORT_ROOT]
+    while todo:
+        f = todo.pop(0)
+        if f in order or f not in fns or f == "die":
+            continue
+        order.append(f)
+        for _, body, _ in fns[f]:
+            for m in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
+                if m.group(1) in fns and m.group(1) not in order and m.group(1) != "die":
+                    todo.append(m.group(1))
+    dies = []
+    for f in order:
+        for first, body, at in fns[f]:
+            for m in re.finditer(r"\bdie\s*\(", body):
+                args, end = call_args(body, m.end() - 1)
+                fmt = None
+                if args and re.fullmatch(r'("(?:[^"\\]|\\.)*"\s*)+', args[0]):
+                    fmt = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', args[0])).replace('\\"', '"').replace("\\\\", "\\")
+                dies.append({"line": first + body.count("\n", 0, m.start()), "fmt": fmt, "fn": f,
+                             "text": re.sub(r"\s+", " ", body[m.start():end])[:160]})
+    return dies, order
+
+
+def port_die_map(held, apart, nwide):
+    """THE PORT READER'S DIE MAP (round 6, G3b item 16): every die( call in
+    the port's read_problem() and what it calls (port_reader_dies()), held
+    by a part 8 file that passed - the port's exit status 3 and its sentence
+    that die's and no other's, the same sentence wave's - or listed in
+    PORT_UNREACHABLE with its reason. One that is neither FAILs by name, as
+    does a file whose port sentence is no die's or two dies', a die listed
+    unreachable that a file reaches, a listing that is no die's, and two
+    reachable dies with one sentence. Each die is printed with the files
+    that hold it, or the reason it is unreachable."""
+    dies, fns = port_reader_dies()
+    unread = [d for d in dies if d["fmt"] is None]
+    verdict(not unread and len(fns) > 1, "the port's reader, read from src/ias15_cft.c: %s() and the functions it "
+            "calls, %s; %d die calls in them%s" % (PORT_ROOT, ", ".join(fns[1:]), len(dies),
+                                                  "".join("; NOT READ: line %d %s" % (d["line"], d["text"]) for d in unread)))
+    dies = [d for d in dies if d["fmt"] is not None]
+    listed = set(PORT_UNREACHABLE)
+    stale = sorted(listed - set(d["fmt"] for d in dies))
+    verdict(not stale, "every port die listed unreachable is in the reader (%d listed)%s"
+            % (len(listed), "" if not stale else ": NOT SO, no such die: " + "; ".join(stale)))
+    holder, bad = {}, []
+    for f, rc, s, ok in held:
+        if rc != 3:
+            continue                                 # not a die(): the missing file is the reader's fprintf, exit 2
+        hits = [d for d in dies if fmt_regex(d["fmt"]).fullmatch(s)]
+        reach = [d for d in hits if d["fmt"] not in listed]
+        if not reach and hits:
+            bad.append("%s reaches a die listed unreachable (line %d)" % (f, hits[0]["line"]))
+        elif len(reach) != 1:
+            bad.append("%s's sentence is %s" % (f, "no die's" if not reach else "%d dies' (lines %s)" % (
+                len(reach), ", ".join(str(d["line"]) for d in reach))))
+        elif ok:
+            holder.setdefault(id(reach[0]), []).append(f)
+    reachable = [d for d in dies if d["fmt"] not in listed]
+    keys = [d["fmt"] for d in reachable]
+    for k in sorted(set(k for k in keys if keys.count(k) > 1)):
+        bad.append("two dies with one sentence, which no file can tell apart: die(\"%s\")" % k[:120])
+    for d in reachable:
+        if id(d) not in holder:
+            bad.append("die(\"%s\") at src/ias15_cft.c:%d (%s) is neither held by a file nor listed unreachable"
+                       % (d["fmt"][:120], d["line"], d["fn"]))
+    nheld = sum(1 for d in dies if id(d) in holder)
+    verdict(not bad, "the port reader's die map: its %d die calls are %d held by part 8's files, each file's exit status "
+            "3 and sentence that die's and no other's, and %d listed unreachable with the reason; none is neither%s"
+            % (len(dies), nheld, len(dies) - len(reachable), "" if not bad else ": NOT SO: " + "; ".join(bad)))
+    for d in dies:
+        if id(d) in holder:
+            hs = holder[id(d)]
+            print("    held: src/ias15_cft.c:%d %s() die(\"%s\"): %s" % (d["line"], d["fn"], d["fmt"][:100],
+                                                                   ", ".join(hs[:4]) + (" and %d more" % (len(hs) - 4) if len(hs) > 4 else "")))
+        elif d["fmt"] in listed:
+            print("    unreachable: src/ias15_cft.c:%d %s() die(\"%s\"): %s" % (d["line"], d["fn"], d["fmt"][:90],
+                                                                          PORT_UNREACHABLE[d["fmt"]]))
+    # where the two programs' outcomes differ, by the port's format, and why
+    why, wrong = [], []
+    for f, pfmt, (w, p) in apart:
+        fmt = {"fp128": "binary128", "fp256": "binary256"}.get(pfmt)
+        if fmt and w[0] == 3 and p[0] == "run" and w[1].endswith("is not finite in binary64"):
+            why.append("%s at %s: wave refuses a value binary64 cannot hold, and the port runs it, as %s holds it"
+                       % (f, pfmt, fmt))
+        elif fmt and w[0] == p[0] == 3 and w[1].endswith(" in binary64") and p[1] == w[1][:-len("binary64")] + fmt:
+            why.append("%s at %s: both refuse it as not finite, each naming its own format" % (f, pfmt))
+        else:
+            wrong.append("%s (the port at %s)" % (f, pfmt))
+    verdict(not wrong, "the two programs' outcomes differ only where the port's format is not binary64, which wave's is: "
+            "%d of the %d files at fp128 or fp256, a value binary64 cannot hold or a sentence naming each program's "
+            "format; at fp64 every file's outcome is one in both%s" % (len(apart), nwide,
+                                                                      "" if not wrong else ": NOT SO: " + "; ".join(wrong)))
+    for line in why:
+        print("    format: " + line)
+
+
+def c_source(path):
+    """A C/C++ file's text with its comments blanked, line breaks and string
+    literals kept, so that what is found in it is code."""
+    s = open(path, encoding="utf-8", errors="replace").read()
+    out, i, n = [], 0, len(s)
+    while i < n:
+        c = s[i]
+        if s.startswith("//", i):
+            j = s.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif s.startswith("/*", i):
+            j = s.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in s[i:j]))
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and s[j] != c:
+                j += 2 if s[j] == "\\" else 1
+            out.append(s[i:j + 1])
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def call_args(text, k):
+    """The arguments of the call whose '(' is text[k], split at its top-level
+    commas, and the index past its ')'."""
+    depth, i, args, cur = 0, k, [], []
+    while i < len(text):
+        c = text[i]
+        if c in "\"'":
+            j = i + 1
+            while j < len(text) and text[j] != c:
+                j += 2 if text[j] == "\\" else 1
+            cur.append(text[i:j + 1])
+            i = j + 1
+            continue
+        if c == "(":
+            depth += 1
+            if depth == 1:
+                i += 1
+                continue
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                args.append("".join(cur).strip())
+                return args, i + 1
+        elif c == "," and depth == 1:
+            args.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    return args, i
+
+
+def die_calls():
+    """Every die( call of the wave program, read from its source: wave_main.cpp
+    and every file it includes by a quoted name (src/wave/, src/, include/),
+    each with the builds that compile it, from the #if/#ifdef/#ifndef/#else
+    lines around it and around its file's #include: under WAVE_HIP a GPU
+    build only, under !WAVE_HIP the twin only. Each is {file, line, rc, fmt,
+    twin, gpu, text}; rc and fmt are None where the call's first two
+    arguments are not an integer and a string literal."""
+    found, seen = [], set()
+
+    def walk(rel, twin, gpu):
+        if rel in seen:
+            return
+        seen.add(rel)
+        text = c_source(os.path.join(root, rel))
+        lines = text.split("\n")
+        starts = [0]
+        for l in lines:
+            starts.append(starts[-1] + len(l) + 1)
+        stack, at = [], []           # per line: (twin, gpu) where it compiles
+        for l in lines:
+            m = re.match(r"^\s*#\s*(ifdef|ifndef|if|elif|else|endif)\b(.*)$", l)
+            if m:
+                kw, rest = m.group(1), m.group(2)
+                if kw == "ifdef":
+                    stack.append("gpu" if rest.split()[:1] == ["WAVE_HIP"] else "both")
+                elif kw == "ifndef":
+                    stack.append("twin" if rest.split()[:1] == ["WAVE_HIP"] else "both")
+                elif kw == "if":
+                    r = rest.replace(" ", "")
+                    stack.append("twin" if r.startswith("!defined(WAVE_HIP)") else "gpu" if r.startswith("defined(WAVE_HIP)")
+                                 else "both")
+                elif kw == "elif" and stack:
+                    stack[-1] = "both"
+                elif kw == "else" and stack:
+                    stack[-1] = {"gpu": "twin", "twin": "gpu"}.get(stack[-1], "both")
+                elif kw == "endif" and stack:
+                    stack.pop()
+            at.append((twin and "gpu" not in stack, gpu and "twin" not in stack))
+            inc = re.match(r'^\s*#\s*include\s+"([^"]+)"', l)
+            if inc:
+                for d in (os.path.dirname(rel), "src", "include"):
+                    p = os.path.normpath(os.path.join(d, inc.group(1))).replace("\\", "/")
+                    if os.path.isfile(os.path.join(root, p)):
+                        walk(p, at[-1][0], at[-1][1])
+                        break
+        for m in re.finditer(r"\bdie\s*\(", text):
+            ln = next(i for i in range(len(lines)) if starts[i + 1] > m.start()) + 1
+            if re.search(r"\bvoid\s+$", text[max(0, m.start() - 20):m.start()]):
+                continue                                    # the definition
+            args, end = call_args(text, m.end() - 1)
+            rc = int(args[0]) if args and re.fullmatch(r"\d+", args[0]) else None
+            fmt = None
+            if rc is not None and len(args) > 1 and re.fullmatch(r'("(?:[^"\\]|\\.)*"\s*)+', args[1]):
+                fmt = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', args[1])).replace('\\"', '"').replace("\\\\", "\\")
+            found.append({"file": rel, "line": ln, "rc": rc, "fmt": fmt, "twin": at[ln - 1][0], "gpu": at[ln - 1][1],
+                          "text": re.sub(r"\s+", " ", text[m.start():end])[:160]})
+
+    walk("src/wave/wave_main.cpp", True, True)
+    return found
+
+
+def fmt_regex(fmt):
+    """A printf format as a regular expression its output must match whole."""
+    out, i = [], 0
+    for m in re.finditer(r"%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|h|ll|l|z|j|t|L)?([diouxXeEfgGsc%])", fmt):
+        out.append(re.escape(fmt[i:m.start()]))
+        out.append({"d": r"-?\d+", "i": r"-?\d+", "u": r"\d+", "o": r"[0-7]+", "x": r"[0-9a-f]+", "X": r"[0-9A-F]+",
+                    "s": r".*", "c": r".", "%": "%"}.get(m.group(1), r"[-+0-9.a-zA-Z]+"))
+        i = m.end()
+    out.append(re.escape(fmt[i:]))
+    return re.compile("".join(out), re.S)
+
+
+def die_map(held, gpu):
+    """THE DIE MAP (round 6, G3b): every die( call in the source, held by a
+    case of this part that passed (its exit status and its sentence that
+    die's and no other's) or listed in UNREACHABLE with its reason; one that
+    is neither FAILs by name. For this build from its run; for the other
+    build from the cases its run makes (all of them but the host build's
+    --device gpu), which this run does not execute."""
+    calls = die_calls()
+    by_file = {}
+    for d in calls:
+        by_file[d["file"]] = by_file.get(d["file"], 0) + 1
+    verdict(all(d["fmt"] is not None for d in calls),
+            "the die calls, read from the source (die's own definition aside): %s; the twin compiles %d of them, a "
+            "GPU build %d%s"
+            % (", ".join("%d in %s" % (n, f) for f, n in sorted(by_file.items(), key=lambda x: x[0] != "src/wave/wave_main.cpp")),
+               sum(1 for d in calls if d["twin"]), sum(1 for d in calls if d["gpu"]),
+               "".join("; NOT READ: %s:%d %s (its exit status and sentence are not an integer and a string)"
+                       % (d["file"], d["line"], d["text"]) for d in calls if d["fmt"] is None)))
+    calls = [d for d in calls if d["fmt"] is not None]
+    listed = set(UNREACHABLE)
+    stale = sorted(listed - set(d["fmt"] for d in calls))
+    verdict(not stale, "every die listed unreachable is in the source (%d listed)%s"
+            % (len(listed), "" if not stale else ": NOT SO, no such die: " + "; ".join(stale)))
+    for build, this in (("twin", not gpu), ("gpu", gpu)):
+        name = "the twin" if build == "twin" else "a GPU build"
+        mine = [d for d in calls if d[build]]
+        keys = [(d["rc"], d["fmt"]) for d in mine]
+        dup = sorted(set(k for k in keys if keys.count(k) > 1))
+        # the cases this build's run makes, and whether each passed (the
+        # other build's: by its sentence alone, not run here)
+        cases = [(w, rc, s, ok if this else True) for w, rc, s, ok in held if build == "twin" or w not in TWIN_ONLY]
+        holder, bad = {}, []
+        for w, rc, s, ok in cases:
+            hits = [d for d in mine if d["rc"] == rc and fmt_regex(d["fmt"]).fullmatch(s)]
+            reach = [d for d in hits if d["fmt"] not in listed]
+            if not reach and hits:
+                bad.append("the case '%s' reaches a die listed unreachable (%s:%d)" % (w, hits[0]["file"], hits[0]["line"]))
+            elif len(reach) != 1:
+                bad.append("the case '%s' (rc %d) is %s" % (w, rc, "no die's sentence" if not reach else
+                                                             "the sentence of %d dies (%s)" % (len(reach), "; ".join(
+                                                                 "%s:%d" % (d["file"], d["line"]) for d in reach))))
+            elif ok:
+                holder.setdefault(id(reach[0]), []).append(w)
+        nheld = sum(1 for d in mine if id(d) in holder)
+        nun = sum(1 for d in mine if d["fmt"] in listed and id(d) not in holder)
+        neither = [d for d in mine if id(d) not in holder and d["fmt"] not in listed]
+        for d in neither:
+            bad.append("die(%d, \"%s\") at %s:%d is neither held by a case nor listed unreachable" % (
+                d["rc"], d["fmt"][:120], d["file"], d["line"]))
+        for k in dup:
+            bad.append("two die calls with one exit status and sentence, which no case can tell apart: die(%d, \"%s\")"
+                       % (k[0], k[1][:120]))
+        verdict(not bad, "the die map, %s (%s): its %d die calls are %d held by its %d cases%s, each case's exit "
+                "status and sentence that die's and no other's, and %d listed unreachable with the reason; none is "
+                "neither%s" % (name, "this run" if this else "not run here: the cases its line runs",
+                               len(mine), nheld, len(cases),
+                               " above (%d passed)" % sum(1 for c in cases if c[3]) if this else "",
+                               nun, "" if not bad else ": NOT SO: " + "; ".join(bad)))
+        if this:
+            for d in mine:
+                if d["fmt"] in listed:
+                    print("    unreachable: %s:%d die(%d, \"%s\"): %s" % (d["file"], d["line"], d["rc"], d["fmt"][:90],
+                                                                         UNREACHABLE[d["fmt"]]))
+    others = [d for d in calls if not d["twin"] and not d["gpu"]]
+    if others:
+        verdict(False, "die calls neither build compiles, by this reading of their #if lines: %s"
+                % "; ".join("%s:%d" % (d["file"], d["line"]) for d in others))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", default=os.path.join(root, "build"))
@@ -1074,7 +2195,12 @@ def main():
                                                  "(default: the GPU build's own --device host)")
     ap.add_argument("--corpus", default=None)
     ap.add_argument("--expect", default=None, help="on a GPU: text its device line must contain, or nothing runs")
+    ap.add_argument("--malformed-out", default=None, help="write part 8's malformed problem files and their outcomes "
+                                                          "to this directory, and run nothing")
     args = ap.parse_args()
+    if args.malformed_out:
+        malformed_write(os.path.abspath(args.malformed_out))
+        return 0
     B = os.path.abspath(args.build)
     gpu = args.device == "gpu"
     wave = os.path.abspath(args.wave or os.path.join(B, ("wave" if gpu else "wave_host") + EXE))
@@ -1444,6 +2570,27 @@ def main():
         verdict(r1 == 0 and r2 == 0 and f1 and f2 and int(f1.group(1), 16) & 0xf == int(f2.group(1), 16),
                 "%s with --no-flag-abort: both run on; the port's flags_seen=0x%s (less inexact) is this program's "
                 "flags_raised=0x%s" % (fname, f1.group(1) if f1 else "?", f2.group(1) if f2 else "?"))
+    # Two test particles at one position (round 6, G3; P2's open note, as
+    # measured). The port's gravity forms every pair of the triangle and
+    # discards the test-test pairs, which this program never forms; but
+    # both form every pair's ENERGY term at sample 0 (energy_all();
+    # wave_step.h's energy()), so both stop there, before any line, on the
+    # same flag: INVALID (0/0) when the two are massless, DIVBYZERO when
+    # they have a mass (F's 2^-20). With --no-flag-abort both run on, every
+    # sample line and counter the same, and the flag words differ as the
+    # user documents say: the port's gravity adds DIVBYZERO and INVALID
+    # (G/0, then inf * 0) from the pair it discards. A kernel that stopped
+    # forming the energy's test-test terms would run on where the port
+    # stops, and fails here.
+    coincident(work, ring, heavy, cft, wave, dev)
+
+    # 7. the refusals -------------------------------------------------------
+    print("7. the refusals: each by name, rc and sentence, before anything runs")
+    refusals(work, wave, dev, gpu)
+
+    # 8. the malformed corpus ------------------------------------------------
+    print("8. malformed problem files: this program and the port, each by name, and neither by a signal")
+    malformed(work, wave, dev, cft)
 
     if FAILS:
         print("RESULT: FAIL: %d check(s) failed; the work is kept in %s" % (len(FAILS), work))

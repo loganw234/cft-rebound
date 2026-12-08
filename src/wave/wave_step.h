@@ -32,12 +32,22 @@
  *
  * WHAT THE PORT COMPUTES AND THIS DOES NOT, a stated limit. The port's
  * gravity computes every pair of the triangle and reads only those its
- * rows name (src/ias15_cft.c:1218): under `active 7` a wave's 1,596 pairs
- * of two test particles are computed and never read. They change no bit;
- * they could raise a flag, and the only one they can raise in a ring is
- * DIVBYZERO from two test particles at exactly one position (a
+ * rows name (src/ias15_cft.c, build_scatter()'s note on the pair vectors):
+ * under `active 7` a wave's 1,596 pairs of two test particles are computed
+ * and never read. They change no bit; they could raise a flag, and in a
+ * ring the only ones they can raise come from two test particles at
+ * exactly one position: G/0, DIVBYZERO, then inf * 0, INVALID (a
  * coordinate difference is a multiple of an ulp of the coordinates, so it
- * never underflows when not zero). That flag stops the port and not this.
+ * never underflows when not zero). Such particles stop this program as
+ * they stop the port, at sample 0 and on the same flag: energy() below
+ * forms every pair's term, as the port's energy_all() does, and there 0/0
+ * raises INVALID (m^2/0, DIVBYZERO, with a mass) before any step
+ * (MEASURED, round 6, G3; tools/check_wave.py part 6 holds it). What is
+ * left: with --no-flag-abort the port's flags_seen carries gravity's
+ * DIVBYZERO and INVALID too, where this program's flags_raised has the
+ * energy's alone, every record line the same; and a coincidence first
+ * reached at a force evaluation between two samples would stop the port
+ * and not this (READ; not constructed).
  * Everything else the port computes and discards is computed here too,
  * for its flags: a rejected step's end-of-step update, the reaction of a
  * test particle, the energy's test-particle terms and every pair of its

@@ -131,6 +131,7 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <time.h>
+#include <errno.h>
 
 /* ------------------------------------------------------------------ */
 /* The device, the format, and the accounting                          */
@@ -1092,24 +1093,150 @@ static long prob_active = -1;
  * would otherwise replace the first, and a fifth field go unread). So an
  * inline comment is refused there, while on a body line anything after its
  * seventh field is ignored, as it was before round 4. */
-static void read_problem(const char *path){
-    FILE *f = fopen(path, "r");
-    if (!f){ perror(path); exit(2); }
-    char line[2048];
-    /* first pass: count bodies and systems, find N */
-    long nb = 0, ns = 0, nline = -1;
-    while (fgets(line, sizeof line, f)){
-        if (!strncmp(line, "body ", 5)) nb++;
-        else if (!strncmp(line, "system ", 7) || !strcmp(line, "system\n")) ns++;
-        else if (!strncmp(line, "N ", 2)) nline = atol(line + 2);
+/* A problem file's line, read the same way by both passes of read_problem()
+ * (round 6, G3b; the wave kernel's src/wave/wave_main.cpp reads its files
+ * with the same function, word for word). The first pass had counted body,
+ * system and N lines by how they start - "body ", "system " or "system"
+ * alone, "N " - and the second read every line's first word, split at
+ * spaces, tabs and carriage returns. A line that one reading takes and the
+ * other does not ("system<TAB>s1", a body line after a space) gave the
+ * second pass more systems than the first had sized sys_names for, and it
+ * wrote past them (G3b, READ; the same fault crashed wave, VG3 MEASURED).
+ * Here a body, system or N line the counting would not count is refused by
+ * name, so the second pass meets exactly the lines the first counted. An N
+ * line's count must be a whole number, read as a long long on every host:
+ * atol() had read "N 2x" as 2, "N -5" as no N line at all, and "N
+ * 4294967298" as 2 where a long is 4 bytes and as 2^32 + 2 where it is 8.
+ * Returns the word, with strtok left after it for the line's fields, or
+ * NULL for a line both passes skip (a # line, a blank line, a line of
+ * spaces); *nval is an N line's count. `orig` is the line before strtok cut
+ * it. */
+static char *problem_word(char *line, const char *orig, size_t ln, const char *path, long long *nval){
+    if (line[0] == '#' || line[0] == '\n') return NULL;
+    const int isN = !strncmp(line, "N ", 2);
+    const int counted = !strncmp(line, "body ", 5) || !strncmp(line, "system ", 7) || !strcmp(line, "system\n") || isN;
+    if (isN){
+        const char *s = line + 2;
+        char *end = NULL;
+        errno = 0;
+        *nval = strtoll(s, &end, 10);
+        if (end == s || errno == ERANGE || (*end && !strchr(" \t\r\n", *end)))
+            die("line %zu of %s: 'N %.*s' does not give N, the bodies a system, as a whole number", ln, path,
+                (int)strcspn(s, "\r\n"), s);
     }
-    rewind(f);
+    char *w = strtok(line, " \t\r\n");
+    if (w && !counted && (!strcmp(w, "body") || !strcmp(w, "system") || !strcmp(w, "N"))){
+        const size_t at = (size_t)(w - line);
+        const char c = orig[at + strlen(w)];
+        die("line %zu of %s: '%s' %s; a body, system or N line starts at its first character with the word and a "
+            "space, and a system with no name is 'system' alone on its line", ln, path, w,
+            at ? "comes after a space, a tab or a carriage return" : c == '\t' ? "has a tab after it" :
+            c == '\r' ? "has a carriage return after it" : c == '\n' ? "is alone on its line" :
+            "ends the line, with no line end after it");
+    }
+    return w;
+}
+
+/* A problem file is text (round 6, G3b): a NUL byte or a Ctrl-Z (0x1A) is
+ * refused by line and character, on every host, from the bytes as they are
+ * on disk, before the file is read as text: strlen stops at a NUL, and
+ * Windows' text mode ends a file at its first Ctrl-Z, so the rest of a line,
+ * or of the file, had been dropped without a word (VG3, MEASURED). The line
+ * and character are what each host's text reading counts. wave scans the
+ * same way (src/wave/wave_main.cpp, problem_bytes()), in the same words. */
+static void problem_bytes(const char *path){
+    FILE *f = fopen(path, "rb");
+    if (!f) return;               /* the reading after refuses it by name */
+    size_t line = 1, col = 0;
+    for (int c; (c = getc(f)) != EOF; ){
+        col++;
+        if (c == '\n'){ line++; col = 0; }
+        else if (c == 0 || c == 0x1A)
+            die("line %zu of %s has %s, character %zu: a problem file is text", line, path,
+                c ? "a Ctrl-Z byte (0x1A)" : "a NUL byte", col);
+    }
+    fclose(f);
+}
+
+/* A problem file's value (round 6, G3b): hex at the run's format, through
+ * the one library call from_text() makes, into one element as from_text()
+ * allocates it, so a file that reads changes nothing, the library's calls
+ * included. Text that does not parse is refused at every format with its
+ * field and file named, in wave's words (src/wave/wave_main.cpp,
+ * hexval_or_die()); a value not finite in the run's format - an infinity,
+ * a NaN, or a number past the format's range, which rounds to an infinity -
+ * is refused in the sentence wave shares, with the format named.
+ * from_text() said only "cannot parse '1x': invalid argument", and a value
+ * not finite ran and stopped at the first flag it raised (VG3, MEASURED).
+ * Finite is read from the bits: the exponent field, below the sign bit, is
+ * all ones only for an infinity or a NaN, and is 11, 15 or 19 bits wide at
+ * binary64, binary128 and binary256. That is a selection, as bits_gt() is,
+ * with no library call. wave holds binary64 only: a value past binary64's
+ * range that binary128 or binary256 holds, such as 0x1p+2000, runs here at
+ * those formats, and wave refuses it (check_wave part 8 holds both). */
+static int finite_bits(const unsigned char *a){
+    const unsigned w = ESZ == 8 ? 11 : ESZ == 16 ? 15 : 19;
+    const uint32_t top = (uint32_t)a[ESZ - 1] << 16 | (uint32_t)a[ESZ - 2] << 8 | a[ESZ - 3];
+    const uint32_t ones = (1u << w) - 1;
+    return (top >> (23 - w) & ones) != ones;
+}
+static V problem_value(const char *s, const char *what, const char *path){
+    V v = valloc(1);
+    const char *in[1] = { s };
+    size_t bad = 0; uint32_t fl = 0;
+    if (cft_from_hex_char(dev, F, CFT_RNE, in, v, 1, &bad, &fl) != CFT_OK) die("cannot parse '%s' (%s in %s)", s, what, path);
+    if (!finite_bits(v))
+        die("'%s' (%s in %s) is not finite in %s", s, what, path, FI == 0 ? "binary64" : FI == 1 ? "binary128" : "binary256");
+    return v;
+}
+
+static void read_problem(const char *path){
+    /* the file is read once (round 6, G3b): both passes read its lines from
+     * memory, each through problem_word(); a line longer than the buffer,
+     * which fgets would hand on as two lines, is refused */
+    char line[2048];
+    char **txt = NULL;       /* the file's lines, as fgets gives them */
+    size_t ntxt = 0, captxt = 0;
+    problem_bytes(path);     /* no NUL and no Ctrl-Z: strlen and text mode see every byte */
+    FILE *f = fopen(path, "r");
+    if (f)
+        while (fgets(line, sizeof line, f)){
+            const size_t n = strlen(line);
+            if (n == sizeof line - 1 && line[n - 1] != '\n'){
+                const int c = getc(f);           /* a line of exactly 2047 characters ends here */
+                if (c != '\n' && c != EOF) die("line %zu of %s is longer than %d characters", ntxt + 1, path, (int)sizeof line - 1);
+            }
+            if (ntxt == captxt){
+                captxt = captxt ? 2 * captxt : 64;
+                txt = realloc(txt, captxt * sizeof *txt);
+                if (!txt) die("out of memory");
+            }
+            if (!(txt[ntxt] = malloc(n + 1))) die("out of memory");
+            memcpy(txt[ntxt++], line, n + 1);
+        }
+    if (!f || ferror(f)){
+        fprintf(stderr, "ias15_cft: --problem %s: %s\n", path, strerror(errno));
+        exit(2);
+    }
+    fclose(f);
+    /* first pass: count bodies and systems, find N */
+    long nb = 0, ns = 0;
+    long long nline = 0, nval = 0;
+    int haveN = 0;
+    for (size_t k = 0; k < ntxt; k++){
+        memcpy(line, txt[k], strlen(txt[k]) + 1);
+        const char *w = problem_word(line, txt[k], k + 1, path, &nval);
+        if (!w) continue;
+        if (!strcmp(w, "body")) nb++;
+        else if (!strcmp(w, "system")) ns++;
+        else if (!strcmp(w, "N")){ nline = nval; haveN = 1; }
+    }
     size_t Efile = ns ? (size_t)ns : 1;
-    if (nline < 0){ if (Efile > 1) die("an ensemble file needs an N line (bodies per system)"); nline = nb; }
+    if (!haveN){ if (Efile > 1) die("an ensemble file needs an N line (bodies per system)"); nline = nb; }
+    if (nline < 1 || nline > CFT_MAX_BODIES)
+        die("N = %lld bodies per system is outside 1..%d; memory and time here grow as E*N^2 (README, \"Scope\")",
+            nline, CFT_MAX_BODIES);
     N = (size_t)nline;
-    if (N < 1 || N > CFT_MAX_BODIES)
-        die("N = %zu bodies per system is outside 1..%d; memory and time here grow as E*N^2 (README, \"Scope\")",
-            N, CFT_MAX_BODIES);
     if ((size_t)nb != Efile * N) die("%ld body lines for %zu system(s) of %zu bodies in %s", nb, Efile, N, path);
     if (member >= 0){
         if ((size_t)member >= Efile) die("--member %d, but %s has %zu system(s)", member, path, Efile);
@@ -1131,17 +1258,41 @@ static void read_problem(const char *path){
     long in_cur = 0;        /* bodies read in that system */
     size_t i = 0;           /* bodies kept */
     int have_G = 0;
-    while (fgets(line, sizeof line, f)){
-        if (line[0] == '#' || line[0] == '\n') continue;
-        char *tok = strtok(line, " \t\r\n");
+    /* round 6, G3b: a name, G or E line with no value, and a body line with
+     * no name, are refused by name; each had handed strtok's NULL on
+     * (strncpy and from_text: a crash on a name or body line, MEASURED on
+     * the twin; atol on an E line), and an E line's count is read as the N
+     * line's is */
+    for (size_t k = 0; k < ntxt; k++){
+        memcpy(line, txt[k], strlen(txt[k]) + 1);
+        char *tok = problem_word(line, txt[k], k + 1, path, &nval);
+        free(txt[k]);
         if (!tok) continue;
-        if (!strcmp(tok, "name")){ strncpy(problem_name, strtok(NULL, " \t\r\n"), 63); }
-        else if (!strcmp(tok, "G")){ V s = from_text(strtok(NULL, " \t\r\n"), 1); vbcast(G, s, NMAX); free(s); have_G = 1; }
+        if (!strcmp(tok, "name")){
+            const char *t = strtok(NULL, " \t\r\n");
+            if (!t) die("a short name line in %s: it is 'name NAME'", path);
+            strncpy(problem_name, t, 63);
+        }
+        else if (!strcmp(tok, "G")){
+            const char *t = strtok(NULL, " \t\r\n");
+            if (!t) die("a short G line in %s: it is 'G value'", path);
+            V s = problem_value(t, "G", path); vbcast(G, s, NMAX); free(s); have_G = 1;
+        }
         else if (!strcmp(tok, "N")){ /* counted in the first pass */ }
-        else if (!strcmp(tok, "E")){ if ((size_t)atol(strtok(NULL, " \t\r\n")) != Efile) die("E line disagrees with the system count"); }
+        else if (!strcmp(tok, "E")){
+            const char *t = strtok(NULL, " \t\r\n");
+            char *end = NULL;
+            errno = 0;
+            const long long e = t ? strtoll(t, &end, 10) : -1;
+            if (!t || *end || errno == ERANGE || e != (long long)Efile) die("E line disagrees with the system count");
+        }
         else if (!strcmp(tok, "system")){
             if (cur >= 0 && in_cur != (long)N) die("system %ld has %ld bodies, not %zu", cur, in_cur, N);
             cur++; in_cur = 0;
+            /* the bound: the names were sized for the system lines the first pass counted */
+            if (cur >= ns || (member < 0 && (size_t)cur >= E))
+                die("system line %ld of %s is past the %ld the first pass counted: the two passes disagree", cur + 1,
+                    path, ns);
             const char *nm = strtok(NULL, " \t\r\n");
             if (member < 0) strncpy(sys_names[cur], nm ? nm : "", 31);
             else if (cur == member) strncpy(sys_names[0], nm ? nm : "", 31);
@@ -1151,12 +1302,16 @@ static void read_problem(const char *path){
             in_cur++;
             if (member >= 0 && cur != member){ continue; }
             if (i >= NB) die("too many body lines");
-            strncpy(body_names[i], strtok(NULL, " \t\r\n"), 31);
-            const char *fields[7]; for (int k = 0; k < 7; k++){ fields[k] = strtok(NULL, " \t\r\n"); if (!fields[k]) die("short body line"); }
+            /* the name and seven fields, or one refusal: a body line
+             * with no name, and one with a name and too few fields */
+            const char *bn = strtok(NULL, " \t\r\n"), *fields[7] = { 0 };
+            for (int k = 0; k < 7 && bn; k++) fields[k] = strtok(NULL, " \t\r\n");
+            if (!fields[6]) die("short body line");
+            strncpy(body_names[i], bn, 31);
             V s;
-            s = from_text(fields[0], 1); memcpy(E(mass, i), s, ESZ); free(s);
-            for (int k = 0; k < 3; k++){ s = from_text(fields[1 + k], 1); memcpy(E(X0, 3 * i + k), s, ESZ); free(s); }
-            for (int k = 0; k < 3; k++){ s = from_text(fields[4 + k], 1); memcpy(E(V0, 3 * i + k), s, ESZ); free(s); }
+            s = problem_value(fields[0], "a body's mass", path); memcpy(E(mass, i), s, ESZ); free(s);
+            for (int k = 0; k < 3; k++){ s = problem_value(fields[1 + k], "a body's position", path); memcpy(E(X0, 3 * i + k), s, ESZ); free(s); }
+            for (int k = 0; k < 3; k++){ s = problem_value(fields[4 + k], "a body's velocity", path); memcpy(E(V0, 3 * i + k), s, ESZ); free(s); }
             i++;
         }
         else if (!strcmp(tok, "active")){
@@ -1182,11 +1337,12 @@ static void read_problem(const char *path){
             long k = strtol(fields[0], &end, 10);
             if (*end || k < 0 || (size_t)k >= N) die("'zonal %s' in %s: k is a body of each system, 0 to %zu", fields[0], path, N - 1);
             zonal_k = (size_t)k;
-            ZR = from_text(fields[1], 1); ZJ2 = from_text(fields[2], 1); ZJ4 = from_text(fields[3], 1);
+            ZR = problem_value(fields[1], "the zonal R", path); ZJ2 = problem_value(fields[2], "the zonal J2", path);
+            ZJ4 = problem_value(fields[3], "the zonal J4", path);
             zonal_on = 1;
         }else die("unknown line '%s' in %s", tok, path);
     }
-    fclose(f);
+    free(txt);
     if (ns && in_cur != (long)N) die("the last system has %ld bodies, not %zu", in_cur, N);
     if (i != NB) die("read %zu bodies, expected %zu", i, NB);
     if (!have_G) die("no G line in %s", path);
