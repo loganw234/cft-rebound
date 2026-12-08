@@ -3,7 +3,7 @@
 # Copyright 2026 the cft-rebound contributors.
 #
 # The test of check-gpu's GPU_LEGS and GPU_SKIP reaching its second line,
-# check_wave's, by that name (round 6, G2; G3's note 3). Nothing runs: every
+# check_wave's, by that name (round 6). Nothing runs: every
 # case is `make -n check-gpu` with the variables, in TREE (a tree with its
 # third_party clones, so that make can plan the prerequisites), with the
 # Makefile under test given by -f. Each case holds which of the recipe's two
@@ -51,6 +51,12 @@ CASES = [
      False),
     ("check_records,check_zonal", "check_zonal", ("legs+skip", "check_records,check_zonal", "check_zonal"),
      ("NOT RUN", "GPU_LEGS does not name it"), False),
+    # a list may be spaced as well as commaed: each name its own, in either variable
+    ("check_records check_zonal", "", ("legs", "check_records,check_zonal"), ("NOT RUN", "GPU_LEGS does not name it"),
+     False),
+    ("check_records check_wave", "", ("legs", "check_records"), "runs", False),
+    ("", "check_records check_python", ("skip", "check_records,check_python"), "runs", False),
+    ("", "check_records check_wave", ("skip", "check_records"), ("NOT RUN", "GPU_SKIP names it"), False),
 ]
 
 MUTANTS = [
@@ -74,6 +80,12 @@ MUTANTS = [
     ("check_gpu's list keeps its spaces, not commas",
      "GPU_LEGS_C    = $(subst $(GPU_SPACE),$(GPU_COMMA),",
      "GPU_LEGS_C    = $(subst $(GPU_SPACE),$(GPU_SPACE),"),
+    ("a space in GPU_LEGS does not split two names (a comma still does)",
+     "GPU_LEGS_W    = $(subst $(GPU_COMMA),$(GPU_SPACE),$(GPU_LEGS))",
+     "GPU_LEGS_W    = $(subst $(GPU_COMMA),$(GPU_SPACE),$(subst $(GPU_SPACE),+,$(GPU_LEGS)))"),
+    ("a space in GPU_SKIP does not split two names (a comma still does)",
+     "GPU_SKIP_W    = $(subst $(GPU_COMMA),$(GPU_SPACE),$(GPU_SKIP))",
+     "GPU_SKIP_W    = $(subst $(GPU_COMMA),$(GPU_SPACE),$(subst $(GPU_SPACE),+,$(GPU_SKIP)))"),
     # this one reaches a tier, not check-gpu: the tiers' comparison must see it
     ("TIER: make check's check_wave line given one more argument",
      "--leg check_wave --mode full $(IN_WAVE) -- $(PYTHON) tools/check_wave.py --build $(B)\n",
