@@ -1158,6 +1158,38 @@ static void problem_bytes(const char *path){
     fclose(f);
 }
 
+/* A problem file's value (round 6, G3b): hex at the run's format, through
+ * the one library call from_text() makes, into one element as from_text()
+ * allocates it, so a file that reads changes nothing, the library's calls
+ * included. Text that does not parse is refused at every format with its
+ * field and file named, in wave's words (src/wave/wave_main.cpp,
+ * hexval_or_die()); a value not finite in the run's format - an infinity,
+ * a NaN, or a number past the format's range, which rounds to an infinity -
+ * is refused in the sentence wave shares, with the format named.
+ * from_text() said only "cannot parse '1x': invalid argument", and a value
+ * not finite ran and stopped at the first flag it raised (VG3, MEASURED).
+ * Finite is read from the bits: the exponent field, below the sign bit, is
+ * all ones only for an infinity or a NaN, and is 11, 15 or 19 bits wide at
+ * binary64, binary128 and binary256. That is a selection, as bits_gt() is,
+ * with no library call. wave holds binary64 only: a value past binary64's
+ * range that binary128 or binary256 holds, such as 0x1p+2000, runs here at
+ * those formats, and wave refuses it (check_wave part 8 holds both). */
+static int finite_bits(const unsigned char *a){
+    const unsigned w = ESZ == 8 ? 11 : ESZ == 16 ? 15 : 19;
+    const uint32_t top = (uint32_t)a[ESZ - 1] << 16 | (uint32_t)a[ESZ - 2] << 8 | a[ESZ - 3];
+    const uint32_t ones = (1u << w) - 1;
+    return (top >> (23 - w) & ones) != ones;
+}
+static V problem_value(const char *s, const char *what, const char *path){
+    V v = valloc(1);
+    const char *in[1] = { s };
+    size_t bad = 0; uint32_t fl = 0;
+    if (cft_from_hex_char(dev, F, CFT_RNE, in, v, 1, &bad, &fl) != CFT_OK) die("cannot parse '%s' (%s in %s)", s, what, path);
+    if (!finite_bits(v))
+        die("'%s' (%s in %s) is not finite in %s", s, what, path, FI == 0 ? "binary64" : FI == 1 ? "binary128" : "binary256");
+    return v;
+}
+
 static void read_problem(const char *path){
     /* the file is read once (round 6, G3b): both passes read its lines from
      * memory, each through problem_word(); a line longer than the buffer,
@@ -1244,7 +1276,7 @@ static void read_problem(const char *path){
         else if (!strcmp(tok, "G")){
             const char *t = strtok(NULL, " \t\r\n");
             if (!t) die("a short G line in %s: it is 'G value'", path);
-            V s = from_text(t, 1); vbcast(G, s, NMAX); free(s); have_G = 1;
+            V s = problem_value(t, "G", path); vbcast(G, s, NMAX); free(s); have_G = 1;
         }
         else if (!strcmp(tok, "N")){ /* counted in the first pass */ }
         else if (!strcmp(tok, "E")){
@@ -1270,14 +1302,16 @@ static void read_problem(const char *path){
             in_cur++;
             if (member >= 0 && cur != member){ continue; }
             if (i >= NB) die("too many body lines");
-            const char *bn = strtok(NULL, " \t\r\n");
-            if (!bn) die("short body line");
+            /* the name and seven fields, or one refusal: a body line
+             * with no name, and one with a name and too few fields */
+            const char *bn = strtok(NULL, " \t\r\n"), *fields[7] = { 0 };
+            for (int k = 0; k < 7 && bn; k++) fields[k] = strtok(NULL, " \t\r\n");
+            if (!fields[6]) die("short body line");
             strncpy(body_names[i], bn, 31);
-            const char *fields[7]; for (int k = 0; k < 7; k++){ fields[k] = strtok(NULL, " \t\r\n"); if (!fields[k]) die("short body line"); }
             V s;
-            s = from_text(fields[0], 1); memcpy(E(mass, i), s, ESZ); free(s);
-            for (int k = 0; k < 3; k++){ s = from_text(fields[1 + k], 1); memcpy(E(X0, 3 * i + k), s, ESZ); free(s); }
-            for (int k = 0; k < 3; k++){ s = from_text(fields[4 + k], 1); memcpy(E(V0, 3 * i + k), s, ESZ); free(s); }
+            s = problem_value(fields[0], "a body's mass", path); memcpy(E(mass, i), s, ESZ); free(s);
+            for (int k = 0; k < 3; k++){ s = problem_value(fields[1 + k], "a body's position", path); memcpy(E(X0, 3 * i + k), s, ESZ); free(s); }
+            for (int k = 0; k < 3; k++){ s = problem_value(fields[4 + k], "a body's velocity", path); memcpy(E(V0, 3 * i + k), s, ESZ); free(s); }
             i++;
         }
         else if (!strcmp(tok, "active")){
@@ -1303,7 +1337,8 @@ static void read_problem(const char *path){
             long k = strtol(fields[0], &end, 10);
             if (*end || k < 0 || (size_t)k >= N) die("'zonal %s' in %s: k is a body of each system, 0 to %zu", fields[0], path, N - 1);
             zonal_k = (size_t)k;
-            ZR = from_text(fields[1], 1); ZJ2 = from_text(fields[2], 1); ZJ4 = from_text(fields[3], 1);
+            ZR = problem_value(fields[1], "the zonal R", path); ZJ2 = problem_value(fields[2], "the zonal J2", path);
+            ZJ4 = problem_value(fields[3], "the zonal J4", path);
             zonal_on = 1;
         }else die("unknown line '%s' in %s", tok, path);
     }

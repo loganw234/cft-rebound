@@ -165,14 +165,33 @@
 #   8. Malformed problem files (round 6, G3b): a corpus generated here at
 #      check time (malformed_cases(); --malformed-out DIR writes it), each
 #      file run through this program and through the port, `ias15_cft
-#      --format fp64 --arith fma`, and held in each to its outcome - its exit
-#      status and whole sentence with nothing on stdout, or a whole run of
-#      its sample lines with nothing on stderr - and every run to having
-#      ended without a signal (a negative exit status on POSIX, an
-#      exception's NTSTATUS such as 0xC0000005 on Windows). The two programs
-#      read a problem file through the same function and refuse it in the
-#      same words: each file's sentence is one, held in both. 83 files at
-#      G3b, 166 runs. A NUL or a Ctrl-Z (0x1A) is refused from a scan of the
+#      --format fp64 --arith fma` (fp128 or fp256 where a file says), and
+#      held in each to its outcome - its exit status and whole sentence with
+#      nothing on stdout, or a whole run of its sample lines with nothing on
+#      stderr - and every run to having ended without a signal (a negative
+#      exit status on POSIX, an exception's NTSTATUS such as 0xC0000005 on
+#      Windows). The two programs read a problem file through the same
+#      function and refuse it in the same words: each file's sentence is
+#      one, held in both, but where the port's format is not binary64. 115
+#      files at G3b, 230 runs. A value that does not parse is refused at
+#      every format with its field and file named, and one not finite in the
+#      program's format with that format named; the port had said only
+#      "cannot parse '1x': invalid argument", and run a value not finite
+#      until its first flag (VG3, MEASURED). Every value field has a file,
+#      a position and a velocity at their first and last coordinates. Wave
+#      holds binary64: a value binary64 cannot hold that binary128 and
+#      binary256 can (0x1p+2000, 0x1.fffffffffffff8p+1023) it refuses, and
+#      the port runs at those formats, held so by name. THE PORT READER'S
+#      DIE MAP (port_die_map()) then reads every die( call in the port's
+#      read_problem() and every function of src/ias15_cft.c it calls,
+#      transitively, and holds that each is held by a file that passed -
+#      the port's exit status 3 and its sentence that die's and no other's -
+#      or listed in PORT_UNREACHABLE with the reason; one that is neither
+#      FAILs by name, as part 7's map does for this program. It prints each
+#      die with the files that hold it, and each file whose two outcomes
+#      differ with the format and the reason. At G3b: 33 die calls in eight
+#      functions, 27 held and 6 unreachable; 5 files differ, all at fp128 or
+#      fp256. A NUL or a Ctrl-Z (0x1A) is refused from a scan of the
 #      file's bytes, alike on every host: Windows' text mode had ended a file
 #      at a Ctrl-Z, so a body line after one was dropped without a word
 #      there (VG3, MEASURED); three files hold it, LF and CR LF, and a
@@ -1255,8 +1274,8 @@ def refusals(work, wave, dev, gpu):
          "at most %d (WAVE_MAXN, one workgroup)" % (maxn + 1, maxn)),
         ("%d bodies a system" % (cap + 1), many(cap + 1), [], 3, "N = %d bodies per system is outside 1..%d; memory and "
          "time here grow as E*N^2 (README, \"Scope\")" % (cap + 1, cap)),
-        ("a mass of inf", one.replace("body a 0x1p+0", "body a inf"), [], 3, "'inf' (a body's mass in {P}) is not finite: "
-         "the port would take it and abort on its first flag; this program refuses it before anything runs"),
+        ("a mass of inf", one.replace("body a 0x1p+0", "body a inf"), [], 3,
+         "'inf' (a body's mass in {P}) is not finite in binary64"),
         ("a position that does not parse", one.replace("body b 0x1p-10 0x1p+0", "body b 0x1p-10 zz"), [], 3,
          "cannot parse 'zz' (a body's position in {P})"),
         ("a short G line", one.replace("G 0x1p+0", "G"), [], 3, "a short G line in {P}: it is 'G value'"),
@@ -1515,7 +1534,7 @@ def m_sub(text, old, new, last=False):
 
 def malformed_cases():
     c = []
-    add = lambda what, text, outcome, more=(): c.append((what, text, list(more), outcome))
+    add = lambda what, text, outcome, more=(), pfmt="fp64": c.append((what, text, list(more), outcome, pfmt))
     w = lambda ln, word, why: (3, "line %d of {P}: '%s' %s%s" % (ln, word, why, M_RULE))
     TAB, SP, CR, ALONE, NOEND = ("has a tab after it", "comes after a space, a tab or a carriage return",
                                  "has a carriage return after it", "is alone on its line",
@@ -1641,6 +1660,68 @@ def malformed_cases():
         (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
     add("a Ctrl-Z alone as the file's last byte, after its last line end (Windows had run it, Linux read a line)",
         M_ONE + "\x1a", (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 1: a problem file is text"))
+    # a value that does not parse, or is not finite (G3b item 16): the port
+    # had said only "cannot parse '1x': invalid argument", naming neither
+    # the field nor the file, and run a value that is not finite until its
+    # first flag (VG3, MEASURED). Each field in a file of its own, and a
+    # position and a velocity at their first and last coordinates, so a
+    # field named wrongly fails by name. Finite is the format's: wave holds
+    # binary64, and the port runs at fp64 here unless a file says
+    # otherwise; the files after these hold the port at fp128 and fp256.
+    def bb(m="0x1p-10", x="0x1p+0", y="0x0p+0", z="0x0p+0", vx="0x0p+0", vy="0x1p+0", vz="0x0p+0"):
+        return M_ONE.replace(M_BB, "body b %s %s %s %s %s %s %s\n" % (m, x, y, z, vx, vy, vz))
+    cp = lambda v, what: (3, "cannot parse '%s' (%s in {P})" % (v, what))
+    nf = lambda v, what, fmt="binary64": (3, "'%s' (%s in {P}) is not finite in %s" % (v, what, fmt))
+    add("a body's mass that does not parse, '1x' (the port named neither the field nor the file until G3b)", bb(m="1x"),
+        cp("1x", "a body's mass"))
+    add("a body's x that does not parse, '1x'", bb(x="1x"), cp("1x", "a body's position"))
+    add("a body's z that does not parse, '0x1.8', no exponent", bb(z="0x1.8"), cp("0x1.8", "a body's position"))
+    add("a body's vx that does not parse, 'zz'", bb(vx="zz"), cp("zz", "a body's velocity"))
+    add("a body's vy in decimal, '1.5'", bb(vy="1.5"), cp("1.5", "a body's velocity"))
+    add("a body's vz that does not parse, '0x1p', an exponent with no digits", bb(vz="0x1p"), cp("0x1p", "a body's velocity"))
+    add("G that does not parse, '1x'", m_sub(M_ONE, "G 0x1p+0\n", "G 1x\n"), cp("1x", "G"))
+    zl = lambda r="0x1p+0", j2="0x1p-10", j4="0x1p-12": M_ONE + "active 2\nzonal 0 %s %s %s\n" % (r, j2, j4)
+    add("the zonal R that does not parse, '1x'", zl(r="1x"), cp("1x", "the zonal R"))
+    add("the zonal J2 that does not parse, '1x'", zl(j2="1x"), cp("1x", "the zonal J2"))
+    add("the zonal J4 that does not parse, '1x'", zl(j4="1x"), cp("1x", "the zonal J4"))
+    add("a body's mass of 'inf' (the port ran it to its first flag until G3b)", bb(m="inf"), nf("inf", "a body's mass"))
+    add("a body's y of 'nan'", bb(y="nan"), nf("nan", "a body's position"))
+    add("a body's vx of '-infinity'", bb(vx="-infinity"), nf("-infinity", "a body's velocity"))
+    add("G of '0x1p+1024', past binary64's range", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+1024\n"), nf("0x1p+1024", "G"))
+    add("the zonal J4 of 'inf'", zl(j4="inf"), nf("inf", "the zonal J4"))
+    hw = "0x1.fffffffffffff8p+1023"     # halfway between binary64's largest and 2^1024: to even, an infinity
+    add("a body's mass of '%s', halfway past binary64's largest, which rounds to inf" % hw, bb(m=hw), nf(hw, "a body's mass"))
+    # the port's format (G3b item 16): text that does not parse is refused
+    # at every format; a value is finite or not in the port's own format,
+    # which it names; and a value binary64 cannot hold that binary128 and
+    # binary256 can is refused by wave, which holds binary64 only, and run
+    # by the port at those formats
+    add("G of '0x1p+2000', the port at fp128, which holds it", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+2000\n"),
+        [nf("0x1p+2000", "G"), run1], pfmt="fp128")
+    add("G of '0x1p+2000', the port at fp256, which holds it", m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+2000\n"),
+        [nf("0x1p+2000", "G"), run1], pfmt="fp256")
+    add("a body's mass of '%s', the port at fp128, which holds it" % hw, bb(m=hw), [nf(hw, "a body's mass"), run1],
+        pfmt="fp128")
+    add("a body's mass of 'inf', the port at fp128", bb(m="inf"),
+        [nf("inf", "a body's mass"), nf("inf", "a body's mass", "binary128")], pfmt="fp128")
+    add("a body's y of 'nan', the port at fp256", bb(y="nan"),
+        [nf("nan", "a body's position"), nf("nan", "a body's position", "binary256")], pfmt="fp256")
+    add("a body's mass that does not parse, '1x', the port at fp128", bb(m="1x"), cp("1x", "a body's mass"), pfmt="fp128")
+    add("a body's vy in decimal, '1.5', the port at fp256", bb(vy="1.5"), cp("1.5", "a body's velocity"), pfmt="fp256")
+    # the port reader's other refusals, each in a file (G3b item 16: the
+    # die map below holds every one)
+    add("no G line", m_sub(M_ONE, "G 0x1p+0\n", ""), (3, "no G line in {P}"))
+    add("an ensemble with no N line", m_sub(M_ENS, "N 2\n", ""), (3, "an ensemble file needs an N line (bodies per system)"))
+    add("--member 5 of 2 systems", M_ENS, (3, "--member 5, but {P} has 2 system(s)"), ["--member", "5"])
+    add("a body line before the first system line, the count right",
+        "name ens\nG 0x1p+0\nN 2\n" + M_BA + "system s0\n" + M_BB, (3, "body line before the first system line in {P}"))
+    add("two active lines", M_ONE + "active 1\nactive 1\n", (3, "a second active line in {P}: a problem has one N_active"))
+    add("an active line of two fields", M_ONE + "active 1 2\n", (3, "'active 1 2' in {P}: the line is 'active n', one field"))
+    add("two zonal lines", zl() + M_ZL, (3, "a second zonal line in {P}: a problem has one oblate body, and the first zonal "
+                                         "line named body 0"))
+    add("a zonal line of five fields", zl(j4="0x1p-12 x"), (3, "a zonal line in {P} with a fifth field 'x': it is 'zonal k R J2 J4'"))
+    add("a zonal line whose body is not one, 'zonal 5'", M_ONE + "active 2\nzonal 5 0x1p+0 0x1p-10 0x1p-12\n",
+        (3, "'zonal 5' in {P}: k is a body of each system, 0 to 1"))
     add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
     return c
 
@@ -1649,12 +1730,13 @@ def malformed_write(out):
     """--malformed-out DIR: the corpus as files, and expect.txt beside them"""
     os.makedirs(out, exist_ok=True)
     lines = []
-    for n, (what, text, more, outcome) in enumerate(malformed_cases()):
+    for n, (what, text, more, outcome, pfmt) in enumerate(malformed_cases()):
         p = os.path.join(out, "m%02d.txt" % n)
         if text is not MISSING:
             with open(p, "wb") as f:
                 f.write(text.encode("utf-8"))
-        lines.append("m%02d %s%s: %s" % (n, what, " " + " ".join(more) if more else "", outcome))
+        lines.append("m%02d %s%s%s: %s" % (n, what, " " + " ".join(more) if more else "",
+                                            "" if pfmt == "fp64" else " (the port at --format %s)" % pfmt, outcome))
     with open(os.path.join(out, "expect.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print("check_wave: %d malformed files and expect.txt in %s" % (len(lines), out))
@@ -1673,9 +1755,11 @@ def malformed(work, wave, dev, cft):
     nothing on stderr - and every run to having ended without a signal."""
     cases = malformed_cases()
     a = ["--dt", "0.01", "--steps", "2", "--sample", "1", "--quiet"]
-    progs = (("wave", [wave] + list(dev)), ("ias15_cft", [cft, "--format", "fp64", "--arith", "fma"]))
+    # the port at fp64 unless the file names another format (G3b item 16)
+    progs = lambda pfmt: (("wave", [wave] + list(dev)), ("ias15_cft", [cft, "--format", pfmt, "--arith", "fma"]))
     signals, runs = [], 0
-    for n, (what, text, more, outcome) in enumerate(cases):
+    held, apart = [], []          # the port's refusals, for its die map; the files whose two outcomes differ
+    for n, (what, text, more, outcome, pfmt) in enumerate(cases):
         p = os.path.join(work, "malformed_%02d.txt" % n)
         if text is MISSING:
             if os.path.exists(p):
@@ -1685,7 +1769,7 @@ def malformed(work, wave, dev, cft):
                 f.write(text.encode("utf-8"))
         outs = outcome if isinstance(outcome, list) else [outcome, outcome]
         said, ok = [], True
-        for (name, cmd), want in zip(progs, outs):
+        for (name, cmd), want in zip(progs(pfmt), outs):
             q = subprocess.run(cmd + ["--problem", p] + a + more, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             runs += 1
             rc, out, err = q.returncode, q.stdout.decode("utf-8", "replace"), q.stderr.decode("utf-8", "replace").strip()
@@ -1704,7 +1788,11 @@ def malformed(work, wave, dev, cft):
                 said.append("%s rc %d%s" % (name, rc, "" if good else ", \"%s\": WANTED rc %d, \"%s\" and nothing on "
                                             "stdout (%d bytes)" % (err[:300], want[0], sentence[:300], len(out))))
             ok = ok and good
+        if outs[1][0] != "run":
+            held.append(("m%02d" % n, outs[1][0], outs[1][1], ok))
         same = outs[0] == outs[1]
+        if not same:
+            apart.append(("m%02d" % n, pfmt, outs))
         # ASCII only, every other character as its escape: a sentence may
         # carry a file's bytes (the BOM's U+FEFF), and under make on Windows
         # this program's stdout is cp1252, which cannot print it (G3b: the
@@ -1712,9 +1800,156 @@ def malformed(work, wave, dev, cft):
         verdict(ok, ("m%02d %s%s: %s; %s" % (
             n, what, " (%s)" % " ".join(more) if more else "", ", ".join(said),
             ("a whole run in both" if outs[0][0] == "run" else "the same sentence in both, \"%s\"" % outs[0][1]) if same
-            else "this program %s, the port %s" % outs)).encode("ascii", "backslashreplace").decode("ascii"))
+            else "this program %s, the port %s" % tuple("a whole run" if o[0] == "run" else "rc %d, \"%s\"" % o for o in outs)
+        )).encode("ascii", "backslashreplace").decode("ascii"))
     verdict(not signals, "no run of the %d files ended in a signal: %d runs, this program's and the port's%s"
             % (len(cases), runs, "" if not signals else ": NOT SO: " + "; ".join(signals)))
+    port_die_map(held, apart, sum(1 for c in cases if c[4] != "fp64"))
+
+
+# The port's problem-file reader: the die() calls part 8's map lists as no
+# file reaches, each with the reason (round 6, G3b item 16). Keyed by the
+# call's format string, as src/ias15_cft.c writes it.
+PORT_UNREACHABLE = {
+    "out of memory":
+        "an allocation the host cannot make; a file reaches it only with more lines, or more systems times N^2, than "
+        "the host's memory holds, which no test writes",
+    "system line %ld of %s is past the %ld the first pass counted: the two passes disagree":
+        "the bound on the system names: both passes read the same lines, held in memory, through problem_word(), so "
+        "the second meets exactly the system lines the first counted (wave's, part 7, is the same)",
+    "the last system has %ld bodies, not %zu":
+        "the first pass holds the body lines to E*N, a body line before the first system line is refused, and each "
+        "system but the last is held to N at the next system line, so the last holds N (wave's, part 7, is the same)",
+}
+PORT_ROOT = "read_problem"
+
+
+def c_functions(text):
+    """The function definitions of a C file's text (comments blanked by
+    c_source()): {name: [(first line, body text)]}, a name defined under
+    two #if branches listed twice."""
+    found = {}
+    for m in re.finditer(r"^[A-Za-z_][\w \t\*]*?\b([A-Za-z_]\w*)\s*\(([^;{}()]|\([^()]*\))*\)\s*\{", text, re.M):
+        if m.group(1) in ("if", "for", "while", "switch", "return", "sizeof"):
+            continue
+        depth, i = 0, m.end() - 1
+        while i < len(text):
+            c = text[i]
+            if c in "\"'":
+                j = i + 1
+                while j < len(text) and text[j] != c:
+                    j += 2 if text[j] == "\\" else 1
+                i = j + 1
+                continue
+            depth += c == "{"
+            depth -= c == "}"
+            i += 1
+            if depth == 0:
+                break
+        found.setdefault(m.group(1), []).append((text.count("\n", 0, m.start()) + 1, text[m.end() - 1:i], m.end() - 1))
+    return found
+
+
+def port_reader_dies():
+    """Every die( call in the port's read_problem() and in every function of
+    src/ias15_cft.c it calls, and they call, die itself aside: [{line, fmt,
+    fn, text}], fmt None where the first argument is not a string literal;
+    and the functions, in the order found."""
+    text = c_source(os.path.join(root, "src", "ias15_cft.c"))
+    fns = c_functions(text)
+    order, todo = [], [PORT_ROOT]
+    while todo:
+        f = todo.pop(0)
+        if f in order or f not in fns or f == "die":
+            continue
+        order.append(f)
+        for _, body, _ in fns[f]:
+            for m in re.finditer(r"\b([A-Za-z_]\w*)\s*\(", body):
+                if m.group(1) in fns and m.group(1) not in order and m.group(1) != "die":
+                    todo.append(m.group(1))
+    dies = []
+    for f in order:
+        for first, body, at in fns[f]:
+            for m in re.finditer(r"\bdie\s*\(", body):
+                args, end = call_args(body, m.end() - 1)
+                fmt = None
+                if args and re.fullmatch(r'("(?:[^"\\]|\\.)*"\s*)+', args[0]):
+                    fmt = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', args[0])).replace('\\"', '"').replace("\\\\", "\\")
+                dies.append({"line": first + body.count("\n", 0, m.start()), "fmt": fmt, "fn": f,
+                             "text": re.sub(r"\s+", " ", body[m.start():end])[:160]})
+    return dies, order
+
+
+def port_die_map(held, apart, nwide):
+    """THE PORT READER'S DIE MAP (round 6, G3b item 16): every die( call in
+    the port's read_problem() and what it calls (port_reader_dies()), held
+    by a part 8 file that passed - the port's exit status 3 and its sentence
+    that die's and no other's, the same sentence wave's - or listed in
+    PORT_UNREACHABLE with its reason. One that is neither FAILs by name, as
+    does a file whose port sentence is no die's or two dies', a die listed
+    unreachable that a file reaches, a listing that is no die's, and two
+    reachable dies with one sentence. Each die is printed with the files
+    that hold it, or the reason it is unreachable."""
+    dies, fns = port_reader_dies()
+    unread = [d for d in dies if d["fmt"] is None]
+    verdict(not unread and len(fns) > 1, "the port's reader, read from src/ias15_cft.c: %s() and the functions it "
+            "calls, %s; %d die calls in them%s" % (PORT_ROOT, ", ".join(fns[1:]), len(dies),
+                                                  "".join("; NOT READ: line %d %s" % (d["line"], d["text"]) for d in unread)))
+    dies = [d for d in dies if d["fmt"] is not None]
+    listed = set(PORT_UNREACHABLE)
+    stale = sorted(listed - set(d["fmt"] for d in dies))
+    verdict(not stale, "every port die listed unreachable is in the reader (%d listed)%s"
+            % (len(listed), "" if not stale else ": NOT SO, no such die: " + "; ".join(stale)))
+    holder, bad = {}, []
+    for f, rc, s, ok in held:
+        if rc != 3:
+            continue                                 # not a die(): the missing file is the reader's fprintf, exit 2
+        hits = [d for d in dies if fmt_regex(d["fmt"]).fullmatch(s)]
+        reach = [d for d in hits if d["fmt"] not in listed]
+        if not reach and hits:
+            bad.append("%s reaches a die listed unreachable (line %d)" % (f, hits[0]["line"]))
+        elif len(reach) != 1:
+            bad.append("%s's sentence is %s" % (f, "no die's" if not reach else "%d dies' (lines %s)" % (
+                len(reach), ", ".join(str(d["line"]) for d in reach))))
+        elif ok:
+            holder.setdefault(id(reach[0]), []).append(f)
+    reachable = [d for d in dies if d["fmt"] not in listed]
+    keys = [d["fmt"] for d in reachable]
+    for k in sorted(set(k for k in keys if keys.count(k) > 1)):
+        bad.append("two dies with one sentence, which no file can tell apart: die(\"%s\")" % k[:120])
+    for d in reachable:
+        if id(d) not in holder:
+            bad.append("die(\"%s\") at src/ias15_cft.c:%d (%s) is neither held by a file nor listed unreachable"
+                       % (d["fmt"][:120], d["line"], d["fn"]))
+    nheld = sum(1 for d in dies if id(d) in holder)
+    verdict(not bad, "the port reader's die map: its %d die calls are %d held by part 8's files, each file's exit status "
+            "3 and sentence that die's and no other's, and %d listed unreachable with the reason; none is neither%s"
+            % (len(dies), nheld, len(dies) - len(reachable), "" if not bad else ": NOT SO: " + "; ".join(bad)))
+    for d in dies:
+        if id(d) in holder:
+            hs = holder[id(d)]
+            print("    held: src/ias15_cft.c:%d %s() die(\"%s\"): %s" % (d["line"], d["fn"], d["fmt"][:100],
+                                                                   ", ".join(hs[:4]) + (" and %d more" % (len(hs) - 4) if len(hs) > 4 else "")))
+        elif d["fmt"] in listed:
+            print("    unreachable: src/ias15_cft.c:%d %s() die(\"%s\"): %s" % (d["line"], d["fn"], d["fmt"][:90],
+                                                                          PORT_UNREACHABLE[d["fmt"]]))
+    # where the two programs' outcomes differ, by the port's format, and why
+    why, wrong = [], []
+    for f, pfmt, (w, p) in apart:
+        fmt = {"fp128": "binary128", "fp256": "binary256"}.get(pfmt)
+        if fmt and w[0] == 3 and p[0] == "run" and w[1].endswith("is not finite in binary64"):
+            why.append("%s at %s: wave refuses a value binary64 cannot hold, and the port runs it, as %s holds it"
+                       % (f, pfmt, fmt))
+        elif fmt and w[0] == p[0] == 3 and w[1].endswith(" in binary64") and p[1] == w[1][:-len("binary64")] + fmt:
+            why.append("%s at %s: both refuse it as not finite, each naming its own format" % (f, pfmt))
+        else:
+            wrong.append("%s (the port at %s)" % (f, pfmt))
+    verdict(not wrong, "the two programs' outcomes differ only where the port's format is not binary64, which wave's is: "
+            "%d of the %d files at fp128 or fp256, a value binary64 cannot hold or a sentence naming each program's "
+            "format; at fp64 every file's outcome is one in both%s" % (len(apart), nwide,
+                                                                      "" if not wrong else ": NOT SO: " + "; ".join(wrong)))
+    for line in why:
+        print("    format: " + line)
 
 
 def c_source(path):

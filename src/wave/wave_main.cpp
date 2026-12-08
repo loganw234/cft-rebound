@@ -101,12 +101,17 @@ struct Problem {
     double zr = 0, zj2 = 0, zj4 = 0;
 };
 
+/* The port refuses the same text in the same words, the field and the file
+ * named (src/ias15_cft.c, problem_value(); round 6, G3b): it had said only
+ * "cannot parse '1x': invalid argument", and run a value that is not
+ * finite until its first flag. Finite is the format's: this program holds
+ * binary64, and the port at binary128 or binary256 runs a value such as
+ * 0x1p+2000 that this program refuses, each sentence naming its format. */
 static double hexval_or_die(const char *s, const char *what, const char *path){
     double v;
     if (!s) die(3, "a short %s line in %s: it is '%s value'", what, path, what);    /* rc 3, as every refusal of a file's content (G3b) */
     if (!wave_from_hex(s, &v)) die(3, "cannot parse '%s' (%s in %s)", s, what, path);
-    if (!is_finite(v)) die(3, "'%s' (%s in %s) is not finite: the port would take it and abort on its first flag; "
-                           "this program refuses it before anything runs", s, what, path);
+    if (!is_finite(v)) die(3, "'%s' (%s in %s) is not finite in binary64", s, what, path);
     return v;
 }
 
