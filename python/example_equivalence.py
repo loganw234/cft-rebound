@@ -407,7 +407,7 @@ def open_refusals_case(library):
 # check_gpu holds the device's run to, would be wall time's. So the probe
 # holds both fields at 0 - the first snapshot's - in a heartbeat, which
 # REBOUND runs after every step and before every save, and no append writes
-# them: the archive's every byte is the run's (tests/gate_real.c, sequence
+# them: the archive's size is the run's (tests/gate_real.c, sequence
 # 21, does the same). The refusal's size is held to the file's and printed
 # without it.
 #

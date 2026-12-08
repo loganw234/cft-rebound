@@ -3863,8 +3863,8 @@ static int env_case(int format, const char *fname){
  * reading a small archive after it, does not refuse: it cannot tell.
  * Item 37: an archive's size counts REBOUND's wall-clock entries, which
  * are wall time's, so each child holds both fields at 0 before every save
- * and no append writes them: every byte of its archive, and so every
- * decision of the guard, is the run's. No line prints an archive's size. */
+ * and no append writes them: its archive's size, and so every decision of
+ * the guard, is the run's. No line prints an archive's size. */
 #define GUARD_FILE_LIMIT 1048576LL
 #define GUARD_SAVE_EVERY 1000.0     /* kind 2's schedule: one save, at its start */
 
@@ -3905,10 +3905,12 @@ static long long gc_snapshots(const char *name){
  * snapshot's, a state's stream writing every field - before every save:
  * in the run's heartbeat (REBOUND runs one after every step and before
  * every save, simulation.c:504-513), and by hand before each save made by
- * hand after a step. No append writes them, and every byte of
- * the archive is the run's. rand_seed, drawn at creation from the time
- * and the pid, is the first snapshot's alone and the same size in every
- * run. The guard's bound counts both entries in every save (a state's
+ * hand after a step. No append writes them, and the archive's size and
+ * records are the run's. rand_seed, drawn at creation from the time and
+ * the pid (tools.c:58-62), is the first snapshot's alone: its value
+ * differs between runs and its size does not, and kind 4, whose run
+ * appends to the builder's archive, takes the builder's (below). The
+ * guard's bound counts both entries in every save (a state's
  * stream), and so does each save measured here. Nothing printed counts an
  * archive's size all the same. */
 static const char *const gc_wall_name[2] = { "walltime", "walltime_last_steps" };
@@ -4052,6 +4054,7 @@ static int guard_child_main(const char *P, long k){
     const int format = fm[(k / 100) % 3], accurate = (int)((k / 10) % 10), kind = (int)(k % 10);
     char line[128], last[128], prev[128];
     long long before = -1, snaps_before = -1;
+    unsigned int seed_w = 0;               /* the builder's rand_seed, for kind 4 */
     struct reb_simulation *r;
     cft_ias15_reserve(64);
     remove(P);
@@ -4079,6 +4082,7 @@ static int guard_child_main(const char *P, long k){
             gc_hold(w);
             reb_simulation_save_to_file(w, P);
         }
+        seed_w = w->rand_seed;
         reb_simulation_free(w);
         before = gc_size(P);
         snaps_before = gc_snapshots(P);
@@ -4095,6 +4099,14 @@ static int guard_child_main(const char *P, long k){
             return 1;
         }
     }else r = build(format, 0.01);
+    /* item 37: kind 4's run appends to the builder's archive, and REBOUND's
+     * append writes rand_seed when it differs from the first snapshot's
+     * (simulationarchive.c:483-495). Each simulation draws it at creation
+     * from the time and the pid (tools.c:58-62), on Windows the time's
+     * milliseconds alone (rebound.c:402-408), so whether the two drew the
+     * same one, and the archive's size, would be the clock's. Kind 2 loads
+     * the builder's from the archive. */
+    if (kind == 4) r->rand_seed = seed_w;
     cft_ias15_get_state(r)->accurate = accurate;
     r->save_messages = 1;
     if (kind == 1) reb_simulation_save_to_file_step(r, P, 1);
@@ -4221,8 +4233,8 @@ static int guard_child_main(const char *P, long k){
                "there is none\n", saves, unbounded);
     /* Item 37: the hold. Every snapshot after the first wrote neither of
      * REBOUND's wall-clock fields, and the first both (a state's stream):
-     * so each byte of the archive is the run's, and each decision of the
-     * guard, which reads its size, the same in every run of the case. */
+     * so the archive's size is the run's, and each decision of the guard,
+     * which reads it, the same in every run of the case. */
     {
         const long long w = gc_wall(P, 0);
         if (w == both)
