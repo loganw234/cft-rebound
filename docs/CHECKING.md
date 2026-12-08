@@ -16,9 +16,9 @@ a packager can rely on of an install.
 
 | target | what it means | measured |
 |---|---|---|
-| `make check` | every gate at every format; it **never skips** | 32 legs, 4 h 20 min on the project's Windows desktop beside other work, at `4f53e4d` (2026-12-04) |
-| `make check-quick` | the same gates with cheaper arguments, skipping a leg whose inputs are what they were when it last passed | cold on GitHub's runners, 1 h 20 min on Windows and 1 h 54 min on Linux a job, at 32 legs (2026-12-03, one run each) |
-| `make check-light` | every case, with most step counts scaled to a tenth | 32 legs, 2 h 9 min from clean, build included, on the desktop beside other work, at `882b963` (2026-12-04, one run) |
+| `make check` | every gate at every format; it **never skips** | 33 legs, 3 h 42 min on the project's Windows desktop beside other work, at `4a2474a` (2026-12-08, one run) |
+| `make check-quick` | the same gates with cheaper arguments, skipping a leg whose inputs are what they were when it last passed | cold on GitHub's runners, its make step 1 h 26 min on Windows and 1 h 52 min on Linux, at 33 legs, at `4a2474a` (run 48047182696, 2026-12-08: one run each, not an average) |
+| `make check-light` | every case, with most step counts scaled to a tenth | 33 legs, CHECKLIGHT_TBD from clean, build included, on the desktop beside other work, at CHECKLIGHT_TBD_AT (one run) |
 
 `make check` is the target whose meaning must not change, so it always
 executes everything, and a release is held to it. `check-light` is a
@@ -28,8 +28,10 @@ first in each: it refuses a `third_party/` clone not at its MANIFEST
 commit, and a README whose cft-fp256 row names another.
 
 On Windows, give every `make` the variables the README's "Building"
-names, and keep mingw64's `bin` on PATH: the programs the gates run
-need it.
+names, `PYTHON` a Python with mpmath among them, and keep mingw64's
+`bin` first on PATH: several gates compile and link with its `cc`,
+`check_headers` and `check_install` among them. The programs themselves
+no longer need it, since winpthreads is linked statically.
 
 ## The gate cache, and why a skip can be trusted
 
@@ -113,13 +115,18 @@ every name Python calls is exported.
 It runs this tree on `hip:0` as it is (tools/check_gpu.py). It is in no
 tier, never consults the gate cache, and refuses by name where there is
 no `hip:0`. It runs the witness's controls, the routes on the device and
-the GPU seam test, then the record-making legs in their quick forms with
-`CFT_REBOUND_ARTIFACT` naming the device, and since 1.0 every way in:
-the subprocess API (`gate_subprocess`), the drop-in's checkpoints
-(`gate_real` at all three formats, and `check_checkpoint`), Python (the
-`check-python` recipes), `check_version`, `check_record_grammar` and
-`check_dropin --wide256`. Its second line runs the wave kernel's gate on
-the GPU.
+the GPU seam test, then twenty legs with `CFT_REBOUND_ARTIFACT` naming
+the device, which `tools/check_gpu.py --list` prints: the record-making
+legs in their quick forms (check_records, check_equivalence,
+check_program_engine, check_ensemble, check_ring, check_replay,
+check_compare_run, check_zonal, check_reversal and check_corrector),
+check_dropin in its `--light` form, and since 1.0 every way in: the
+subprocess API (`gate_subprocess`), the drop-in's checkpoints
+(`gate_real` at each of the three formats, three legs, and
+`check_checkpoint`), Python (one leg, `check_python`, of the
+`check-python` recipe and its control), `check_version`,
+`check_record_grammar` and `check_dropin --wide256`. Its second line
+runs the wave kernel's gate on the GPU.
 
 - **The witness.** Every process a leg starts must print the device's
   `CFT_HIP_INFO` line, and its record, output and archive files must be
@@ -153,11 +160,48 @@ the GPU.
 `make wave-host` builds, and check-gpu's second line runs it on the
 kernel as `--device gpu --quick --expect '$(GPU_EXPECT)'`. It holds gate
 4's arithmetic, the records, the attempts files, the plants and the
-controls (docs/RING.md; docs/VALIDATION.md entry 56). Its scratch is
-`<build>/check_wave/<pid>`, removed after a pass unless `--keep`, and
-never `<build>/wave/`, where `make HIP=1 wave` puts the kernel.
+controls (docs/RING.md; docs/VALIDATION.md entry 56), and since 1.0 two
+parts more:
+- **Part 7, `wave`'s refusals.** A case for each sentence in
+  docs/PROGRAM.md's table but the missing GPU's: a run that must end in
+  that exit status and whole sentence and no other, with nothing on
+  stdout, and one flag stop, held after the header. It also reads every
+  `die(` call in `wave`'s source and fails on one that is neither held
+  by a case nor listed as unreachable with its reason. On the host twin
+  at `4a2474a`, 57 calls are compiled: 52 held by 66 cases, and 5
+  unreachable (MEASURED). A GPU build compiles 59: 51 held by 65 cases
+  and 8 unreachable, read from the source; part 7 has not run on a GPU
+  at these counts. It also holds that an `--attempts-dir`'s files are
+  left as they were by a run that does not write them, in five
+  scenarios.
+- **Part 8, malformed problem files.** 118 files, written at check time,
+  each run through `wave` and through the port, which must end alike,
+  differing only where the port's format is wider than binary64, and
+  no run may end in a signal. The same map as part 7's covers the port's
+  problem reader: 33 `die(` calls, 27 held by a file and 6 unreachable
+  (MEASURED at `4a2474a`).
 
-## For a packager: what check_headers holds of an install
+Its scratch is `<build>/check_wave/<pid>`, removed after a pass unless
+`--keep`, and never `<build>/wave/`, where `make HIP=1 wave` puts the
+kernel.
+
+## For a packager: what check_install and check_headers hold of an install
+
+`tools/check_install.py`, in every tier, stages an install through
+`DESTDIR` and holds the rest of what `make install` and `make uninstall`
+do: a planted pre-1.0 `cft_ias15_state.h` removed and that said, and a
+foreign one left and that said; `ias15_cft` and `wave` giving one
+version; `examples/dropin.c` built by the printed drop-in line, and a
+copy of `examples/` built with `examples/Makefile` against the stage,
+whose `dropin` must print what the first prints; on Windows, no
+installed program and no such example importing a `lib*.dll`, and the
+drop-in program printing from a shell with no msys64 on PATH what it
+prints in the build's; an uninstall that leaves nothing; a second
+`make` that has nothing to do; and, in a copy of the tree under a path
+with a space, `make all example`, the tiers' stage and `make
+install-python-lib` working, with the install's printed lines holding
+each directory as one word (CHANGELOG.md's check_install lines). It
+does not hold a macOS install, which has not been run.
 
 `tools/check_headers.py`, in every tier, installs into the build tree,
 compiles every installed header alone and together as C and as C++,

@@ -8,11 +8,14 @@ written. Nothing here describes 1.0: the README at the root and the
 documents in docs/ do. docs/VALIDATION.md, the record of every run, stays
 in docs/.
 
-These files were moved here for 1.0 (round 6, ROUND6.md's decision 8),
-unchanged, but for README-before-1.0.md, a copy of the old README with a
-note at its head. docs/VALIDATION.md, CLAUDE.md, ROADMAP.md, comments in
-the code and a few printed messages still cite them at the paths they
-had, given in the second column.
+These files were moved here for 1.0, in round 6, unchanged but for
+README-before-1.0.md, a copy of the old README with a note at its head.
+Being unchanged, their own relative links still resolve from where each
+file was, so from here a link to another file of the repository, such
+as ROUND3.md's to `src/ias15_cft.c`, leads nowhere: read it from the
+repository's root, or from docs/ for the files that were in docs/.
+docs/VALIDATION.md, ROADMAP.md and comments in the code still cite them
+at the paths they had, given in the second column.
 
 | file | was at | what it was |
 |---|---|---|

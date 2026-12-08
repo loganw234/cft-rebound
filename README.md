@@ -41,18 +41,26 @@ REBOUND's own IAS15 at binary64, the port's own records and runs at the
 wide formats, the software backend's run of the same arguments for
 `hip:N`, and the port for the wave kernel.
 
-- **The CPU:** `make check`, 32 legs, passed at main `4f53e4d` on
-  2026-12-04 on the project's Windows desktop. CI runs `make
+- **The CPU:** `make check`, 33 legs, passed at main `4a2474a` on
+  2026-12-08 on the project's Windows desktop. CI runs `make
   check-quick` and the Python recipes on Linux and Windows for every
   push, and `make check-light` nightly.
 - **`hip:N`:** round 6 ran `make HIP=1 check-gpu` on both GPUs on
-  2026-12-02 and 12-03, every process held to the software backend's,
-  then `gate_real`, `check_checkpoint` and the Python recipes again on the
-  RX 7600 at the merged tree. Its record is the CHANGELOG's check-gpu
+  2026-12-02 and 12-03, every process held to the software backend's.
+  On the RX 7600 it ended 82 ok and 1 FAIL, `check_python`, on a
+  refusal's wording that a fix then in progress changed; the Python
+  recipes, `gate_real` and `check_checkpoint` passed again on the RX 7600
+  at the merged tree. On the RTX 5060 Ti it ended 78 ok and 0 FAIL with
+  three legs not run, `check_compare_run`, `check_python` and
+  `check_dropin_wide256`, each of which passed on that GPU in a run of
+  its own or at the pin before. Its record is the CHANGELOG's check-gpu
   lines; round 6's VALIDATION entry is not written yet. [G2: the release
-  gate on both GPUs at the release candidate.]
+  gate on both GPUs at the release candidate, in place of these runs.]
 - **The wave kernel:** its records were the port's, bit for bit, on both
-  GPUs (docs/VALIDATION.md entry 56). [G3: the release-grade ladder.]
+  GPUs (docs/VALIDATION.md entry 56), and on round 6's ladder every
+  member of 527 Saturn-ring waves was the port's, and every member of
+  1,755 the other GPU's and the host twin's (2026-12-04; docs/PROGRAM.md,
+  "The ladder").
 - **"On the GPU"** means every process opened the GPU, not that every
   operation ran there: on the RX 7600, 84 of 19,434 counted calls of a
   binary64 Kepler run ran on the host, by design (entry 55).
@@ -62,12 +70,14 @@ wide formats, the software backend's run of the same arguments for
 **On the CPU,** at binary64, where the port is REBOUND bit for bit, it
 was about 2,000 times slower than REBOUND: 248.7 s against 0.11 s at 512
 bodies, 4.9 s against 4 ms on Kepler (docs/VALIDATION.md entry 37,
-2026-09-14). On the outer solar system REBOUND did 92,400 steps a second
-and the port 40.2 at binary64, 11.3 at binary128 and 3.6 at binary256
-(entry 23, 2026-09-10). That first factor buys only the ability to
+2026-09-14, on amd-arc-box, an Ubuntu 24.04 host). On the outer solar
+system REBOUND did 92,400 steps a second and the port 40.2 at binary64,
+11.3 at binary128 and 3.6 at binary256 (entry 23, 2026-09-10, on the
+project's Windows desktop). That first factor buys only the ability to
 change format. One run a row, MEASURED at older pins; round 3 has since
-made a few-body run 13 to 21 % slower (entries 43 and 45). [G4: these
-rows at the release candidate.] Memory and time: "Scope".
+made a few-body run 13 to 21 % slower, on the same desktop (entries 43
+and 45). [G4: these rows at the release candidate.] Memory and time:
+"Scope".
 
 **On a GPU, `hip:N` gives the same bits, and is not yet the fast
 path**: most library calls are a kernel launch each, and IAS15 makes
@@ -87,19 +97,36 @@ count of host and device calls. The RTX 5060 Ti's rows in entries 55 and
 56 were timed inside WSL, whose clock G3 measured 6.0 % short on
 2026-12-04, and are not repeated here.]
 
-**The wave kernel is the fast path, at binary64.** On the RX 7600 a
-Saturn ring of 4,096 waves of 64 bodies ran 59,315 system-steps a second
-by the kernel's clock (58,255 by the wall clock), and 527 waves 57,016
-(56,028), 362 steps each; one run a row, MEASURED at `82b75b8` on
-2026-11-18. An estimate that priced libcft's software binary64 for the
-527 waves had come to about 245 (both entry 56). [G3 and G4: the ladder
-at the release candidate, the RTX 5060 Ti's by the host's clock.]
+**The wave kernel is the fast path, at binary64.** Round 6's ladder
+(docs/PROGRAM.md) on the RX 7600, ROCm on native Linux: a Saturn ring of
+64-body waves, 7 massive bodies and 57 test particles each, 362 steps
+from a first step of 600 s, one run a row, MEASURED on 2026-12-04. "Whole
+run" is the process by the host's clock (`date`), opening the GPU and
+writing the record included; "kernel" is the program's own timer around
+its stepping launches.
+
+| waves (particles) | whole run | kernel | system-steps a second, by the kernel |
+|---|---|---|---|
+| 527 (30,039) | 4.06 s | 3.39 s | 56,359 |
+| 1,755 (100,035) | 11.54 s | 10.79 s | 58,907 |
+
+The same two rungs on the project's desktop CPU, shared: the host twin
+(`wave --device host`, the hardware's binary64 on one core) ran the
+527-wave rung in 179 s and the 1,755 in 667 s by its own `wall_seconds`
+(181 s and 676 s around the process), about 1,000 system-steps a second.
+The port, in libcft's software binary64, took from 06:50 to 14:44 to
+replay the 527 members on two shared hosts, four to six at a time on the
+desktop, and would take about 130 core-hours for the 1,755. [G4: the
+ladder at the release candidate on both GPUs; the RTX 5060 Ti's rows,
+timed by the host's clock, since its runs inside WSL read a clock about
+6 % short.]
 
 ## Quickstart
 
-Each block was run on Windows on 2026-12-04 at main `4f53e4d`, as
-written, or for the C fragments inside a whole program, except where it
-says otherwise.
+Each block was run on the project's Windows desktop as written, or for
+the C fragments inside a whole program, except where it says otherwise:
+on 2026-12-04 at main `4f53e4d`, and every block but Python's again on
+2026-12-08 at `4a2474a`.
 
 ### Building
 
@@ -117,11 +144,16 @@ toolchain from Git Bash, and the same variables for every `make` below:
     make OS=Windows_NT TMP=C:/Users/you/AppData/Local/Temp TEMP=C:/Users/you/AppData/Local/Temp \
          PYTHON=C:/path/to/python.exe libcft all programs
 
-On Windows, `ias15_cft` and any program linked with the drop-in need
-MSYS2's `libwinpthread-1.dll` when they run: keep `C:\msys64\mingw64\bin`
-on PATH, as an MSYS2 MINGW64 shell does, or copy the DLL beside the
-program. Without it a drop-in program does not start. The Python library
-and `wave` carry it inside. [R6]
+Give `PYTHON` a Python that has mpmath: the PATH line makes a bare
+`python` MSYS2's, which has none, and `tools/oracle.py` then stops at
+"No module named 'mpmath'" (MEASURED). Below, `$PYTHON` is that
+interpreter. The programs link winpthreads statically, so
+`ias15_cft.exe`, `wave.exe` and a drop-in program built by `make
+install`'s lines start from any shell, with no msys64 directory on PATH:
+each imports only `KERNEL32.dll` and `msvcrt.dll` (MEASURED).
+
+A tree whose path has a space builds and installs (round 6, MEASURED in
+`check_install`, a leg of every tier).
 
 ### The drop-in, from C
 
@@ -191,12 +223,22 @@ Ask for a whole run in one call: the wide state does not survive it, and
 a run split in two lands on other bits (one to six ulps over twenty
 Kepler steps, docs/VALIDATION.md entry 23). A setting the port cannot
 honour is refused before anything runs, with 1 returned and the reason
-printed. **But today a failed program run crashes the caller:** when
-`ias15_cft` itself fails, because it cannot be found or started or it
-refuses its device, `cft_rebound_steps()` crashes the calling process
-instead of returning non-zero as its header promises (measured on
-2026-12-04; a fix is scheduled for 1.0). `examples/roundtrip.c` is the
-worked example.
+printed. When `ias15_cft` itself fails, because it cannot be found or
+started, refuses its device or stops mid-run, the call returns non-zero
+and leaves `r` untouched, and prints one line of its own after whatever
+the program or the shell printed:
+
+    cft_rebound: C:/no/such/dir/ias15_cft.exe failed: it exited with status 1 (see the record
+    file ...; if it did not start, is ias15_cft on PATH, or CFT_REBOUND_IAS15 set?)
+
+Run here with `opt.program` naming a missing file, and with an artifact
+the program refuses at open: each returned 1 with `r->t` still 0. With
+`opt.program` left NULL the call runs `$CFT_REBOUND_IAS15` if it is set;
+else the program at the path fixed when the library was built, which
+`make install` makes the installed one, if that file is there; else
+`ias15_cft` on PATH. `opt.verbose` echoes the command first, on a line
+beginning `cft_rebound runs: `. `examples/roundtrip.c` is the worked
+example.
 
 ### Python
 
@@ -232,13 +274,14 @@ loader, the Windows rule and the rest.
 
     build/ias15_cft --format fp128 --problem data/problems/kepler.txt --dt 0.05 --epsilon 0 \
                     --steps 252 --sample 63 --max-iter 24 > kepler_fp128.rec
-    python tools/oracle.py kepler_fp128.rec
+    $PYTHON tools/oracle.py kepler_fp128.rec      # a Python with mpmath ("Building")
 
 A record is text with every value an exact hex float (docs/RECORD.md), so
 two records diff bit for bit, and the oracle scores one from its exact
-bits. The program's own `--max-iter` is REBOUND's 12 at every format:
-pass 24 at binary128 and 60 at binary256, the caps the other ways in
-choose. docs/PROGRAM.md has its options, problem files and ensembles.
+bits: run here, max dE/E 1.447e-23 over two orbits. The program's own
+`--max-iter` is REBOUND's 12 at every format: pass 24 at binary128 and
+60 at binary256, the caps the other ways in choose. docs/PROGRAM.md has
+its options, problem files and ensembles.
 
 ### On a GPU: `hip:N`
 
@@ -262,36 +305,81 @@ software-only libcft, and `hip:0` is then refused by name. For Python,
 
 ### The wave kernel
 
-[G3: the wave kernel's section: its problem format, its refusals, the
-ladder, and how its records are held.]
+`wave` is a program of its own: many small systems at once, each by the
+port's IAS15 step in the FMA form, in the hardware's binary64, one
+system a workgroup on a GPU. It reads the port's problem files, at most
+64 bodies a system, and writes the port's record, meant to be the bits
+of `ias15_cft --format fp64 --arith fma` and held to them on named runs
+(the support table). `--device host`, the default, runs the same source
+on the CPU, the host twin:
 
-Today (docs/VALIDATION.md entry 56): `src/wave/` is the port's step in
-the FMA form at the hardware's binary64, one system a workgroup on a
-GPU, and it refuses by name what it does not carry, any format but
-binary64 among them.
+    make wave-host
+    build/wave_host --problem data/problems/kepler.txt --dt 0.05 --steps 252 --sample 252 > kepler_wave.rec
+    $PYTHON tools/compare_run.py kepler_wave.rec --problem data/problems/kepler.txt \
+            --format fp64 --arith fma --rerun-engine loop
 
-    make wave-host          # the host twin, build/wave_host (run here)
-    build/wave_host --problem data/problems/kepler.txt --dt 0.05 --steps 252 --sample 252
-    make HIP=1 wave         # the kernel itself, build/wave (not run here)
+Run here: the record was this tree's `ias15_cft` rerun, "IDENTICAL: 2
+samples, 36 values, and its trailer", RESULT: PASS. On a GPU host (not
+run here; round 6 ran the kernel on both GPUs on 2026-12-04):
+
+    make HIP=1 [the HIP variables above] wave
+    build/wave --device gpu --device-info        # the GPU it would use; runs nothing
+    build/wave --device gpu --problem FILE ... > waves.rec
+
+It refuses by name, before anything runs, what it does not carry: any
+format but binary64, REBOUND's form, a system of more than 64 bodies, a
+malformed problem file, and the rest. docs/PROGRAM.md has its options,
+every refusal's sentence, its limits and the ladder.
 
 ## Installing
 
-    make install PREFIX=/usr/local     # DESTDIR=... is honoured; make uninstall removes it
+    make install PREFIX=/usr/local     # DESTDIR=... is honoured; make uninstall removes it all
 
-It installs the six headers in `include/` and libcft's three; the
-libraries `libcft_rebound.a`, `libcft_ias15.a` and `libcft.a`; and the
-`ias15_cft` program, which the subprocess API runs. It then prints a
-compile and a link line for each way in, with your paths; on Windows
-they carry `-DBUILDINGLIBREBOUND`, for a REBOUND linked statically. In
-every suite tier `tools/check_headers.py` installs into the build tree
-and builds and runs a program by each printed line. `make example` ran
-it here, into a stage.
+with the same variables as the build (on Windows, `OS=Windows_NT` and
+the rest). It installs the six headers in `include/` and libcft's three;
+the libraries `libcft_rebound.a`, `libcft_ias15.a` and `libcft.a`; and
+in `bin/` the `ias15_cft` program, which the subprocess API runs, and
+`wave` beside it: the wave kernel in a tree built with `HIP=1`, the host
+twin otherwise, and the install says which. It then prints a compile
+and a link line for each way in, with your paths, to copy into your own
+build; `examples/Makefile` is a REBOUND program's makefile with them
+added. `ias15_ref` is not installed, nor the Python library, which is
+built against the REBOUND wheel of one interpreter: `make
+install-python-lib` copies it into `LIBDIR` (docs/PYTHON.md).
 
-`wave`, `ias15_ref` and the Python library are not installed (`make
-install-python-lib` puts the last in `LIBDIR`). An install over one made
-before 1.0 leaves that one's `cft_ias15_state.h`, and `make uninstall`
-does not remove it. [R6: installing on each platform; a `HIP=1` install
-and the GPU runtime it links; `wave` beside `ias15_cft`.]
+- **Windows** (MSYS2 MINGW64, run here at `4a2474a` into a scratch
+  PREFIX): the printed lines carry `-DBUILDINGLIBREBOUND`, for a REBOUND
+  linked statically, and `-l:libwinpthread.a`. The installed
+  `ias15_cft --version` and `wave --version` ran from a PowerShell whose
+  PATH held only `C:\Windows\System32` and `C:\Windows`, and both
+  examples, built against the install, ran.
+- **Linux:** the same lines without the define, and with `-lm` in place
+  of `-lws2_32 -l:libwinpthread.a`. CI's ubuntu-24.04 job runs
+  `check_install` for every push.
+- **With a GPU** (Linux; not run here): `make HIP=1 [the HIP variables]
+  install`. The printed lines add the GPU runtime after `-lrebound`:
+  `-L/opt/rocm/lib -Wl,-rpath,/opt/rocm/lib -lamdhip64 -lstdc++` on ROCm,
+  and `-L/usr/local/cuda/lib64 -Wl,-rpath,/usr/local/cuda/lib64 -lcudart
+  -lstdc++ -lpthread -ldl -lrt` under HIP's NVIDIA layer (round 6,
+  MEASURED on the RX 7600 and the RTX 5060 Ti). In `examples/Makefile`
+  set `HIP=1` and the same HIP variables.
+- **macOS:** not run. [R4: macOS, run once.]
+- **Over an install from before 1.0,** `make install` and `make
+  uninstall` remove the `cft_ias15_state.h` it left (1.0 has no such
+  header) and say so; a file of that name that no install wrote is
+  left, and that is said too.
+- **A PREFIX with a space** installs, and the printed `-I` and `-L` are
+  quoted where the directory has one. `examples/Makefile` does not take
+  such a PREFIX given as an absolute path: it hands `-I$(PREFIX)/include`
+  and `-L$(PREFIX)/lib` to the shell unquoted, which splits them, and the
+  build stops at "cft_rebound.h: No such file or directory" (MEASURED).
+  Give it a relative PREFIX without a space, as `make example` does, or
+  copy the printed lines instead.
+
+`tools/check_headers.py` and `tools/check_install.py`, legs of every
+suite tier, install into a stage and build and run a program by each
+printed line (docs/CHECKING.md says what else they hold). `make example`
+runs both examples against a staged install.
 
 ## Scope: what it integrates, and what it refuses
 
@@ -402,19 +490,19 @@ libcft's own ABI, 0.18, is pinned by commit, outside the promise.
 
 ## Checking it yourself
 
-`make check` runs every gate at every format and never skips: 32 legs,
-about 4 h 20 min on the project's desktop beside other work (at
-`4f53e4d`). `make check-quick` runs them with cheaper arguments and skips
-a leg whose executed inputs are byte for byte those of its last pass,
-saying so. CI runs it from a cold cache for every push, CPU only, and
-fails by name unless every leg ran: 1 h 20 min on Windows and 1 h 54 min
-on Linux at 32 legs (2026-12-03, one run each). `make check-light`
-scales most step counts to a tenth: 2 h 9 min from clean, build
-included, at 32 legs on the shared desktop (2026-12-04, one run).
-`make check-python` and its control are in no tier, and CI runs them;
-`make HIP=1 check-gpu` runs on a GPU host only. docs/CHECKING.md says
-what each holds, and what `check_headers` holds of an install, for a
-packager.
+`make check` runs every gate at every format and never skips: 33 legs,
+3 h 42 min on the project's desktop beside other work (at `4a2474a`,
+2026-12-08, one run). `make check-quick` runs them with cheaper
+arguments and skips a leg whose executed inputs are byte for byte those
+of its last pass, saying so. CI runs it from a cold cache for every
+push, CPU only, and fails by name unless every leg ran: 1 h 26 min on
+Windows and 1 h 52 min on Linux at 33 legs (at `4a2474a`, 2026-12-08,
+one run each). `make check-light` scales most step counts to a tenth:
+CHECKLIGHT_TBD from clean, build included, at 33 legs on the shared
+desktop (CHECKLIGHT_TBD_AT, one run). `make check-python` and its control
+are in no tier, and CI runs them; `make HIP=1 check-gpu` runs on a GPU
+host only. docs/CHECKING.md says what each holds, and what
+`check_headers` and `check_install` hold of an install, for a packager.
 
 ## What was found
 
@@ -462,8 +550,9 @@ checks before it links.
 - docs/RECORD.md: the record, v1.
 - docs/ENSEMBLE.md, docs/HORIZON.md and docs/RING.md: ensembles, when
   binary64 stops being enough, and the Saturn ring's tools.
-- docs/CHECKING.md: the suites, the gate cache, CI, check-gpu, and
-  check_headers' scope; with the source tree's layout.
+- docs/CHECKING.md: the suites, the gate cache, CI, check-gpu, the wave
+  kernel's gate, and what check_install and check_headers hold of an
+  install; with the source tree's layout.
 - docs/VALIDATION.md: every run and what it said, failures included.
 - docs/history/: plans and measurements before 1.0, with an index.
 - examples/: `dropin.c`, `roundtrip.c`, and a REBOUND program's Makefile
