@@ -25,8 +25,10 @@
 #       when every leg, check_wave's line and the seam passed on that host at
 #       that commit with nothing left out. Its heading names its host and
 #       its commit and speaks for no other host. Then the reader's own
-#       control (below) on that run's logs. Exit 0 when every run given is a
-#       PASS of the gate, 1 otherwise.
+#       control (below) on that run's logs. One run: exit 0 when it is a
+#       PASS of the gate, 1 otherwise. Several runs without --joint: no
+#       verdict, said in the heading, and exit 2 whatever each run's is.
+#       The seam script's sha256 is printed from the run's src/SHA256SUMS.
 #   gate_summary.py summary --joint RUNDIR RUNDIR [--repo REPO] [--out FILE]
 #       THE GATE's verdict: the two runs read as above, refused (exit 2)
 #       unless one is the RX 7600's (kind rx) and the other the RTX 5060
@@ -247,6 +249,15 @@ def when(timed, pattern, after=None):
         if (after is None or t >= after) and rx.search(line):
             return t
     return None
+
+
+def seam_sha(rundir, facts):
+    """The seam script's sha256 as the run's src/SHA256SUMS records it (the
+    launcher's copy of the tree's hw/gpu/p1p2_seam.py), and the host's."""
+    m = re.search(r"^([0-9a-f]{64}) [ *]p1p2_seam\.py$", read(os.path.join(rundir, "src", "SHA256SUMS")) or "", re.M)
+    host = (facts.get("scripts_sha256") or "").split()
+    return "p1p2_seam.py sha256 %s (the run's src/SHA256SUMS)%s" % (
+        m.group(1) if m else "NOT RECORDED", "; on the host %s" % host[2] if len(host) > 2 else "")
 
 
 def mmss(s):
@@ -829,6 +840,7 @@ def summarize(rundir, repo, known=()):
                   f.get("status_setup", "-"), f.get("status_start", "-"), f.get("status_end", "-")))
     out.append("- pins: %s" % ", ".join("%s %s" % (k[4:], v_[:12]) for k, v_ in f.items() if k.startswith("pin_")))
     out.append("- bundles: %s; scripts %s" % (f.get("bundles_sha256"), f.get("scripts_sha256")))
+    out.append("- the seam script: %s" % seam_sha(rundir, f))
     out.append("- build: %s; backend_hip.o %s" % (f.get("build"), f.get("backend_hip_o")))
     out.append("- device: %s" % f.get("probe"))
     out.append("- lock: waited %s; taken %s; %s" % (f.get("lock_wait"), f.get("lock_taken", f.get("lock")),
@@ -1277,13 +1289,17 @@ def main():
                          "of both hosts' runs at one commit (gate_summary.py summary --joint).", ""]
     else:
         head = ["# %d runs, each for its own host only: no joint verdict" % len(verdicts), ""]
-        head += lines + ["", "Each summary below speaks for its own host. The release gate's verdict is the joint "
-                         "summary of both hosts' runs at one commit (gate_summary.py summary --joint).", ""]
+        head += lines + ["", "Each summary below speaks for its own host. This is not the release gate's verdict, "
+                         "whatever the runs' own verdicts are, and it exits 2, as a verdict refused does. The gate's "
+                         "verdict is the joint summary of both hosts' runs at one commit (gate_summary.py summary "
+                         "--joint).", ""]
     text = "\n".join(head) + "\n".join(texts)
     if a.out:
         with open(a.out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     sys.stdout.write(text)
+    if len(verdicts) > 1 and not a.joint:
+        return 2            # several runs without --joint: no verdict, never 0
     return 0 if allpass else 1
 
 
