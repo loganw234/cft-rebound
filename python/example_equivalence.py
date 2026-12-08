@@ -415,17 +415,22 @@ def open_refusals_case(library):
 # name had carried the pid, and the refusal quotes the path, so the device's
 # run and its software replay differed on that line and in the probe's
 # command line, and check_gpu planted into neither command (G2, MEASURED on
-# the RX). The probe makes a directory of its own, unique on disk, and names
+# the RX). The case makes a directory of its own, unique on disk, and names
 # the file in it the same in every run, longer than the 32 characters the
-# refusal keeps of a path, so that only the name is printed; its command line
-# carries no path.
+# refusal keeps of a path, so that only the name is printed; the probe has
+# the path from its environment, and its command line carries none.
+#
+# Item 40: the probe's line that the wall-clock fields are in the first
+# snapshot alone is its statement. The case counts them itself, by its own
+# walk of the archive's records once the probe has ended, and then removes
+# the directory (VR7, MEASURED in gate_real: a child that said so over an
+# archive carrying wall time passed).
 ARCHIVE_GUARD_PROBE = r"""
-import os, re, shutil, struct, sys, tempfile
+import os, re, struct, sys
 sys.path.insert(0, sys.argv[1])
 import rebound, cft_rebound
 lib = cft_rebound.load(sys.argv[2])
-work = tempfile.mkdtemp(prefix="cft_rebound_guard_")
-path = os.path.join(work, "cft_rebound_python_guard_probe.bin")
+path = os.environ["CFT_PY_GUARD_PROBE_ARCHIVE"]
 WALL = (b"walltime", b"walltime_last_steps")
 BOTH = sum(16 + len(w) + 1 + 8 for w in WALL)
 def walk():
@@ -490,8 +495,35 @@ try:
           "alone" if w == BOTH else "NOT alone (%d bytes of them)" % w, said or ""))
 finally:
     sa = sim = None
-    shutil.rmtree(work, ignore_errors=True)
 """
+
+
+GUARD_PROBE_ENV = "CFT_PY_GUARD_PROBE_ARCHIVE"
+GUARD_PROBE_NAME = "cft_rebound_python_guard_probe.bin"
+GUARD_WALL = (b"walltime", b"walltime_last_steps")
+GUARD_WALL_BOTH = sum(16 + len(w) + 1 + 8 for w in GUARD_WALL)
+
+
+def archive_wall_bytes(path):
+    """The bytes of REBOUND's wall-clock entries in the archive at path, by
+    a walk of its records (each {uint64 size of the name, uint64 size of the
+    data, the name, the data}; a blob footer of 12 bytes after each "end");
+    -1 when the file is missing or the walk does not end on its last byte."""
+    import struct
+    try:
+        b = open(path, "rb").read()
+    except OSError:
+        return -1
+    i, w = 64, 0
+    while i + 16 <= len(b):
+        sn, sd = struct.unpack_from("<QQ", b, i)
+        name = b[i + 16:i + 16 + sn].split(b"\0")[0]
+        if name in GUARD_WALL:
+            w += 16 + sn + sd
+        i += 16 + sn + sd
+        if name == b"end":
+            i += 12
+    return w if i == len(b) else -1
 
 
 def archive_guard_case(library):
@@ -508,16 +540,25 @@ def archive_guard_case(library):
     stderr, once. Item 37: REBOUND's wall-clock fields are held at 0 before
     every save, and must be in the first snapshot alone; the size the
     refusal names must be the archive's, and is not printed. Item 39: the
-    probe's archive is in a directory of the probe's own, and neither its
-    command line nor anything printed names the process.
+    probe's archive is in a directory of the case's own, and neither its
+    command line nor anything printed names the process. Item 40: the case
+    counts the wall-clock entries in that archive itself.
     """
+    import shutil
     import subprocess
+    import tempfile
     print("\nthe automatic archive's guard, from Python, in a process of its own with "
           "CFT_REBOUND_ARCHIVE_LIMIT=1 (a limit of 1 MiB):")
     e = dict(os.environ)
     e["CFT_REBOUND_ARCHIVE_LIMIT"] = "1"
-    p = subprocess.run([sys.executable, "-c", ARCHIVE_GUARD_PROBE, HERE, library], env=e,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    work = tempfile.mkdtemp(prefix="cft_rebound_guard_")
+    e[GUARD_PROBE_ENV] = os.path.join(work, GUARD_PROBE_NAME)
+    try:
+        p = subprocess.run([sys.executable, "-c", ARCHIVE_GUARD_PROBE, HERE, library], env=e,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        wall = archive_wall_bytes(e[GUARD_PROBE_ENV])
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     line = next((l for l in p.stdout.splitlines() if l.startswith("GUARD|")), "")
     f = line.split("|", 10)
     if len(f) != 11:
@@ -527,8 +568,12 @@ def archive_guard_case(library):
     steps, n, loaded = int(steps), int(n), int(loaded)
     hook = p.stderr.count("cft-rebound: CFT_REBOUND_ARCHIVE_LIMIT is set:")
     named = all(w in said for w in ("automatic archive", "past 1048576", "It is stopped"))
+    counted = wall == GUARD_WALL_BOTH
     good = (how == "refused" and named and within == "within" and sched == "stopped" and n > 0
-            and loaded == n and last == "is" and names == "is" and held == "alone" and hook == 1)
+            and loaded == n and last == "is" and names == "is" and held == "alone" and counted and hook == 1)
+    if not counted:
+        held = "NOT alone by the archive's own count, %d bytes of them, not %d%s (the probe said: %s)" % (
+            wall, GUARD_WALL_BOTH, " - its walk FAILED" if wall < 0 else "", held)
     print("  %s %s after %d steps%s; the size it names %s the archive's; REBOUND's wall-clock fields, held at 0, "
           "in its first snapshot %s; the archive %s the limit, its schedules %s; %d of %d snapshots load by "
           "REBOUND's own load, and the last %s the state refused; the hook said so %d time%s"

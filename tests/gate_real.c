@@ -4316,6 +4316,12 @@ static int guard_case(int format, const char *fname){
         remove(out);
         remove(P);
         const int rc = sw_child("--guard-child", P, fk * 100 + acc * 10 + kind, out);
+        /* item 40: the parent counts REBOUND's wall-clock entries in the
+         * archive itself, by its own walk of the records; the child's line
+         * is the child's statement and not the check (VR7, MEASURED: a
+         * child that said yes over an archive carrying wall time passed) */
+        const long long wall = gc_wall(P, 0), wall_want = gc_wall_entries();
+        const int counted = wall == wall_want;
         sw_read(out, buf, sizeof buf);
         sw_line(buf, "guard-child: before, the archive", l0, sizeof l0);
         if (!sw_line(buf, "guard-child: refused after", l1, sizeof l1))
@@ -4399,15 +4405,16 @@ static int guard_case(int format, const char *fname){
             remove(out2);
         }
         const int intact = n_snap > 0 && loads == 3 * n_snap && is_last && resumes == 5;
-        int good = rc == 0 && named && stopped && intact && names_size && clear;
+        int good = rc == 0 && named && stopped && intact && names_size && clear && counted;
         if (kind == 2)      good = good && steps == 0 && was_past && unchanged && snaps == snaps_before;
         else if (kind == 4) good = good && steps == 0 && was_past && grown && snaps == snaps_before + 1;
         else                good = good && within && bounded && same_run && replayed
                                    && (kind != 5 || strstr(which, "an add's"));
         char held[240];
         snprintf(held, sizeof held, "the size it names %s the archive's at that check; REBOUND's wall-clock "
-                 "fields, held at 0, %s", names_size ? "is" : "is NOT", clear ? "in its first snapshot alone"
-                 : "NOT in its first snapshot alone");
+                 "fields, held at 0, %s", names_size ? "is" : "is NOT", clear && counted ? "in its first "
+                 "snapshot alone" : counted ? "NOT in its first snapshot alone, by the child's word"
+                 : "NOT in its first snapshot alone, by the archive's own count");
         if (!past)
             snprintf(got, sizeof got, "%s after %ld steps (the check: %s); %s; the archive %lld snapshots, %s the "
                      "limit, %s; %d of %d loads by %s, %s and %s; the last (after %ld steps) %s the run's state "
@@ -4427,7 +4434,11 @@ static int guard_case(int format, const char *fname){
                      path_name[2], is_last ? "is" : "is NOT", resumes);
         printf("  %-6s %s  item 30, accurate = %d, %s, the limit 1 MiB (the test hook, in a child): %s\n", fname,
                good ? "ok  " : "FAIL", acc, kind_name[kind], got);
-        if (!clear)
+        if (!counted)
+            printf("  %-6s FAIL  item 30, that case's archive carries wall time, by its own count: %lld bytes of "
+                   "REBOUND's wall-clock entries in it, not %lld%s; the child said: %.200s\n", fname, wall,
+                   wall_want, wall < 0 ? " (the walk FAILED)" : "", l10[0] ? l10 + 13 : "(nothing)");
+        else if (!clear)
             printf("  %-6s FAIL  item 30, that case's archive carries wall time: %.300s\n", fname, l10[0] ? l10 + 13
                    : "(the child did not say)");
         ok = good && ok;
