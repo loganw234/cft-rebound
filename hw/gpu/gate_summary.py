@@ -47,8 +47,13 @@
 #       THE READER'S CONTROL alone: planted failures, each in a copy of the
 #       run's logs, each landing exactly once or refused, each of which must
 #       turn the verdict to FAIL naming what was planted (every leg in turn,
-#       a verdict line taken out, a count, check_wave, the seam, the tree,
-#       the stop, the controls' section, the closing count; and for a FAIL
+#       a verdict line taken out, a count, a FAIL line under an ok verdict,
+#       a witness clause, a device line, a control of the witness's,
+#       check_wave in check-gpu.log and in check-wave-alone.log, the seam
+#       and a FAIL line in it, THE CONTROL's FAIL read as ok and its make
+#       returning 0, the tree and its status at the end, the stop, the
+#       controls' section, the closing count; each only where the run has
+#       its target, and a plant whose target is absent is not made; for a FAIL
 #       marked KNOWN, its line changed by a character and its count raised
 #       by one, each of which must take the mark away).
 #   gate_summary.py stamp FILE MIRROR
@@ -1028,6 +1033,16 @@ def plants(hostdir, mode):
         j = cgl.find("\npython3 tools/check_wave.py ")
         if j >= 0:
             add("check_wave's line and all it printed taken out", "check-gpu.log", cgl[j:], "\n", "check_wave")
+    # check_wave's line run on its own after make stopped (check-wave-alone.log)
+    wa = read(os.path.join(hostdir, "check-wave-alone.log")) or ""
+    wl = [l for l in wa.splitlines() if l.startswith("  ok   ")]
+    if wl:
+        pick = wl[len(wl) // 2]
+        add("one of check_wave's verdicts turned to FAIL (check-wave-alone.log)", "check-wave-alone.log", pick,
+            pick.replace("  ok   ", "  FAIL ", 1), "check_wave")
+    if re.findall(r"^RESULT: PASS$", wa, re.M):
+        add("check_wave's RESULT turned to FAIL (check-wave-alone.log)", "check-wave-alone.log", "\nRESULT: PASS",
+            "\nRESULT: FAIL", "check_wave")
     sp = read(os.path.join(hostdir, "p1p2.log")) or ""
     sl = re.findall(r"^p1p2_seam: \d+ ok, 0 FAIL$", sp, re.M)
     if sl:
