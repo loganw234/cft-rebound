@@ -521,7 +521,7 @@ own_session() {   # at the start: the session this run leads, recorded, or that 
     sid=$(awk -v p="$me" '$1 == p { print $3; exit }' "$pf")
     lead=$(awk -v s="$sid" '$1 == s { sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, ""); print; exit }' "$pf")
     if run_leader "$lead"; then
-        readme session_sid "$sid (its leader, pid $sid: ${lead:0:160})"
+        readme session_sid "$sid (its leader, pid $sid: $lead)"
         readme session_shell "$me"
     else
         readme session_sid "none: this run leads no session of its own (session ${sid:-not listed}, led by: ${lead:-not listed}); leftovers and a stop signal nothing, they report"
