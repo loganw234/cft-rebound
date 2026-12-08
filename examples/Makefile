@@ -19,6 +19,11 @@
 #        REBOUND_LIB=../build/librebound.a
 #
 # (The repository root's `make example` does exactly that, and runs it.)
+#
+# A PREFIX with a space in it is not supported here: make cannot hold a
+# space in a variable, and an absolute PREFIX that has one fails to build
+# (MEASURED, round 6). In a tree under such a path, give a relative PREFIX
+# without one, as the repository root's `make example` does.
 
 CC      ?= gcc
 PREFIX  ?= /usr/local

@@ -662,22 +662,45 @@ $(ASM): $(CFTLIB)
 # that `programs` rewriting every .cfta does not relink the engine on each
 # suite run (tools/embed_programs.py says why that matters on Windows).
 #
-# Up to date after itself (round 6, R6). The header follows the .cfta's
-# times, and `programs` rewrote every .cfta, so after a build that made
-# the header and then ran `programs` (make all programs, and every tier)
-# the header was older than its inputs for good: every later `make` ran
-# the embedding again, and `make -n` listed it and every compile after it
-# (12 commands, G1, MEASURED). Two things now, and a second `make` does
-# nothing:
-#   - `programs` gives each .cfta it rewrote with the same bytes its time
-#     from before, so a .cfta changes time only when it changes;
-#   - a header the embedding left as it was, because it already holds
-#     every image, gives the .cfta that were newer than it its own time,
-#     which is true of them. That settles in one `make` a tree built
-#     before these rules.
-# Putting `programs` first does not do it: make had read the .cfta's
-# times before an order-only `programs` ran (MEASURED). What either rule
-# writes is unchanged, byte for byte.
+# Up to date after itself (round 6, R6). The embedding writes the header
+# only when its bytes change, so a header that followed its inputs' times
+# was older than them for good after any change that left its bytes as
+# they were, and every later `make` ran the embedding again: first
+# `programs` rewriting every .cfta with the same bytes (12 commands in
+# `make -n`, G1, MEASURED), then, after item 5's fix for that, a touch or
+# a comment edit of tools/embed_programs.py, a checkout, or a pin move
+# that rebuilds cft-asm with the same images (`make -q` rc 1 for good,
+# both embeddings in every make; VR6, MEASURED at ef7420f, f91d3b3 and
+# 63aeddb). So each embedding is held by a stamp (item 13):
+#   - the rule makes $(B)/<family>_images.stamp, touched as it starts, so
+#     it is newer than every input once the embedding has seen them, and
+#     older than a header the embedding rewrites; a failed embedding
+#     removes it;
+#   - the header follows the stamp by a rule whose recipe is a bare `+@`:
+#     no command, marked recursive. Make reads the header's own time again
+#     after it, so a run that left the header's bytes alone rebuilds
+#     nothing, and one that changed them rebuilds what includes it, in
+#     that make. It must be `+`: `make -q` and `make -n` take any other
+#     recipe, an empty one included, as having made the header new, and
+#     `make -q` then stayed at 1 for good (MEASURED). And it must be bare:
+#     `+@:` settles as well, but after a change that left a header's bytes
+#     alone `make -n` printed its `:` in every run until the header next
+#     changed, and check_install's step 5 reads `make -n` (MEASURED, GNU
+#     make 4.4.1; 4.3 and 3.81 BELIEVED the same, and step 5 runs there);
+#   - a header that is missing makes its stamp out of date
+#     (EMBED_MISSING), so a deleted header is made again by one make.
+# One `make` settles a tree built before these rules: it has no stamp.
+# `programs` still gives each .cfta it rewrote with the same bytes its
+# time from before, so a suite's `programs` does not run the embedding.
+# What either rule writes is unchanged, byte for byte.
+#
+# Not settled, and rightly (VR6 finding 6, MEASURED): a change to
+# tools/gen_programs.py that alters what it writes. The tiers build `all`
+# before `programs`, so `all` embeds the .cfta as checked in, and
+# `programs` then rewrites them with new bytes. The header is then truly
+# out of date, and check_install's step 5 fails that once; the next make
+# embeds the new .cfta. Commit the .cfta `make programs` writes with the
+# change, and no tier sees it.
 #
 # cft-asm by its absolute path (round 6, R6, item 9). On Windows, when make
 # was started from a native Python whose environment held
@@ -690,10 +713,15 @@ $(ASM): $(CFTLIB)
 # Quoted (item 12): the absolute path holds the tree's own, and a tree under
 # C:\Users\First Last\ split it at the space - "unrecognized arguments",
 # where the relative path never had one (VR6, MEASURED).
-$(B)/gravity_images.h: tools/embed_programs.py $(GRAVITY_CFTA) $(ASM)
+EMBED_MISSING = $(if $(wildcard $(B)/$(1)_images.h),,embed-header-missing)
+.PHONY: embed-header-missing
+embed-header-missing: ;
+$(B)/gravity_images.stamp: tools/embed_programs.py $(GRAVITY_CFTA) $(ASM) $(call EMBED_MISSING,gravity)
 	@mkdir -p $(B)
-	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name gravity --out $@ $(GRAVITY_CFTA)
-	@for f in $(filter $(GRAVITY_CFTA),$?); do test "$$f" -nt $@ && { touch -r $@ "$$f" || exit 1; }; done; true
+	@touch $@
+	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name gravity --out $(B)/gravity_images.h $(GRAVITY_CFTA) || { rm -f $@; exit 1; }
+$(B)/gravity_images.h: $(B)/gravity_images.stamp
+	+@
 
 .PHONY: programs
 programs: $(ASM)
@@ -841,11 +869,15 @@ endif
 # environment held NoDefaultCurrentDirectoryInExePath, the relative path
 # was not found (FileNotFoundError, MEASURED). The header's bytes do not
 # change with it. Quoted, for a tree whose path has a space (item 12).
+# Held by a stamp, as gravity's is and for the same reason (item 13).
 CFTPROGS      := third_party/cft-fp256/programs
 NORMALABS_SRC := $(foreach f,fp64 fp128 fp256,$(CFTPROGS)/normalabs-$(f).cfta)
-$(B)/normalabs_images.h: tools/embed_programs.py $(NORMALABS_SRC) $(ASM)
+$(B)/normalabs_images.stamp: tools/embed_programs.py $(NORMALABS_SRC) $(ASM) $(call EMBED_MISSING,normalabs)
 	@mkdir -p $(B)
-	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name normalabs --out $@ $(NORMALABS_SRC)
+	@touch $@
+	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name normalabs --out $(B)/normalabs_images.h $(NORMALABS_SRC) || { rm -f $@; exit 1; }
+$(B)/normalabs_images.h: $(B)/normalabs_images.stamp
+	+@
 
 # ---------------------------------------------------------------------
 # Suite legs go through tools/gate_cache.py. `check` runs them with
@@ -1017,32 +1049,44 @@ CHECK_HEADERS := $(PYTHON) tools/check_headers.py --build $(B) --stage $(HSTAGE)
 #   - examples/Makefile and the two programs' sources, which it copies and
 #     builds against the install, and dropin.c, which it also builds by the
 #     printed line and runs;
-#   - what the install copies: the public headers, both libraries, libcft,
-#     ias15_cft, and wave as this build installs it ($(WAVE_INSTALL));
+#   - what the install copies: the public headers, libcft's three headers
+#     ($(CFT_PUBLIC_H)), both libraries, libcft, ias15_cft, and wave as
+#     this build installs it ($(WAVE_INSTALL));
 #   - what the drop-in programs take from the build and not the install:
 #     librebound.a and REBOUND's headers;
 #   - what its second make runs: `make programs` (tools/gen_programs.py,
-#     every programs/*.cfta it rewrites, cft-asm) and gravity's embedding
-#     (tools/embed_programs.py, cft-asm, the header it would rewrite).
+#     every programs/*.cfta it rewrites, cft-asm) and both embeddings
+#     (tools/embed_programs.py, cft-asm, their .cfta, the headers they
+#     would rewrite), which step 5 runs and step 6 compares with the copy's.
+# libcft's headers and the normalabs ones were missing until item 14
+# (VR6 finding 7, READ).
 # What it leaves changed under build/ and programs/: nothing but the times
 # of programs/out/*.cftp, which `make programs` writes again with the same
 # bytes, as every tier's own `programs` does, and no rule reads (MEASURED).
+# Step 5 puts back every other time it moves: the embedding's inputs' and
+# stamps' (item 13).
 # Not in the key: the tree's times, which `make -q` reads; the toolchain;
 # the sources the copy builds from beyond those above, since what it
 # guards is the Makefile's paths; and this make's command line, which
 # reaches its make through MAKEFLAGS
 # (PREFIX and BINDIR are in libcft_rebound's bytes, HIP in libcft's).
+# The key is therefore not everything the leg reads: a source of the
+# copy's that changes holds the leg until one of the inputs above changes.
 # $(MAKE) is in CHECK_INSTALL and not in the recipe line, so make -n does
 # not run the leg (MEASURED). INSTALL_GOALS are what the tiers build, less
 # the phony `programs`, which it runs itself.
 INSTALL_GOALS := all wave-host archive version-probes $(WAVE_INSTALL) $(PIC_OBJ)
+# libcft's headers that `make install` copies, and `make uninstall` removes.
+CFT_PUBLIC_H  := $(addprefix $(CFT)/include/,cft.h cft_config.h cft.hpp)
 IN_INSTALL  := --input tools/check_install.py --input Makefile --input examples/Makefile \
                --input examples/dropin.c --input examples/roundtrip.c $(patsubst %,--input %,$(PUBLIC_H)) \
+               $(patsubst %,--input %,$(CFT_PUBLIC_H)) \
                --input $(B)/libcft_rebound.a --input $(B)/libcft_ias15.a --input $(CFTLIB) \
                --input $(B)/ias15_cft$(EXE) --input $(WAVE_INSTALL) --input $(B)/librebound.a \
                $(patsubst %,--input %,$(sort $(wildcard $(REB)/rebound.h $(REB)/integrator_*.h))) \
                --input tools/gen_programs.py --input tools/embed_programs.py --input $(ASM) \
-               $(patsubst %,--input %,$(sort $(wildcard programs/*.cfta))) --input $(B)/gravity_images.h
+               $(patsubst %,--input %,$(sort $(wildcard programs/*.cfta))) --input $(B)/gravity_images.h \
+               $(patsubst %,--input %,$(NORMALABS_SRC)) --input $(B)/normalabs_images.h
 CHECK_INSTALL := $(PYTHON) tools/check_install.py --make "$(MAKE)" --build $(B) --reb $(REB) --cc "$(CC)" \
                  --up-to-date "$(INSTALL_GOALS)"
 # tools/check_exports.py (round 6, R7, item 12): every name the Python
@@ -1298,7 +1342,7 @@ install: all $(CFTLIB) $(WAVE_INSTALL)
 	$(INSTALL) -m 644 $(B)/libcft_ias15.a '$(DESTDIR)$(LIBDIR)/'
 	$(INSTALL) -m 755 $(B)/ias15_cft$(EXE) '$(DESTDIR)$(BINDIR)/'
 	$(INSTALL) -m 755 $(WAVE_INSTALL) '$(DESTDIR)$(BINDIR)/wave$(EXE)'
-	$(INSTALL) -m 644 $(CFT)/include/cft.h $(CFT)/include/cft_config.h $(CFT)/include/cft.hpp '$(DESTDIR)$(INCLUDEDIR)/'
+	$(INSTALL) -m 644 $(CFT_PUBLIC_H) '$(DESTDIR)$(INCLUDEDIR)/'
 	$(INSTALL) -m 644 $(CFTLIB) '$(DESTDIR)$(LIBDIR)/'
 	@echo
 	@echo "installed into $(DESTDIR)$(PREFIX). In your own build, beside REBOUND's headers and library:"
@@ -1345,7 +1389,7 @@ install-python-lib: $(B)/$(SHLIB)
 uninstall:
 	rm -f '$(DESTDIR)$(LIBDIR)/$(SHLIB)' \
 	      $(if $(CFT_SHLIB_EXTRA),'$(DESTDIR)$(LIBDIR)/$(notdir $(CFT_SHLIB_EXTRA))')
-	for f in $(notdir $(PUBLIC_H)) cft.h cft_config.h cft.hpp; do rm -f '$(DESTDIR)$(INCLUDEDIR)'/"$$f"; done
+	for f in $(notdir $(PUBLIC_H) $(CFT_PUBLIC_H)); do rm -f '$(DESTDIR)$(INCLUDEDIR)'/"$$f"; done
 	rm -f '$(DESTDIR)$(LIBDIR)/libcft_rebound.a' '$(DESTDIR)$(LIBDIR)/libcft_ias15.a' \
 	      '$(DESTDIR)$(LIBDIR)/libcft.a'
 	rm -f '$(DESTDIR)$(BINDIR)/ias15_cft$(EXE)' '$(DESTDIR)$(BINDIR)/wave$(EXE)'

@@ -56,7 +56,15 @@ compiled into libcft_rebound.
      1.0: one `make GOALS` must settle that, with neither file's bytes
      changed, and `make -q GOALS` return 0 again. That make runs gravity's
      embedding, and on Windows every make here runs with
-     NODEFAULTCURRENTDIRECTORYINEXEPATH=1 (make_env, item 9).
+     NODEFAULTCURRENTDIRECTORYINEXEPATH=1 (make_env, item 9). Then
+     tools/embed_programs.py and cft-asm are made newer, as a touch, a
+     comment edit, a checkout or a pin move that rebuilds cft-asm leaves
+     them, with what they write the same (item 13): one `make GOALS` must
+     run both embeddings once, rewrite neither header, relink nothing, and
+     leave `make -q GOALS` at 0 and `make -n GOALS` listing no command (a
+     header recipe of `+@:` printed `:` there). The three files' times,
+     and the two embedding stamps', are then put back as they were, and
+     `make -q GOALS` must return 0 and `make -n GOALS` list no command.
   6. A TREE UNDER A PATH WITH A SPACE (round 6, R6, item 12). Items 9 and
      11 gave cft-asm by its absolute path, which holds the tree's, and in a
      tree under C:\\Users\\First Last\\ `make` split it at the space. So
@@ -80,7 +88,10 @@ compiled into libcft_rebound.
      probe that names anything but the library and libcft fails and
      makes no file.
      About 2 min on the desktop, `make all example` most of it (MEASURED,
-     2026-12-07: 127 s, 119 of them that make).
+     2026-12-07: 127 s, 119 of them that make). It is a build from clean,
+     so it slows with the machine's load: 95 to 133 s on a quiet desktop,
+     and up to 359 s with every core busy (VR6, MEASURED). A slow step 6
+     on a loaded host is not a hung one.
 
 A leg of all three tiers, beside check_headers (round 6, R6, item 8; the
 Makefile's IN_INSTALL names its inputs). Exit 0 when every check passes;
@@ -351,6 +362,114 @@ def spaced_tree(make, build, work):
             % (rc, len(held), "none left" if not left else "left: " + " ".join(left)))
 
 
+def up_to_date(make, build, goals):
+    """5. Up to date after itself, in the built tree (the docstring's 5)."""
+    print("check_install: up to date after itself (%s)" % " ".join(goals), flush=True)
+    rc, out = run_make(make + ["-q"] + goals)
+    if not verdict(rc == 0, "`make -q %s` in the built tree: rc %d (0: nothing to do)" % (" ".join(goals), rc)):
+        # Not settled: the makes below would build what a later leg of a
+        # tier reads, mid-suite. Say what make would do, and stop.
+        rc, out = run_make(make + ["-n"] + goals)
+        cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
+        print("           `make -n` lists %d command(s)%s; the rest of this step is not run, since a make here "
+              "would build what a later leg reads" % (len(cmds), ", the first: " + cmds[0][:160] if cmds else ""))
+        return
+    # The embedding stamps' times as the build left them, put back at the end
+    # (item 13): the makes below touch them.
+    stamps = [(p, os.stat(p)) for p in (os.path.join(build, n + "_images.stamp") for n in ("gravity", "normalabs"))
+              if os.path.exists(p)]
+    rc, out = run_make(make + ["--no-print-directory", "programs"])
+    rc2, out2 = run_make(make + ["-q"] + goals)
+    if not verdict(rc == 0 and rc2 == 0, "and again after `make programs` rewrote every programs/*.cfta: "
+                   "rc %d" % rc2) and rc:
+        print(out[-2000:])
+    rc, out = run_make(make + ["-n"] + goals)
+    cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
+    verdict(rc == 0 and cmds == [], "`make -n %s` lists no command%s" % (" ".join(goals),
+            "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
+    # A tree built before these rules: a gravity .cfta newer than the header
+    # that already holds its image. One make must settle it, bytes unchanged.
+    rc, out, _ = make_says(make + ["--no-print-directory", "-s", "--eval",
+                                   "check-install-gravity-cfta: ; @echo $(GRAVITY_CFTA)",
+                                   "check-install-gravity-cfta"])
+    cfta = out.split()[0] if rc == 0 and out.split() else None
+    cfta_st = None
+    header = os.path.join(build, "gravity_images.h")
+    if verdict(cfta is not None and cfta.endswith(".cfta") and os.path.exists(header),
+               "the gravity programs, read from the Makefile: %s, the first of %d" % (cfta, len(out.split()))):
+        before = open(cfta, "rb").read(), open(header, "rb").read()
+        cfta_st = os.stat(cfta)
+        now = time.time()
+        os.utime(cfta, (now, now))
+        newer = os.path.getmtime(cfta) > os.path.getmtime(header)
+        rc, out = run_make(make + ["--no-print-directory"] + goals)
+        rc2, out2 = run_make(make + ["-q"] + goals)
+        same = (open(cfta, "rb").read(), open(header, "rb").read()) == before
+        if not verdict(newer and rc == 0 and rc2 == 0 and same,
+                       "%s made newer than the header, as a tree built before 1.0 has it: one `make` settles "
+                       "it (rc %d), then `make -q` rc %d, both files' bytes %s"
+                       % (cfta, rc, rc2, "unchanged" if same else "CHANGED")) and rc:
+            print(out[-2000:])
+    # A change that leaves both headers' bytes as they were (round 6, R6,
+    # item 13; VR6 finding 5): the embedding's script and the assembler made
+    # newer, as a touch, a comment edit, a checkout or a pin move that
+    # rebuilds cft-asm leaves them. Before item 13's stamps every later make
+    # ran both embeddings and `make -q` stayed at 1. One make must run each
+    # embedding once, rewrite neither header and relink nothing, and leave
+    # `make -q` at 0. Both embeddings run here, with make_env's variable set,
+    # so a relative cft-asm back in either rule fails this too.
+    rc, said, _ = make_says(make + ["--no-print-directory", "-s", "--eval",
+                                    "check-install-asm: ; @echo $(ASM)", "check-install-asm"])
+    asm = said.split()[0] if rc == 0 and len(said.split()) == 1 else None
+    script = os.path.join("tools", "embed_programs.py")
+    built = [os.path.join(build, n) for n in ("gravity_images.h", "normalabs_images.h", "ias15_cft" + EXE,
+                                              "libcft_ias15.a", "ias15_cft_lib.o")]
+    if verdict(asm is not None and os.path.basename(asm) == "cft-asm" + EXE and os.path.isfile(asm)
+               and os.path.isfile(script) and all(os.path.isfile(p) for p in built),
+               "the assembler, read from the Makefile: %s" % asm):
+        saved = [(p, os.stat(p)) for p in (script, asm)]
+
+        def state(p):
+            if not os.path.exists(p):
+                return None
+            with open(p, "rb") as f:
+                return os.stat(p).st_mtime_ns, f.read()
+        was = {p: state(p) for p in built}
+        now = time.time()
+        for p, _ in saved:
+            os.utime(p, (now, now))
+        rc, out = run_make(make + ["--no-print-directory"] + goals)
+        rc2, _ = run_make(make + ["-q"] + goals)
+        # And `make -n` there, before any time is put back: what a developer
+        # sees after a pin move. A header recipe of `+@:` printed its `:`.
+        rc3, nout = run_make(make + ["-n"] + goals)
+        ncmds = [l for l in nout.splitlines() if l.strip() and not make_said(l)]
+        runs = len([l for l in out.splitlines() if l.startswith("embed_programs: ")])
+        moved = [os.path.basename(p) for p in built if state(p) != was[p]]
+        if not verdict(rc == 0 and rc2 == 0 and rc3 == 0 and not ncmds and runs == 2 and not moved,
+                       "tools/embed_programs.py and %s made newer, what they write the same: one `make` runs the "
+                       "two embeddings (%d run) and settles it (rc %d), then `make -q` rc %d and `make -n` lists %s; %s"
+                       % (os.path.basename(asm), runs, rc, rc2,
+                          "no command" if not ncmds else "%d, the first %s" % (len(ncmds), ncmds[0][:100]),
+                          "no header rewritten and nothing relinked"
+                          if not moved else "REWRITTEN OR RELINKED: " + " ".join(moved))) and rc:
+            print(out[-2000:])
+        # Their times put back, and the .cfta's above, and the stamps', so the
+        # leg moves no time but the .cftp's: every input and stamp as old as
+        # it was. A failed embedding removes its stamp: that one is left gone,
+        # and the check below fails on it (os.utime on it had died with a
+        # traceback, MEASURED with a relative cft-asm planted).
+        for p, st in saved + ([(cfta, cfta_st)] if cfta_st else []) + stamps:
+            if os.path.exists(p):
+                os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+        rc, _ = run_make(make + ["-q"] + goals)
+        rc2, out = run_make(make + ["-n"] + goals)
+        cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
+        verdict(rc == 0 and rc2 == 0 and cmds == [],
+                "their times put back, and %s's and the stamps': `make -q` rc %d, and `make -n` lists %s"
+                % (cfta, rc, "no command" if not cmds else "%d, the first %s" % (len(cmds), cmds[0][:100])))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--make", required=True)
@@ -539,48 +658,7 @@ def main():
 
     # 5. up to date
     if a.goals:
-        goals = a.goals.split()
-        print("check_install: up to date after itself (%s)" % " ".join(goals), flush=True)
-        rc, out = run_make(make + ["-q"] + goals)
-        if not verdict(rc == 0, "`make -q %s` in the built tree: rc %d (0: nothing to do)" % (" ".join(goals), rc)):
-            # Not settled: the makes below would build what a later leg of a
-            # tier reads, mid-suite. Say what make would do, and stop.
-            rc, out = run_make(make + ["-n"] + goals)
-            cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
-            print("           `make -n` lists %d command(s)%s; the rest of this step is not run, since a make here "
-                  "would build what a later leg reads" % (len(cmds), ", the first: " + cmds[0][:160] if cmds else ""))
-            goals = None
-    if a.goals and goals:
-        rc, out = run_make(make + ["--no-print-directory", "programs"])
-        rc2, out2 = run_make(make + ["-q"] + goals)
-        if not verdict(rc == 0 and rc2 == 0, "and again after `make programs` rewrote every programs/*.cfta: "
-                       "rc %d" % rc2) and rc:
-            print(out[-2000:])
-        rc, out = run_make(make + ["-n"] + goals)
-        cmds = [l for l in out.splitlines() if l.strip() and not make_said(l)]
-        verdict(rc == 0 and cmds == [], "`make -n %s` lists no command%s" % (" ".join(goals),
-                "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
-        # A tree built before these rules: a gravity .cfta newer than the header
-        # that already holds its image. One make must settle it, bytes unchanged.
-        rc, out, _ = make_says(make + ["--no-print-directory", "-s", "--eval",
-                                       "check-install-gravity-cfta: ; @echo $(GRAVITY_CFTA)",
-                                       "check-install-gravity-cfta"])
-        cfta = out.split()[0] if rc == 0 and out.split() else None
-        header = os.path.join(a.build, "gravity_images.h")
-        if verdict(cfta is not None and cfta.endswith(".cfta") and os.path.exists(header),
-                   "the gravity programs, read from the Makefile: %s, the first of %d" % (cfta, len(out.split()))):
-            before = open(cfta, "rb").read(), open(header, "rb").read()
-            now = time.time()
-            os.utime(cfta, (now, now))
-            newer = os.path.getmtime(cfta) > os.path.getmtime(header)
-            rc, out = run_make(make + ["--no-print-directory"] + goals)
-            rc2, out2 = run_make(make + ["-q"] + goals)
-            same = (open(cfta, "rb").read(), open(header, "rb").read()) == before
-            if not verdict(newer and rc == 0 and rc2 == 0 and same,
-                           "%s made newer than the header, as a tree built before 1.0 has it: one `make` settles "
-                           "it (rc %d), then `make -q` rc %d, both files' bytes %s"
-                           % (cfta, rc, rc2, "unchanged" if same else "CHANGED")) and rc:
-                print(out[-2000:])
+        up_to_date(make, a.build, a.goals.split())
 
     # 6. a tree under a path with a space
     spaced_tree(make, a.build, work)

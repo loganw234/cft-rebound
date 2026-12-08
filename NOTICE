@@ -33,6 +33,9 @@ the derived coefficient arrays were NOT copied from REBOUND: they are
 derived from their definitions by tools/gen_constants.py and checked
 against REBOUND's published binary64 literals.
 
+Windows builds link mingw-w64's winpthreads statically (MIT and
+BSD-3-Clause), so a binary redistribution of one must carry its notices.
+
 The Apache-2.0 NOTICE of cft-fp256 reads:
 
     cft-fp256 - Coordinated Fusion Compute Tile
