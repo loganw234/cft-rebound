@@ -6,28 +6,40 @@
 # the small tools hw/gpu/gate_host.sh and hw/gpu/release_gate.sh run beside it.
 #
 #   gate_summary.py summary RUNDIR [RUNDIR ...] [--repo REPO] [--out FILE]
-#       One summary of the runs (a host each, as release_gate.sh collects
-#       them: RUNDIR/host/ holds the host's files, RUNDIR/clock.txt the
-#       desktop's times of each WSL line, RUNDIR/launcher.log the desktop's
-#       times around the run). For every leg the commit's own
+#       Each run's summary, for its own host only (as release_gate.sh
+#       collects them: RUNDIR/host/ holds the host's files, RUNDIR/clock.txt
+#       the desktop's times of each WSL line, RUNDIR/launcher.log the
+#       desktop's times around the run). For every leg the commit's own
 #       tools/check_gpu.py names (GPU_LEGS, read with `git show`, never
-#       typed): its verdict, its ok and FAIL counts, its witness line, its
-#       planted differences where it has them, and its time by check_gpu's
-#       clock, by the host's (each line's arrival, stamped there) and, for
-#       WSL, by the desktop's. Then check_wave's line, the seam script, the
-#       tree (the commit asked for, at the build, when the lock was taken and
-#       at the end, clean), the build, the lock and the stop, the leftovers,
-#       and THE CONTROL's run where there is one. A verdict per host and one
-#       for all: PASS only when every leg, check_wave's line and the seam
-#       passed on that host at that commit with nothing left out.
-#       Then the reader's own control (below) on that run's logs. Exit 0 for
-#       a PASS, 1 for anything else.
+#       typed): its verdict, its ok and FAIL counts, its witness clause and
+#       its device line (naming the host's GPU), no FAIL line under an ok
+#       verdict, its planted differences where it has them, and its time by
+#       check_gpu's clock, by the host's (each line's arrival, stamped there)
+#       and, for WSL, by the desktop's. Then every control of the witness's
+#       that the commit's check_gpu.py prints, check_wave's line, the seam
+#       script (its FAIL lines counted), the tree (the commit asked for and
+#       a clean status, at the build, when the lock was taken and at the
+#       end), the build, the lock and the stop, the leftovers, and THE
+#       CONTROL: absent in a control+ mode, not holding, or its planted make
+#       returning 0 is each a FAIL by name. A verdict per run: PASS only
+#       when every leg, check_wave's line and the seam passed on that host at
+#       that commit with nothing left out. Its heading names its host and
+#       its commit and speaks for no other host. Then the reader's own
+#       control (below) on that run's logs. Exit 0 when every run given is a
+#       PASS of the gate, 1 otherwise.
+#   gate_summary.py summary --joint RUNDIR RUNDIR [--repo REPO] [--out FILE]
+#       THE GATE's verdict: the two runs read as above, refused (exit 2)
+#       unless one is the RX 7600's (kind rx) and the other the RTX 5060
+#       Ti's (kind wsl), both at one commit, both in mode control+gate. PASS
+#       (exit 0) only when both runs are a PASS; anything else exit 1.
 #       --known 'LEG|CITE|TEXT' (repeatable): a FAIL known before the run.
 #       A leg's FAIL is marked KNOWN, citing CITE, only where every FAIL line
-#       check_gpu printed under its verdict is TEXT exactly and the leg has
-#       no other FAIL. The line is printed, the reason stays, and the verdict
-#       stays FAIL ("FAIL, every FAIL a known one" when nothing else failed).
-#       Each known FAIL given is said: seen, differing, or not shown, and why.
+#       check_gpu printed under its verdict is a known line exactly, no known
+#       line printed twice, their number the verdict's FAIL count, and
+#       nothing else wrong with the leg. The line is printed, the reason
+#       stays, and the verdict stays FAIL ("FAIL, every FAIL a known one"
+#       when nothing else failed). Each known FAIL given is said: seen,
+#       differing, or not shown, and why.
 #   gate_summary.py known LOG --known ...
 #       Each FAIL verdict in LOG, KNOWN or NOT KNOWN (release_gate.sh's
 #       urgents); exit 0 only when every one is KNOWN.
@@ -156,14 +168,33 @@ def readme(path):
     return facts, lines
 
 
+_SOURCES = {}
+
+
+def check_gpu_source(repo, commit):
+    """The commit's own tools/check_gpu.py, by `git show`."""
+    if (repo, commit) not in _SOURCES:
+        p = subprocess.run(["git", "-C", repo, "show", "%s:tools/check_gpu.py" % commit], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        if p.returncode:
+            raise SystemExit("REFUSED: git show %s:tools/check_gpu.py in %s: %s" % (commit, repo, p.stderr.strip()))
+        _SOURCES[(repo, commit)] = p.stdout
+    return _SOURCES[(repo, commit)]
+
+
+def witness_controls(repo, commit):
+    """The witness's controls the commit's check_gpu.py prints, by their
+    letters ("control a: ...", "(control r)"), in its parts 0 and 1."""
+    src = check_gpu_source(repo, commit)
+    ids = set(re.findall(r'"(?:  note: )?control ([a-z]\d?)[: ]', src)) | set(re.findall(r"\(control ([a-z]\d?)\)", src))
+    return sorted(ids)
+
+
 def gpu_legs(repo, commit):
     """GPU_LEGS and NEW_LEGS from the commit's own tools/check_gpu.py."""
-    p = subprocess.run(["git", "-C", repo, "show", "%s:tools/check_gpu.py" % commit], stdout=subprocess.PIPE,
-                       stderr=subprocess.PIPE, text=True)
-    if p.returncode:
-        raise SystemExit("REFUSED: git show %s:tools/check_gpu.py in %s: %s" % (commit, repo, p.stderr.strip()))
-    m = re.search(r"^GPU_LEGS = \[(.*?)^\]", p.stdout, re.M | re.S)
-    n = re.search(r"^NEW_LEGS = \((.*?)\)", p.stdout, re.M | re.S)
+    src = check_gpu_source(repo, commit)
+    m = re.search(r"^GPU_LEGS = \[(.*?)^\]", src, re.M | re.S)
+    n = re.search(r"^NEW_LEGS = \((.*?)\)", src, re.M | re.S)
     legs = [leg for _, leg in re.findall(r'\("([\w-]+)", "(\w+)"\)', m.group(1))] if m else []
     new = re.findall(r'"(\w+)"', n.group(1)) if n else []
     if len(legs) < 10:
@@ -257,16 +288,20 @@ def leg_numbers(vtext):
 
 # ---------------------------------------------------------------- known FAILs
 #
-# --known 'LEG|CITE|TEXT' (round 6, the lead's of 2026-12-07 07:2x): a FAIL
-# known before the run, cited (R6's check_headers on an NVIDIA HIP=1 build,
-# .ledger/R6-urgent-check-headers-nvidia.md). A leg's FAIL is marked KNOWN
-# only when every FAIL line check_gpu printed under its verdict ("leg FAIL:
-# ...") is a known line of that leg, exactly (its last 300 characters where
-# check_gpu's short() cut it), their number is the verdict's FAIL count, and
-# nothing else (the witness) is wrong with the leg. Its line is never hidden:
-# the reason stays, marked, and the verdict stays FAIL. A known FAIL that
-# did not show (its leg passed, did not run, or is no leg of check-gpu's) is
-# said, by name.
+# --known 'LEG|CITE|TEXT' (round 6): a FAIL known before the run, with a
+# citation the caller gives. The case it was made for: round 6 found that
+# check_headers FAILs on an NVIDIA HIP=1 build, a fault in the header check
+# and not in the GPU's arithmetic, known before Wednesday's gate and fixed
+# separately; a run that shows exactly that line must still say so, and
+# must show anything else as it is. A leg's FAIL is marked KNOWN only when
+# every FAIL line check_gpu printed under its verdict ("leg FAIL: ...") is a
+# known line of that leg, exactly (its last 300 characters where check_gpu's
+# short() cut it), no line printed twice (two FAILs with one text are two
+# FAILs, and a known line stands for one), their number is the verdict's
+# FAIL count, and nothing else (the witness) is wrong with the leg. Its line
+# is never hidden: the reason stays, marked, and the verdict stays FAIL. A
+# known FAIL that did not show (its leg passed, did not run, or is no leg of
+# check-gpu's) is said, by name.
 
 BENIGN = ("leg FAIL: ", "physics: ", "device: ", "note: ")
 
@@ -325,6 +360,10 @@ def known_verdict(det, leg, nfail, known):
         return "NOT", "no 'leg FAIL:' line under its verdict, so not the known one (%s)" % given
     if unmatched:
         return "NOT", "a FAIL line of its differs from the known one (%s): %s" % (given, unmatched[0][:240])
+    twice = [x for x in lf if lf.count(x) > 1]
+    if twice:
+        return "NOT", ("a FAIL line of its is printed %d times, and a known line stands for one FAIL: %s"
+                       % (lf.count(twice[0]), twice[0][:200]))
     if nfail is None or nfail != len(lf) or nfail > 5:
         return "NOT", ("its verdict counts %s FAIL, and %d line(s) are printed, each a known one: not every FAIL "
                        "is seen" % (nfail, len(lf)))
@@ -442,7 +481,9 @@ class Host:
                 self.bad("the tree: no HEAD recorded at %s" % when_)
             elif hd != c:
                 self.bad("the tree: HEAD at %s is %s, not the commit asked for, %s" % (when_, hd, c))
-            if st is not None and st != "0":
+            if st is None:
+                self.bad("the tree: no status recorded at %s, so its cleanness there is not known" % when_)
+            elif st != "0":
                 self.bad("the tree: %s file(s) changed at %s" % (st, when_))
         if "head_after_control" in f and (f["head_after_control"] != c or f.get("status_after_control") != "0"):
             self.bad("the tree: not clean at the commit after the control's restore")
@@ -483,6 +524,42 @@ class Host:
             t1 = when(timed, end_rx, t0) if t0 is not None else None
             out.append(t1 - t0 if t0 is not None and t1 is not None else None)
         return out
+
+    def verdict_holds(self, leg, vtext, det):
+        """An ok verdict's own evidence: the witness's clause, one device line
+        naming this host's GPU, and no FAIL line printed under it."""
+        dev = "a device line each and every line the probe's"
+        if leg == "check_python":          # its own form: the recipes' Python processes
+            if "on the device, " + dev not in vtext:
+                self.bad("%s: its ok verdict does not say its processes ran on the device, %s" % (leg, dev))
+        else:
+            if "; witness: " not in vtext or dev not in vtext:
+                self.bad("%s: its ok verdict has no witness clause saying %s" % (leg, dev))
+            dl = [d for d in det if d.startswith("device: ")]
+            exp = {"rx": "RX 7600", "wsl": "RTX 5060 Ti"}.get(self.facts.get("kind"))
+            if len(dl) != 1:
+                self.bad("%s: %d device lines under its ok verdict, not one" % (leg, len(dl)))
+            elif exp and exp not in dl[0]:
+                self.bad("%s: its device line does not name the %s: %s" % (leg, exp, dl[0][:160]))
+        fl = [d for d in det if d.startswith(("leg FAIL: ", "FAIL"))]
+        if fl:
+            self.bad("%s: its verdict is ok, and %d FAIL line(s) are printed under it: %s" % (leg, len(fl), fl[0][:200]))
+
+    def controls_of(self, cg, where):
+        """Every control of the witness's that the commit's check_gpu.py
+        prints (parts 0 and 1): its verdict, or check_gpu's own NOT RUN note
+        (control g where the host has no strace), which is said."""
+        if not re.search(r"^  (ok  |FAIL) the clean run: ", cg, re.M):
+            self.bad("%s: the witness's clean run (part 1's first verdict) is not in it" % where)
+        for x in witness_controls(self.repo, self.facts.get("commit_asked", "")):
+            if re.search(r"^  (ok  |FAIL) (control %s[: ]|.*\(control %s\))" % (x, x), cg, re.M):
+                continue          # a FAIL is a reason already, by its part's count
+            note = re.search(r"^  note: control %s NOT RUN\b.*$" % x, cg, re.M)
+            if note:
+                self.notes.append("%s: %s" % (where, note.group(0).strip()))
+                continue
+            self.bad("%s: the witness's control %s is not in it, neither its verdict nor check_gpu's NOT RUN note"
+                     % (where, x))
 
     def legs_of(self, logname, legs, new, want_all):
         """Every leg in a check_gpu log: its row, and a reason for each that
@@ -525,6 +602,8 @@ class Host:
                 self.bad("%s: FAIL - %s%s" % (leg, v[1][:300], mark))
             elif fails:
                 self.bad("%s: its verdict is ok but it counts %d FAIL" % (leg, fails))
+            if v[0] == "ok":
+                self.verdict_holds(leg, v[1], leg_details(cg, leg))
             if close is not None and close != row["verdict"]:
                 self.bad("%s: the closing summary says %s, its verdict %s" % (leg, close, row["verdict"]))
             if want_all and close is None and re.search(r"^check_gpu: \d+ ok", cg, re.M):
@@ -566,6 +645,7 @@ class Host:
                     self.bad("check_gpu's part %s (%s): %d FAIL" % (sec, name, ok_fail[1]))
                 elif ok_fail[0] == 0 and sec != "4":
                     self.bad("check_gpu's part %s (%s): no verdict" % (sec, name))
+            self.controls_of(cg, logname)
         return cgsum, rest
 
     def wave_of(self, logname, rest, label, required):
@@ -580,7 +660,8 @@ class Host:
         return row
 
     def seam_of(self, required=True):
-        s = seam_part(read(os.path.join(self.h, "p1p2.log")))
+        text = read(os.path.join(self.h, "p1p2.log"))
+        s = seam_part(text)
         f = self.facts.get("seam")
         host, desk = self.timing("p1p2.log", r"^p1p2_seam: the ", r"^RESULT: ")
         row = {"present": s is not None, "line": f, "counts": s, "host": host, "desk": desk}
@@ -590,6 +671,10 @@ class Host:
             return row
         if not (f or "").startswith("rc 0 ") or s[1] or s[0] == 0 or s[2] != "RESULT: PASS":
             self.bad("the seam script (p1p2_seam.py): %d ok, %d FAIL, %s; %s" % (s[0], s[1], s[2], f))
+        nok, nfail = len(re.findall(r"^  ok\b", text, re.M)), len(re.findall(r"^  FAIL\b", text, re.M))
+        if (nok, nfail) != (s[0], s[1]):
+            self.bad("the seam script (p1p2_seam.py): its count says %d ok, %d FAIL, and p1p2.log holds %d ok and "
+                     "%d FAIL lines" % (s[0], s[1], nok, nfail))
         return row
 
 
@@ -674,6 +759,7 @@ def summarize(rundir, repo, known=()):
                 continue
             ran.append(name)
             log = "item-%s.log" % name
+            before = len(H.reasons)
             if name in legs:
                 H.legs_of(log, [name], new, False)
             elif name == "check_wave":
@@ -687,10 +773,19 @@ def summarize(rundir, repo, known=()):
                         H.bad("parts: check_gpu's part %s (%s): not run" % (s_, nm))
                     elif sec[s_][1] or not sec[s_][0]:
                         H.bad("parts: check_gpu's part %s (%s): %d ok, %d FAIL" % (s_, nm, sec[s_][0], sec[s_][1]))
+                H.controls_of(cg or "", log)
                 H.notes.append("parts (--no-legs): " + "; ".join("part %s %d ok %d FAIL" % (k, v_[0], v_[1])
                                                                   for k, v_ in sorted(sec.items())))
             elif name == "seam":
                 seam = H.seam_of(True)
+            # the item's own exit status, held to what its log shows
+            m = re.match(r"rc (-?\d+)\b", v)
+            if m is None:
+                H.bad("item %s: no exit status in README (%s)" % (name, v[:120]))
+            elif m.group(1) != "0" and len(H.reasons) == before:
+                H.bad("item %s: rc %s, and its log shows no FAIL (README: %s)" % (name, m.group(1), v[:120]))
+            elif m.group(1) == "0" and len(H.reasons) > before:
+                H.bad("item %s: rc 0, and its log is not a PASS: README and the log disagree" % name)
         for name in plan:
             if name not in ran and not any(n.startswith(name + " ") for n in H.notrun):
                 H.notrun.append("%s (in the plan, never reached)" % name)
@@ -703,6 +798,15 @@ def summarize(rundir, repo, known=()):
         if "parts" not in named:
             H.notrun.append("check_gpu's parts 0-3: the witness's controls, the routes, the GPU seam (not in the plan)")
 
+    # THE CONTROL, read before the verdict, which it counts in: absent where
+    # the mode asks for it, not holding, or its planted make returning 0 is
+    # each a FAIL by name
+    ctl = read(os.path.join(H.h, "control.log"))
+    ctl_text = None
+    if ctl is not None:
+        ctl_text = control_verdict(H, ctl, new)
+    elif mode.startswith("control+"):
+        H.bad("THE CONTROL: control.log is absent, and the mode is %s, which runs the control first" % mode)
     # the verdict first, then the facts
     out.append("**Verdict: %s**%s" % (verdict_word(H, gate), "" if gate else " - a named subset is never the gate; "
                                                                              "the items NOT RUN are listed below"))
@@ -773,17 +877,19 @@ def summarize(rundir, repo, known=()):
         out.append("NOT RUN (%d):" % len(H.notrun))
         for n in H.notrun:
             out.append("- %s" % n)
-    # THE CONTROL, where this session ran one: the planted failing leg
-    ctl = read(os.path.join(H.h, "control.log"))
-    if ctl is not None:
+    if ctl_text:
         out.append("")
-        out.append(control_verdict(H, ctl, legs, new))
+        out.append(ctl_text)
     return H, "\n".join(out) + "\n"
 
 
-def control_verdict(H, ctl, legs, new):
+def control_verdict(H, ctl, new):
     """The session's own control: check_record_grammar planted to fail
-    (gate_host.sh), check_version beside it. Read by the same reader."""
+    (gate_host.sh), check_version beside it, read by the same reader. It
+    holds only when check_record_grammar is the one FAIL, named, nothing
+    else failed, check_version passed, check_wave's line did not run, and
+    the planted make returned non-zero; where it does not, each way it
+    does not is a reason of the run's own (H.bad), by name."""
     C = Host(H.dir, H.repo)
     C.facts = H.facts
     C.legs_of("control.log", ["check_version", "check_record_grammar"], new, False)
@@ -793,13 +899,27 @@ def control_verdict(H, ctl, legs, new):
               and not re.match(r"control\.log: check_gpu: \d+ ok, 1 FAIL, ", r)]
     rc = H.facts.get("control_make_rc")
     cv = next((r["verdict"] for r in C.rows if r["leg"] == "check_version"), None)
-    holds = len(named) == 1 and not others and cv == "PASS" and rc not in (None, "0") \
-        and not re.search(r"^python3 tools/check_wave\.py ", ctl, re.M)
+    why = []
+    if len(named) != 1:
+        why.append("check_record_grammar is not read as the one FAIL (%d FAIL reason(s) name it)" % len(named))
+    if others:
+        why.append("something else failed in it: %s" % others[0][:200])
+    if cv != "PASS":
+        why.append("check_version beside it is %s, not PASS" % (cv or "not read"))
+    if re.search(r"^python3 tools/check_wave\.py ", ctl, re.M):
+        why.append("check_wave's line ran in it, which GPU_LEGS should have left out")
+    if rc is None:
+        why.append("no exit status of its make recorded (control_make_rc)")
+    elif rc == "0":
+        why.append("its planted make returned rc 0: a failing leg did not fail make")
+    for w in why:
+        H.bad("THE CONTROL does not hold (the planted failing leg, control.log): %s" % w)
     return ("THE CONTROL (a planted failing leg: %s): make rc %s; read by this reader: %s%s - the control %s"
             % (H.facts.get("control_plant", "?")[:160], rc,
                "; ".join(C.reasons) or "no failure found",
-               "; check_version %s" % next((r["verdict"] for r in C.rows if r["leg"] == "check_version"), "?"),
-               "HOLDS: the FAIL is named, check_record_grammar, and nothing else" if holds else "DOES NOT HOLD"))
+               "; check_version %s" % (cv or "?"),
+               "HOLDS: the FAIL is named, check_record_grammar, and nothing else" if not why
+               else "DOES NOT HOLD: " + "; ".join(why)))
 
 
 # ---------------------------------------------------------------- the reader's control
@@ -862,10 +982,36 @@ def plants(hostdir, mode):
     if m:
         add("check_gpu's closing count, one ok more", "check-gpu.log", m.group(0),
             m.group(0).replace("%s ok" % m.group(1), "%d ok" % (int(m.group(1)) + 1), 1), "check_gpu says")
+    if vlines:
+        # an ok verdict's own evidence: a FAIL line under it, its witness
+        # clause, its device line
+        # (an insertion as an edit of the line and the one after it, so that
+        # what it replaced is gone: land() holds every edit to that)
+        l = vlines[len(vlines) // 2]
+        leg = l.split()[1]
+        nx = lines[lines.index(l) + 1] if lines.index(l) + 1 < len(lines) else ""
+        add("a `leg FAIL:` line under %s's ok verdict" % leg, "check-gpu.log", l + "\n" + nx + "\n",
+            l + "\n       leg FAIL: FAIL planted by the reader's control\n" + nx + "\n", leg)
+        l = next((x for x in vlines if "; witness: " in x), None)
+        if l:
+            leg = l.split()[1]
+            add("%s's witness clause taken out of its verdict" % leg, "check-gpu.log", l, l[:l.find("; witness: ")], leg)
+        for i, l in enumerate(lines):
+            if l != vlines[-1]:
+                continue
+            j = i + 1
+            while j < len(lines) and lines[j].startswith("       ") and not lines[j].startswith("       device: "):
+                j += 1
+            if j < len(lines) and lines[j].startswith("       device: "):
+                leg = l.split()[1]
+                add("%s's device line taken out" % leg, "check-gpu.log", "\n".join(lines[i:j + 1]) + "\n",
+                    "\n".join(lines[i:j]) + "\n", leg)
+            break
     ctl = [l for l in lines if l.startswith("  ok   control b:")]
     if ctl:
         add("a control of the witness's turned to FAIL", "check-gpu.log", ctl[0], ctl[0].replace("  ok   ", "  FAIL ", 1),
             "part 1")
+        add("a control of the witness's taken out (control b)", "check-gpu.log", ctl[0] + "\n", "", "control b")
     _, rest = check_gpu_part(cgl)
     if re.findall(r"^RESULT: PASS$", rest, re.M):
         i = cgl.rfind("\nRESULT: PASS")
@@ -882,11 +1028,30 @@ def plants(hostdir, mode):
         j = cgl.find("\npython3 tools/check_wave.py ")
         if j >= 0:
             add("check_wave's line and all it printed taken out", "check-gpu.log", cgl[j:], "\n", "check_wave")
-    sl = re.findall(r"^p1p2_seam: \d+ ok, 0 FAIL$", read(os.path.join(hostdir, "p1p2.log")) or "", re.M)
+    sp = read(os.path.join(hostdir, "p1p2.log")) or ""
+    sl = re.findall(r"^p1p2_seam: \d+ ok, 0 FAIL$", sp, re.M)
     if sl:
         add("the seam script's count, 0 FAIL to 1 FAIL", "p1p2.log", sl[-1], sl[-1].replace("0 FAIL", "1 FAIL"),
             "the seam script")
+        sls = sp.splitlines()
+        so = [i for i, l in enumerate(sls) if l.startswith("  ok   ")]
+        if so and so[len(so) // 2] + 1 < len(sls):
+            i = so[len(so) // 2]
+            add("a FAIL line in the middle of the seam's log, its count unchanged", "p1p2.log",
+                sls[i] + "\n" + sls[i + 1] + "\n", sls[i] + "\n  FAIL planted by the reader's control\n" + sls[i + 1] + "\n",
+                "the seam script")
+    cl_ = read(os.path.join(hostdir, "control.log")) or ""
+    cv = re.search(r"^  FAIL check_record_grammar \(.*$", cl_, re.M)
+    if cv:
+        add("THE CONTROL's planted FAIL read as ok (control.log)", "control.log", cv.group(0),
+            cv.group(0).replace("  FAIL ", "  ok   ", 1), "THE CONTROL")
     rd = read(os.path.join(hostdir, "README")) or ""
+    m = re.search(r"^control_make_rc: [1-9]\d*$", rd, re.M)
+    if m:
+        add("THE CONTROL's planted make returning 0", "README", m.group(0), "control_make_rc: 0", "THE CONTROL")
+    m = re.search(r"^status_end: 0\n", rd, re.M)
+    if m:
+        add("the tree's status at the end not recorded", "README", m.group(0), "", "the tree")
     m = re.search(r"^head_end: ([0-9a-f]{40})$", rd, re.M)
     if m:
         add("the tree's HEAD at the end, another commit", "README", m.group(0),
@@ -1019,8 +1184,11 @@ def main():
     s.add_argument("--repo", default=os.environ.get("GATE_REPO", DEFAULT_REPO))
     s.add_argument("--out")
     s.add_argument("--no-control", action="store_true")
+    s.add_argument("--joint", action="store_true",
+                   help="the gate's verdict: the RX 7600's run and the RTX 5060 Ti's, at one commit, both control+gate")
     KH = ("a FAIL known before the run, 'LEG|CITE|TEXT' (TEXT: the leg's FAIL line, its leading FAIL optional); "
-          "marked KNOWN only where it is that line exactly and the leg's only FAIL; never hidden; repeatable")
+          "marked KNOWN only where every FAIL line printed under the leg's verdict is a known line exactly, none "
+          "printed twice, as many as its FAIL count; never hidden; repeatable")
     s.add_argument("--known", action="append", default=[], help=KH)
     c = sub.add_parser("control")
     c.add_argument("rundir")
@@ -1055,6 +1223,17 @@ def main():
         ok, text = cmd_control(os.path.abspath(a.rundir), a.repo, known=known)
         print(text)
         return 0 if ok else 1
+    if a.joint:
+        refused = joint_refusal(a.rundirs)
+        if refused:
+            text = ("# The GPU release gate: REFUSED, no joint verdict\n\n- %s\n\nA joint summary reads two runs, the "
+                    "RX 7600's (kind rx) and the RTX 5060 Ti's (kind wsl), at one commit, both in mode control+gate. "
+                    "Each run's own summary still speaks for its host.\n" % "\n- ".join(refused))
+            if a.out:
+                with open(a.out, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(text)
+            sys.stdout.write(text)
+            return 2
     texts, verdicts = [], []
     for d in a.rundirs:
         H, text = summarize(os.path.abspath(d), a.repo, known)
@@ -1065,19 +1244,57 @@ def main():
                 H.bad("the reader's control did not hold")
         texts.append(text)
         gate = H.facts.get("mode", "").endswith("gate")
-        verdicts.append((d, gate, not H.reasons, verdict_word(H, gate)))
-    allpass = all(g and p for _, g, p, _ in verdicts) and len(verdicts) > 0
-    head = ["# The GPU release gate: %s" % ("PASS on every host" if allpass else "NOT A PASS"), ""]
-    for d, g, p, w in verdicts:
-        head.append("- %s: %s" % (os.path.basename(os.path.normpath(d)),
-                                  w if g else "a named subset: " + w[len("SUBSET, "):]))
-    head.append("")
+        verdicts.append((d, H, gate, not H.reasons, verdict_word(H, gate)))
+    allpass = all(g and p for _, _, g, p, _ in verdicts) and len(verdicts) > 0
+    lines = []
+    for d, H, g, p, w in verdicts:
+        lines.append("- %s: %s" % (os.path.basename(os.path.normpath(d)), w if g else "a named subset: " + w[len("SUBSET, "):]))
+    if a.joint:
+        c = verdicts[0][1].facts.get("commit_asked", "?")
+        head = ["# The GPU release gate at %s, both hosts: %s" % (c[:12], "PASS" if allpass else "NOT A PASS"), ""]
+        head += lines + ["", "The joint verdict: a PASS only when the RX 7600's run and the RTX 5060 Ti's run are each a "
+                         "PASS of the gate (mode control+gate) at %s; each run's own summary follows." % c, ""]
+    elif len(verdicts) == 1:
+        d, H, g, p, w = verdicts[0]
+        head = ["# One host's run, %s at %s: %s" % (host_label(H), H.facts.get("commit_asked", "?")[:12],
+                                                     w if g else "a named subset, " + w[len("SUBSET, "):]), ""]
+        head += lines + ["", "This summary speaks for this host only. The release gate's verdict is the joint summary "
+                         "of both hosts' runs at one commit (gate_summary.py summary --joint).", ""]
+    else:
+        head = ["# %d runs, each for its own host only: no joint verdict" % len(verdicts), ""]
+        head += lines + ["", "Each summary below speaks for its own host. The release gate's verdict is the joint "
+                         "summary of both hosts' runs at one commit (gate_summary.py summary --joint).", ""]
     text = "\n".join(head) + "\n".join(texts)
     if a.out:
         with open(a.out, "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
     sys.stdout.write(text)
     return 0 if allpass else 1
+
+
+def host_label(H):
+    f = H.facts
+    return {"rx": "the RX 7600 (nvidia-box)", "wsl": "the RTX 5060 Ti (WSL cft-gpu)"}.get(f.get("kind"),
+                                                                                         "kind %s" % f.get("kind"))
+
+
+def joint_refusal(rundirs):
+    """Why these runs cannot be read as the gate together, or []: two runs,
+    one of each kind (rx, wsl), at one commit, both in mode control+gate."""
+    why = []
+    facts = [(d, readme(os.path.join(d, "host", "README"))[0]) for d in rundirs]
+    if len(facts) != 2:
+        why.append("%d run(s) given, not two" % len(facts))
+    kinds = sorted(f.get("kind", "none") for _, f in facts)
+    if kinds != ["rx", "wsl"]:
+        why.append("the kinds are %s, not one rx and one wsl" % ", ".join(kinds))
+    commits = sorted({f.get("commit_asked", "none") for _, f in facts})
+    if len(commits) != 1:
+        why.append("the runs are at %d commits (%s), not one" % (len(commits), ", ".join(c[:12] for c in commits)))
+    for d, f in facts:
+        if f.get("mode") != "control+gate":
+            why.append("%s is in mode %s, not control+gate" % (os.path.basename(os.path.normpath(d)), f.get("mode", "none")))
+    return why
 
 
 if __name__ == "__main__":
