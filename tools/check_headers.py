@@ -375,13 +375,20 @@ def l_rule(lines, found, trees, build):
     def planted(edit):
         return {k: {"CFLAGS": list(v["CFLAGS"]), "LDLIBS": edit(list(v["LDLIBS"]))} for k, v in lines.items()}
 
+    # The others the planted line must give are the printed lines' own plus
+    # the planted ROCm one: a HIP=1 NVIDIA install already prints
+    # -L<cuda>/lib64 for -lcudart, and the expectation of the ROCm one alone
+    # failed there (round 6, R6, item 7, MEASURED on the 5060 Ti).
+    _, _, printed_others, _ = judge_l(lines, found, trees)
+    want = sorted(set(printed_others + ["-L/opt/rocm/lib for -lamdhip64"]))
     hip = planted(lambda l: l + ["-L/opt/rocm/lib", "-Wl,-rpath,/opt/rocm/lib", "-lamdhip64", "-lstdc++"])
     ok, own_h, others, faults = judge_l(hip, found, trees)
-    verdict(ok and own_h == own and others == ["-L/opt/rocm/lib for -lamdhip64"],
+    verdict(ok and own_h == own and others == want,
             "the HIP=1 shape (G1's line: the install's own -L, then -L/opt/rocm/lib -Wl,-rpath,/opt/rocm/lib "
-            "-lamdhip64 -lstdc++) passes: the install's own -L%s, and %s%s"
+            "-lamdhip64 -lstdc++) passes: the install's own -L%s, and %s (the printed lines' own: %s)%s"
             % (own_h[0] if own_h else " (none)", ", ".join(others) or "nothing else",
-               "".join("\n           " + f for f in faults)))
+               ", ".join(printed_others) or "none", "".join("\n           " + f for f in faults)
+               + ("" if others == want else "\n           where it must give: %s" % ", ".join(want))))
     cases = (
         ("(e)", "the install's own -L wrong (-L/usr/local/lib64)",
          planted(lambda l: [("-L/usr/local/lib64" if f == flag else f) for f in l]), "0 times"),

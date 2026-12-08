@@ -19,6 +19,11 @@
 #        REBOUND_LIB=../build/librebound.a
 #
 # (The repository root's `make example` does exactly that, and runs it.)
+#
+# A PREFIX with a space in it is not supported here: make cannot hold a
+# space in a variable, and an absolute PREFIX that has one fails to build
+# (MEASURED, round 6). In a tree under such a path, give a relative PREFIX
+# without one, as the repository root's `make example` does.
 
 CC      ?= gcc
 PREFIX  ?= /usr/local
@@ -43,7 +48,10 @@ ifeq ($(OS),Windows_NT)
   # librebound is linked statically here, so rebound.h must not mark
   # its API dllimport. Your own build already handles this its own way.
   CFLAGS  += -DBUILDINGLIBREBOUND
-  SYSLIBS := -lws2_32
+  # winpthreads linked static, as `make install`'s printed lines have it:
+  # the drop-in's clock_gettime() comes from winpthreads, and its DLL,
+  # libwinpthread-1.dll, is on no search path outside a MINGW64 shell.
+  SYSLIBS := -lws2_32 -l:libwinpthread.a
 else
   EXE     :=
   SYSLIBS := -lm
@@ -64,6 +72,31 @@ ifneq ($(OS),Windows_NT)
   XRT ?= 0
   ifeq ($(XRT),1)
     SYSLIBS += -L$(XILINX_XRT)/lib -lxrt_coreutil -lstdc++ -lpthread -luuid
+  endif
+endif
+# -------------------------------------------------------------------
+
+# ---- or this one, if libcft was built for a GPU (HIP=1) -----------
+# A HIP build of libcft carries a C++ backend as well, which needs the GPU
+# runtime: libamdhip64 on ROCm, the CUDA runtime under HIP's NVIDIA layer.
+# These are the lines `make HIP=1 install` prints after -lrebound. Nothing
+# in the environment says libcft has it, so it is HIP=1 by hand, with
+# HIP_ROOT, HIP_PLATFORM and HIP_CUDA as libcft was built (the defaults are
+# the root Makefile's, and its `make HIP=1 example` passes on whichever of
+# them its own command line set).
+# Without it the link fails on undefined std:: symbols from backend_hip.o
+# (MEASURED, round 6, R6). Linux only, as the GPU path is.
+ifneq ($(OS),Windows_NT)
+  HIP ?= 0
+  ifeq ($(HIP),1)
+    HIP_ROOT     ?= /opt/rocm
+    HIP_PLATFORM ?= amd
+    HIP_CUDA     ?= /usr/local/cuda
+    ifeq ($(HIP_PLATFORM),nvidia)
+      SYSLIBS += -L$(HIP_CUDA)/lib64 -Wl,-rpath,$(HIP_CUDA)/lib64 -lcudart -lstdc++ -lpthread -ldl -lrt
+    else
+      SYSLIBS += -L$(HIP_ROOT)/lib -Wl,-rpath,$(HIP_ROOT)/lib -lamdhip64 -lstdc++
+    endif
   endif
 endif
 # -------------------------------------------------------------------
