@@ -498,8 +498,8 @@ of its last pass, saying so. CI runs it from a cold cache for every
 push, CPU only, and fails by name unless every leg ran: 1 h 26 min on
 Windows and 1 h 52 min on Linux at 33 legs (at `4a2474a`, 2026-12-08,
 one run each). `make check-light` scales most step counts to a tenth:
-CHECKLIGHT_TBD from clean, build included, at 33 legs on the shared
-desktop (CHECKLIGHT_TBD_AT, one run). `make check-python` and its control
+1 h 29 min from clean, build included, at 33 legs on the shared desktop
+(at `ee76c14`, 2026-12-08, one run). `make check-python` and its control
 are in no tier, and CI runs them; `make HIP=1 check-gpu` runs on a GPU
 host only. docs/CHECKING.md says what each holds, and what
 `check_headers` and `check_install` hold of an install, for a packager.
