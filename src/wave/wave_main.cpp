@@ -23,8 +23,9 @@
  * refuses by name is everything the port has and this does not: any
  * format but fp64, REBOUND's form, --cs augmented, adaptive modes other
  * than PRS23, softening, a step floor, dt files, ensembles of more than
- * WAVE_MAXN bodies a system, and a non-finite input value (the port would
- * take one and abort on its first flag).
+ * WAVE_MAXN bodies a system, and a value binary64 cannot hold, such as
+ * 0x1p+2000, which the port runs at binary128 and binary256 (a value not
+ * finite in the port's own format the port refuses too, in the same words).
  *
  * The record names its producer: program=wave, engine=wave, backend=host
  * or the GPU's, and a `# device` line with the GPU's own description.
@@ -166,8 +167,11 @@ static char *problem_word(char *line, const char *orig, size_t ln, const char *p
  * neither byte reaches the reading after intact: strlen stops at a NUL, so
  * the rest of its line was dropped and, past character 2047, came back as a
  * line of its own; and Windows' text mode ends a file at its first Ctrl-Z,
- * so a body line after one was dropped there without a word and read on
- * Linux (VG3, MEASURED, both). The line is one more than the line ends
+ * so a body line after one was dropped there without a word (VG3, both
+ * MEASURED on the Windows twin), where Linux reads the byte as text
+ * (BELIEVED, read from the code). The scan reads the whole file first, so
+ * this refusal comes ahead of any other in it, a longer line before the
+ * byte included. The line is one more than the line ends
  * ('\n') before the byte, and the character one more than the bytes since
  * the last: what each host's text reading counts, as text mode turns only
  * CR LF into '\n'. A file that does not open is left to that reading, which

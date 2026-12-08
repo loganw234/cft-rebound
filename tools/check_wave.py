@@ -161,7 +161,8 @@
 #      first line. THE ATTEMPTS FILES KEPT (att_kept()): a run that is
 #      refused, or stops on a flag before it writes its records, leaves
 #      every file in its --attempts-dir byte for byte as it was, and makes
-#      none; four scenarios, two of them VG3's.
+#      none; five scenarios, two of them VG3's, and an empty file there
+#      before, which stays.
 #   8. Malformed problem files (round 6, G3b): a corpus generated here at
 #      check time (malformed_cases(); --malformed-out DIR writes it), each
 #      file run through this program and through the port, `ias15_cft
@@ -172,8 +173,8 @@
 #      exit status on POSIX, an exception's NTSTATUS such as 0xC0000005 on
 #      Windows). The two programs read a problem file through the same
 #      function and refuse it in the same words: each file's sentence is
-#      one, held in both, but where the port's format is not binary64. 115
-#      files at G3b, 230 runs. A value that does not parse is refused at
+#      one, held in both, but where the port's format is not binary64. 117
+#      files at G3b, 234 runs. A value that does not parse is refused at
 #      every format with its field and file named, and one not finite in the
 #      program's format with that format named; the port had said only
 #      "cannot parse '1x': invalid argument", and run a value not finite
@@ -1443,8 +1444,12 @@ def att_kept(work, wave, dev, stop, stop_sentence, ens, kwhy):
         ("member1.key a directory, after a whole run's files",
          ["--problem", ensp], "member1.key", ["--problem", ensp], 2, "--attempts-dir {D}: member1.key: " + kwhy),
         ("member0.key a directory and no other file: none made",
-         None, "member0.key", ["--problem", ensp], 2, "--attempts-dir {D}: member0.key: " + kwhy))
-    for n, (what, first, dirname, again, want_rc, sentence) in enumerate(scenarios):
+         None, "member0.key", ["--problem", ensp], 2, "--attempts-dir {D}: member0.key: " + kwhy),
+        # VG3's mutant W9 took an empty file for one the check had made,
+        # and removed it: a file that was there stays, empty or not
+        ("an empty member0.att there before, and a run that stops on a flag",
+         None, None, ["--problem", stop], 3, stop_sentence, "member0.att"))
+    for n, (what, first, dirname, again, want_rc, sentence, *empty) in enumerate(scenarios):
         d = os.path.join(work, "att_kept_%d" % n)
         if os.path.isdir(d):
             shutil.rmtree(d)
@@ -1459,6 +1464,8 @@ def att_kept(work, wave, dev, stop, stop_sentence, ens, kwhy):
             if os.path.isfile(os.path.join(d, dirname)):
                 os.remove(os.path.join(d, dirname))
             os.makedirs(os.path.join(d, dirname))
+        for f in empty:
+            open(os.path.join(d, f), "wb").close()
         before = snap(d)
         rc, out, err = run([wave] + dev + again + steps + ["--attempts-dir", d])
         after = snap(d)
@@ -1650,15 +1657,17 @@ def malformed_cases():
         run1 if os.name == "nt" else (3, "line 1 of {P} is longer than 2047 characters"))
     # a Ctrl-Z (0x1A): Windows' text mode ended the file at it, so a body
     # line after it was dropped without a word - a file of three bodies ran
-    # with two - where Linux read the byte (VG3, MEASURED). Refused alike on
-    # both hosts, by the line and character each host's reading counts: the
-    # line ends before it, and the bytes since the last, CR LF or LF
+    # with two (VG3, MEASURED on the Windows twin) - where Linux read the
+    # byte as text (BELIEVED, read from the code). Refused alike on both
+    # hosts (Linux BELIEVED until CI runs these files), by the line and
+    # character each host's reading counts: the line ends before it, and
+    # the bytes since the last, CR LF or LF
     zc = M_ONE + "# x\x1ay\n" + "body c 0x1p-10 0x0p+0 0x1p+1 0x0p+0 -0x1p-1 0x0p+0 0x0p+0\n"
     add("a Ctrl-Z in a comment line, a third body line after it (Windows had run two bodies)", zc,
         (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
     add("a Ctrl-Z in a comment line, a third body line after it, CR LF line ends", zc.replace("\n", "\r\n"),
         (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
-    add("a Ctrl-Z alone as the file's last byte, after its last line end (Windows had run it, Linux read a line)",
+    add("a Ctrl-Z alone as the file's last byte, after its last line end (Windows had run it, MEASURED; Linux read a line, BELIEVED)",
         M_ONE + "\x1a", (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 1: a problem file is text"))
     # a value that does not parse, or is not finite (G3b item 16): the port
     # had said only "cannot parse '1x': invalid argument", naming neither
@@ -1722,6 +1731,15 @@ def malformed_cases():
     add("a zonal line of five fields", zl(j4="0x1p-12 x"), (3, "a zonal line in {P} with a fifth field 'x': it is 'zonal k R J2 J4'"))
     add("a zonal line whose body is not one, 'zonal 5'", M_ONE + "active 2\nzonal 5 0x1p+0 0x1p-10 0x1p-12\n",
         (3, "'zonal 5' in {P}: k is a body of each system, 0 to 1"))
+    # the scan's count and its order (VG3's mutants W5 and W13 passed part 8
+    # without these): a lone CR is a character of its line on every host, and
+    # the whole file is scanned before any line is read, so a NUL after a
+    # line longer than 2047 characters is refused as the NUL
+    add("a lone CR before a NUL on its line (the CR is a character)", M_ONE + "# a\rb\0\n",
+        (3, "line 5 of {P} has a NUL byte, character 6: a problem file is text"))
+    add("a NUL after a line of 3000 characters (refused as the NUL: the bytes are scanned first)",
+        m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\n# " + "y" * 3000 + "\n") + "# x\0\n",
+        (3, "line 6 of {P} has a NUL byte, character 4: a problem file is text"))
     add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
     return c
 
