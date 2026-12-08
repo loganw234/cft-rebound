@@ -173,8 +173,8 @@
 #      exit status on POSIX, an exception's NTSTATUS such as 0xC0000005 on
 #      Windows). The two programs read a problem file through the same
 #      function and refuse it in the same words: each file's sentence is
-#      one, held in both, but where the port's format is not binary64. 117
-#      files at G3b, 234 runs. A value that does not parse is refused at
+#      one, held in both, but where the port's format is not binary64. 118
+#      files at G3b, 236 runs. A value that does not parse is refused at
 #      every format with its field and file named, and one not finite in the
 #      program's format with that format named; the port had said only
 #      "cannot parse '1x': invalid argument", and run a value not finite
@@ -1744,6 +1744,12 @@ def malformed_cases():
         m_sub(M_ONE, "G 0x1p+0\n", "G 0x1p+0\n# " + "y" * 3000 + "\n") + "# x\0\n",
         (3, "line 6 of {P} has a NUL byte, character 4: a problem file is text"))
     add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
+    # a body line of six values, one short of seven (G3b item 17: VG3's
+    # mutant Q5, the port checking six fields, passed part 8 without it,
+    # and read the missing velocity as '(null)'; 'body ' and 'body b'
+    # above have no values). Last, so no file before it is renumbered
+    add("a body line of six values, one short of seven (VG3's mutant Q5 had passed part 8 without it)",
+        m_sub(M_ONE, M_BB, "body b 0x1p-10 0x1p+0 0x0p+0 0x0p+0 0x0p+0 0x1p+0\n"), (3, "short body line"))
     return c
 
 
