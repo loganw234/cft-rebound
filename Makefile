@@ -672,10 +672,18 @@ $(ASM): $(CFTLIB)
 # that rebuilds cft-asm with the same images (`make -q` rc 1 for good,
 # both embeddings in every make; VR6, MEASURED at ef7420f, f91d3b3 and
 # 63aeddb). So each embedding is held by a stamp (item 13):
-#   - the rule makes $(B)/<family>_images.stamp, touched as it starts, so
-#     it is newer than every input once the embedding has seen them, and
-#     older than a header the embedding rewrites; a failed embedding
-#     removes it;
+#   - the rule makes $(B)/<family>_images.stamp with the time it started
+#     at, so it is newer than every input once the embedding has seen
+#     them, older than a header the embedding rewrites, and older than an
+#     input edited while the embedding ran. That time goes on
+#     <stamp>.new, which becomes the stamp only once the embedding has
+#     finished (item 16): touched in place, a stamp whose make was killed
+#     outright mid-embedding (taskkill /F, a CI cancel, power loss) kept
+#     its new time over the old header, and `make -q` said 0 with a real
+#     change never embedded (VR6, MEASURED). Killed now, the stamp is as
+#     old as it was, and the next make embeds again; a <stamp>.new left
+#     over is read by nothing, made again by the next embedding, and
+#     removed by `make clean`. A failed embedding removes both;
 #   - the header follows the stamp by a rule whose recipe is a bare `+@`:
 #     no command, marked recursive. Make reads the header's own time again
 #     after it, so a run that left the header's bytes alone rebuilds
@@ -718,8 +726,9 @@ EMBED_MISSING = $(if $(wildcard $(B)/$(1)_images.h),,embed-header-missing)
 embed-header-missing: ;
 $(B)/gravity_images.stamp: tools/embed_programs.py $(GRAVITY_CFTA) $(ASM) $(call EMBED_MISSING,gravity)
 	@mkdir -p $(B)
-	@touch $@
-	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name gravity --out $(B)/gravity_images.h $(GRAVITY_CFTA) || { rm -f $@; exit 1; }
+	@touch $@.new
+	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name gravity --out $(B)/gravity_images.h $(GRAVITY_CFTA) || { rm -f $@ $@.new; exit 1; }
+	@mv -f $@.new $@
 $(B)/gravity_images.h: $(B)/gravity_images.stamp
 	+@
 
@@ -874,8 +883,9 @@ CFTPROGS      := third_party/cft-fp256/programs
 NORMALABS_SRC := $(foreach f,fp64 fp128 fp256,$(CFTPROGS)/normalabs-$(f).cfta)
 $(B)/normalabs_images.stamp: tools/embed_programs.py $(NORMALABS_SRC) $(ASM) $(call EMBED_MISSING,normalabs)
 	@mkdir -p $(B)
-	@touch $@
-	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name normalabs --out $(B)/normalabs_images.h $(NORMALABS_SRC) || { rm -f $@; exit 1; }
+	@touch $@.new
+	$(PYTHON) tools/embed_programs.py --asm '$(abspath $(ASM))' --name normalabs --out $(B)/normalabs_images.h $(NORMALABS_SRC) || { rm -f $@ $@.new; exit 1; }
+	@mv -f $@.new $@
 $(B)/normalabs_images.h: $(B)/normalabs_images.stamp
 	+@
 
