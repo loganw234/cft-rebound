@@ -27,11 +27,16 @@
 #           ("2026-12-08 06:00 -0700"). A run that meets a held lock waits at
 #           most until 15 minutes before END; its stop is reckoned when it
 #           takes the lock, never before: everything under the lock is
-#           stopped 10 minutes before END (timeout, TERM to its process
-#           group, KILL 60 s later). G1's lesson (2026-11-21: a run outlived
-#           its booking by 45 minutes).
-#   MODE    gate     - `make HIP=1 check-gpu` with no GPU_LEGS and no GPU_SKIP,
-#                      as the recipe spells it (check_wave's line with it),
+#           stopped 10 minutes before END by this host's clock (timeout, TERM
+#           to its process group, KILL 60 s later). G1's lesson (2026-11-21:
+#           a run outlived its booking by 45 minutes). In WSL that clock
+#           runs slow (its monotonic clock measured at 0.940 of the
+#           desktop's, 2026-12-04), so there release_gate.sh stops the run
+#           by the desktop's clock (`stop`, below) and the timeout is a
+#           second stop.
+#   MODE    gate     - `make HIP=1 check-gpu` with GPU_LEGS and GPU_SKIP
+#                      cleared on its command line (neither reaches it from
+#                      the environment), as the recipe spells it (check_wave's line with it),
 #                      then the lead's seam script, p1p2_seam.py. If make
 #                      stops at the recipe's first line, check_wave's line is
 #                      run on its own afterwards, as the recipe spells it
@@ -52,10 +57,11 @@
 #                      ("the magic") is changed in the tree, the edit landing
 #                      exactly once or refused; `make HIP=1 check-gpu
 #                      GPU_LEGS=check_version,check_record_grammar` must then
-#                      FAIL, and the summary must name check_record_grammar
-#                      as the FAIL (gate_summary.py). The file is restored
-#                      from git and the tree must be clean again, or the
-#                      gate after it is refused.
+#                      FAIL: a make that returns 0 refuses the run after it.
+#                      The summary must name check_record_grammar as the one
+#                      FAIL, or the run's verdict is a FAIL (gate_summary.py).
+#                      The file is restored from git and the tree must be
+#                      clean again, or the run after it is refused.
 #   SRC     a directory holding the bundles (copied into W/bundles), or -
 #           when they are already there. W/bundles/SHA256SUMS must hold.
 #   MIRROR  a directory every log is also written to as it grows (the
@@ -69,6 +75,22 @@
 # check-gpu.log.stamps: each line with this host's time when it came),
 # p1p2.log, control.log, item-*.log for a subset, and the seam's work
 # directory. The last README line is "G2 DONE rc=N <date>".
+#
+# The run leads a session of its own (setsid, where the shell that starts
+# it leads none) and records it at its start: session_sid, the session's
+# id with its leader's arguments, and session_shell, the shell that records
+# the run's end. Only processes of that session, and their children, are
+# ever signalled (leftovers at the end, and `stop`); anything else that
+# names W is reported by name and left alone.
+#
+#   gate_host.sh stop W RUN SCOPE WHY
+#       From outside the run (release_gate.sh): TERM to the run's own
+#       session's processes, KILL to any left after 60 s, by the session_sid
+#       the run recorded and only while that session's leader is still this
+#       run's; SCOPE run spares the session's own shells, so that the run
+#       still records its end, its leftovers and "G2 DONE", and SCOPE all
+#       spares nothing. What it did goes to README (stop_asked, stop,
+#       stop_seen, stop_kill) and to its output.
 
 set -u
 SELF=$(readlink -f "$0")
@@ -172,7 +194,8 @@ setup() {
     readme python "$(python3 -c 'import sys, mpmath; print(sys.version.split()[0], sys.executable, "mpmath", mpmath.__version__)' 2>&1)"
     if [ "$KIND" != dry ]; then
         # REBOUND's Python module from the pinned clone, with no network: REBOUND's
-        # own setup.py build_ext with its pyproject.toml taken out (G1's g1-pyreb.sh)
+        # own setup.py build_ext with its pyproject.toml taken out (how round 6
+        # first built it on these hosts)
         local B=$W/tmp/rebound-build
         rm -rf "$B" && git clone -q --no-checkout tree/third_party/rebound "$B" \
             && git -C "$B" checkout -q "$(git -C tree/third_party/rebound rev-parse HEAD)" && rm "$B/pyproject.toml" \
@@ -204,9 +227,9 @@ recipe_lines() {   # writes R/recipe-legs.sh (GPU_LEGS=@LEG@), R/recipe-all.sh, 
     local f
     for f in legs all; do
         if [ $f = legs ]; then
-            make -n "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" GPU_LEGS=@LEG@ check-gpu > "$R/make-n-$f.txt" 2>&1
+            make -n "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" GPU_LEGS=@LEG@ GPU_SKIP= check-gpu > "$R/make-n-$f.txt" 2>&1
         else
-            make -n "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" check-gpu > "$R/make-n-$f.txt" 2>&1
+            make -n "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" GPU_LEGS= GPU_SKIP= check-gpu > "$R/make-n-$f.txt" 2>&1
         fi
         # the first line, its backslash-newlines joined into one line
         awk '/^python3 tools\/check_gpu\.py / && !got { got = 1; cmd = $0
@@ -246,13 +269,16 @@ EOF
     if [ "$KIND" = dry ]; then
         replay "$W/replay/control.log" 2>&1 | stamp control.log
     else
-        make "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" GPU_LEGS=check_version,check_record_grammar check-gpu 2>&1 | stamp control.log
+        make "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" GPU_LEGS=check_version,check_record_grammar GPU_SKIP= check-gpu 2>&1 \
+            | stamp control.log
     fi
     local rc=${PIPESTATUS[0]}
     readme control_make_rc "$rc"
     git checkout -q -- "$f"
     readme control_end "$(now)"
     tree_facts after_control || { readme control "the tree is NOT clean after the control's restore: what follows is refused"; return 2; }
+    # a planted failing leg that does not fail make: nothing after it could show a failure either
+    [ "$rc" != 0 ] || { readme control "REFUSED: the control does not hold: the planted make returned 0; the run after it is not started"; return 3; }
     return 0
 }
 
@@ -262,7 +288,8 @@ gate() {
     if [ "$KIND" = dry ]; then
         replay "$W/replay/check-gpu.log" 2>&1 | stamp check-gpu.log
     else
-        make "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" check-gpu 2>&1 | stamp check-gpu.log
+        # GPU_LEGS and GPU_SKIP cleared here, so that neither reaches the gate from the environment
+        make "${MAKEVARS[@]}" GPU_EXPECT="$EXPECT" GPU_LEGS= GPU_SKIP= check-gpu 2>&1 | stamp check-gpu.log
     fi
     rc=${PIPESTATUS[0]}
     readme gate_make "rc $rc in $(( $(date +%s) - s )) s by this host's date, ended $(now)"
@@ -357,33 +384,152 @@ locked() {   # under the lock and the timeout: the probe, the tree, the steps
     exit 0
 }
 
-leftovers() {   # processes of this run still alive, but this session's own
-    local mine all anc p pf=$W/tmp/leftovers.ps
-    # a ps that cannot list is no evidence that nothing is left. Into a file,
-    # not $(...): a command substitution's subshell, forked from this shell
-    # with its arguments, would be listed beside ps (MEASURED 12-07 08:00)
+# ------------------------------------------------ this run's own processes, and only those
+#
+# A process is signalled only as one of this run's own: a member of the
+# session the run leads, whose id the run records when it starts
+# (session_sid, with its leader's arguments), or a child (by parent pid,
+# at the listing) of such a member: check_gpu.py starts its stand-in
+# control in a session of its own (start_new_session). Never by a path or
+# a pattern: anything else that names the run's directory (another
+# session's tail, grep, an ssh poll, walltime_leg.py on a witness) is
+# reported by name and never signalled. A run that leads no session of
+# its own signals nothing, and says so. This shell, its ancestors and its
+# own children (the listing) are never candidates.
+
+procs() {   # pid ppid sid args, a process a line: procps's ps, or /proc where ps has no -o (msys64)
+    # A process a line, always: a newline inside an argument (a bash -c
+    # script) would start a line of its own that reads as another process
+    # (MEASURED 12-08 08:33 under msys64), so it is made a space; and a line
+    # whose first three words are not numbers is dropped.
+    { ps -eo pid=,ppid=,sid=,args= 2>/dev/null || {
+        local d st a s
+        for d in /proc/[0-9]*; do
+            read -r st < "$d/stat" 2>/dev/null || continue
+            set -- ${st##*) }                       # after the name: state ppid pgrp session ...
+            mapfile -d '' -t a < "$d/cmdline" 2>/dev/null
+            s="${a[*]}"
+            printf '%s %s %s %s\n' "${d#/proc/}" "$2" "$4" "${s//$'\n'/ }"
+        done
+    }; } | awk '$1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/'
+}
+
+sid_of() {   # the session id of a pid, from /proc
+    local st
+    read -r st < "/proc/$1/stat" 2>/dev/null || return 1
+    set -- ${st##*) }
+    echo "$4"
+}
+
+own_procs() {   # own_procs LISTING SID KEEP ME: "O pid args" for the run's own, "N pid args" for any other naming W
+    # KEEP: a pid whose chain of parents up to the session's leader is spared
+    # (the session's own bookkeeping, which records the run's end). ME: the
+    # shell that made the listing (never this function's own $BASHPID: run
+    # in $(...), it is a subshell the listing never saw)
+    awk -v sid="$2" -v keep="$3" -v me="$4" -v w="$W" '
+        { pp[$1] = $2; sd[$1] = $3; a = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, "", a); args[$1] = a; pid[NR] = $1 }
+        END {
+            x = " " me " "; p = me
+            for (k = 0; k < 64 && (p in pp) && pp[p] > 1; k++) { p = pp[p]; x = x p " " }      # ancestors
+            for (i = 1; i <= NR; i++) {                                                     # children
+                q = pid[i]
+                for (k = 0; k < 64 && (q in pp) && q > 1; k++) { if (q == me) { x = x pid[i] " "; break }; q = pp[q] }
+            }
+            if (keep != "") {
+                p = keep; x = x p " "
+                for (k = 0; k < 64 && (p in pp) && p != sid && pp[p] > 1; k++) { p = pp[p]; x = x p " " }
+            }
+            for (i = 1; i <= NR; i++) {
+                p = pid[i]
+                if (index(x, " " p " ")) continue
+                own = 0; q = p
+                for (k = 0; k < 64 && (q in pp) && q > 1; k++) { if (sd[q] == sid) { own = 1; break }; q = pp[q] }
+                if (own) print "O", p, args[p]
+                else if (index(args[p] " ", w "/") || index(args[p] " ", w " ")) print "N", p, args[p]
+            }
+        }' "$1"
+}
+
+signal_own() {   # signal_own KEY SID KEEP WAIT: TERM the run's own, KILL any left after WAIT s; the rest reported
+    local key=$1 sid=$2 keep=$3 wait=${G2_WAIT:-$4} pf=$W/tmp/$1.ps lead sel own seen left t=0 ours=0 me=$BASHPID
     mkdir -p "$W/tmp"
-    if ! ps -eo pid=,ppid=,args= > "$pf" 2>&1 || [ ! -s "$pf" ]; then
-        all=$(tr '\n' ' ' < "$pf" 2>/dev/null); readme leftovers "NOT CHECKED: ps -eo failed: ${all:0:120}"; return 1
+    # into a file: a listing that cannot list is no evidence that nothing is left
+    if ! procs > "$pf" 2>&1 || [ ! -s "$pf" ]; then
+        readme "$key" "NOT CHECKED: no process listing: $(head -c 120 "$pf" 2>/dev/null | tr '\n' ' ')"; return 2
     fi
-    all=$(cat "$pf")
-    # this session's own are this shell and its ancestors (the session's
-    # bash, flock, a timeout or nohup around it), by pid, never by a
-    # pattern: the script is called by its full path (MEASURED 12-07 07:58
-    # on nvidia-box, where a pattern took the session for a leftover)
-    anc=" $BASHPID "; p=$BASHPID
-    while :; do
-        p=$(echo "$all" | awk -v p="$p" '$1 == p { print $2; exit }')
-        case "$p" in ''|0|1) break;; esac
-        case "$anc" in *" $p "*) break;; esac
-        anc="$anc$p "
+    lead=$(awk -v s="$sid" '$1 == s { sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, ""); print; exit }' "$pf")
+    case " $lead " in *"gate_host.sh session $W "*|*"gate_host.sh session-own $W "*) ours=1;; esac
+    sel=$(own_procs "$pf" "$sid" "$keep" "$me")
+    if [ $ours = 1 ]; then
+        own=$(echo "$sel" | sed -n 's/^O //p'); seen=$(echo "$sel" | sed -n 's/^N //p')
+    else
+        # the session recorded is not this run's now (its leader gone, or its
+        # id another's): no process is proved the run's by it, so none is signalled
+        own=""; seen=$(echo "$sel" | sed -n 's/^[ON] //p')
+        readme "$key" "NOTHING SIGNALLED: the session $sid recorded at the start is not this run's now (its leader: ${lead:-gone}) ($(now))"
+    fi
+    [ -n "$seen" ] && readme "${key}_seen" "$(echo "$seen" | wc -l) process(es) not of this run's session name its directory, NOT signalled: $(echo "$seen" | cut -c1-120 | tr '\n' ';')"
+    [ $ours = 1 ] || return 2
+    [ -z "$own" ] && { readme "$key" "none of this run's session $sid ($(now))"; return 0; }
+    readme "$key" "$(echo "$own" | wc -l) process(es) of this run's session $sid, TERM now and KILL to any left after $wait s: $(echo "$own" | cut -c1-120 | tr '\n' ';')"
+    echo "$own" | awk '{print $1}' | xargs -r kill -TERM 2>/dev/null
+    while :; do       # those still listed with the same arguments, a second at a time
+        procs > "$pf.2" 2>/dev/null
+        left=$(echo "$own" | awk 'NR == FNR { a = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, "", a); now[$1] = a; next }
+                                  ($1 in now) { p = $1; a = $0; sub(/^[0-9]+ ?/, "", a); if (now[p] == a) print p }' "$pf.2" -)
+        [ -z "$left" ] || [ $t -ge "$wait" ] && break
+        sleep 1; t=$((t + 1))
     done
-    mine=$(echo "$all" | awk -v w="$W/" -v anc="$anc" 'index(anc, " " $1 " ") == 0 && index($0, w) { $2 = ""; print }')
-    [ -z "$mine" ] && { readme leftovers "none (ps, $(now))"; return 0; }
-    readme leftovers "$(echo "$mine" | wc -l) process(es), stopped now: $(echo "$mine" | cut -c1-120 | tr '\n' ';')"
-    echo "$mine" | awk '{print $1}' | xargs -r kill -TERM 2>/dev/null; sleep 5
-    echo "$mine" | awk '{print $1}' | xargs -r kill -KILL 2>/dev/null
+    if [ -n "$left" ]; then
+        echo "$left" | xargs -r kill -KILL 2>/dev/null
+        readme "${key}_kill" "$(echo "$left" | wc -l) still alive after $t s, KILL: $(echo "$left" | tr '\n' ' ')"
+    fi
     return 1
+}
+
+own_session() {   # at the start: the session this run leads, recorded, or that it leads none
+    local pf=$W/tmp/session.ps sid lead me=$BASHPID
+    mkdir -p "$W/tmp"
+    procs > "$pf" 2>/dev/null
+    sid=$(awk -v p="$me" '$1 == p { print $3; exit }' "$pf")
+    lead=$(awk -v s="$sid" '$1 == s { sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, ""); print; exit }' "$pf")
+    case " $lead " in
+    *"gate_host.sh session $W "*|*"gate_host.sh session-own $W "*)
+        readme session_sid "$sid (its leader, pid $sid: ${lead:0:160})"
+        readme session_shell "$me";;
+    *)  readme session_sid "none: this run leads no session of its own (session ${sid:-not listed}, led by: ${lead:-not listed}); leftovers and a stop signal nothing, they report";;
+    esac
+}
+
+leftovers() {   # at the end: this run's own processes still alive, stopped; the rest reported
+    local sid
+    sid=$(sed -n 's/^session_sid: \([0-9][0-9]*\) (its leader.*/\1/p' "$R/README" | head -1)
+    if [ -z "$sid" ]; then
+        readme leftovers "NOT CHECKED: this run recorded no session of its own, so nothing is signalled ($(grep -m1 '^session_sid: ' "$R/README" | cut -c14-140))"
+        return 2
+    fi
+    signal_own leftovers "$sid" "" 5
+}
+
+stop_run() {   # gate_host.sh stop W RUN SCOPE WHY: from outside the run (the launcher), its own session only
+    W=${1:?W}; RUN=${2:?RUN}; local scope=${3:?run or all} why=${4:-asked} sid shell keep="" n0 rc
+    case "$W" in */cft-rebound-g2|*/g2-dry*) ;; *) echo "stop: REFUSED: W must be a cft-rebound-g2 directory, not $W"; return 2;; esac
+    case "$scope" in run|all) ;; *) echo "stop: REFUSED: SCOPE is run or all, not $scope"; return 2;; esac
+    R=$W/runs/$RUN; MIRROR=-
+    [ -f "$R/README" ] || { echo "stop: NOTHING SIGNALLED: no README at $R"; return 3; }
+    n0=$(wc -l < "$R/README")
+    readme stop_asked "$(now): scope $scope ($why)"
+    sid=$(sed -n 's/^session_sid: \([0-9][0-9]*\) (its leader.*/\1/p' "$R/README" | head -1)
+    if [ -z "$sid" ]; then
+        readme stop "NOTHING SIGNALLED: no session of this run's own recorded ($(grep -m1 '^session_sid: ' "$R/README" | cut -c1-140))"
+        rc=3
+    else
+        # scope run spares the session's own shells (its leader, flock, the shell that records the end)
+        [ "$scope" = run ] && keep=$(sed -n 's/^session_shell: \([0-9][0-9]*\)$/\1/p' "$R/README" | head -1)
+        signal_own stop "$sid" "$keep" 60; rc=$?
+    fi
+    tail -n +$((n0 + 1)) "$R/README"
+    return $rc
 }
 
 session() {
@@ -412,6 +558,7 @@ session() {
     readme mode "$MODE"
     readme booking_end "$ENDS"
     readme session_start "$(now)"
+    own_session
     local rc t0
     # the setup (the CPU only) is stopped too, 10 minutes before the booking ends
     t0=$(until_end)
@@ -419,7 +566,10 @@ session() {
         readme setup "NOT RUN: no time left before the stop ($t0 s)"; rc=124
     else
         timeout -k 60 $t0 bash "$SELF" setup "$@"; rc=$?
-        case $rc in 124|137) readme setup "STOPPED: still running 10 minutes before the booking ends, $(now)";; esac
+        case $rc in
+        124|137) readme setup "STOPPED: still running 10 minutes before the booking ends, $(now)";;
+        143) readme setup "STOPPED by a TERM (the launcher's stop: stop_asked, stop), $(now)";;
+        esac
     fi
     if [ $rc = 0 ]; then
         local w=$(left)
@@ -439,6 +589,7 @@ session() {
             case $rc in
             75) readme locked "rc 75: the lock was NOT free within the wait; nothing ran on the GPU $(now)";;
             124|137) readme locked "rc $rc: STOPPED at the stop, before it ended $(now)";;
+            143) readme locked "rc 143: STOPPED by a TERM (the launcher's stop: stop_asked, stop), before it ended $(now)";;
             *) readme locked "rc $rc $(now)";;
             esac
         fi
@@ -456,8 +607,14 @@ session() {
 
 [ "${1:-}" = "--functions-only" ] && return 0 2>/dev/null
 case "${1:-}" in
-session) shift; session "$@";;
+session) shift
+    # the run leads a session of its own, so that its processes are known by
+    # it (leftovers, stop): setsid, waited for, where this shell leads none
+    if [ "$(sid_of $$)" != "$$" ] && setsid -w true > /dev/null 2>&1; then exec setsid -w bash "$SELF" session-own "$@"; fi
+    session "$@";;
+session-own) shift; session "$@";;          # (setsid's: never again through setsid)
 session-locked) shift; G2_SESSION_LOCKED=1; session "$@";;
+stop) shift; stop_run "$@"; exit $?;;
 setup) shift; args "$@"; exec >> "$R/session.log" 2>&1; setup; exit $?;;
 locked) shift; args "$@"; exec >> "$R/session.log" 2>&1; locked;;
 *) sed -n '2,60p' "$SELF"; exit 2;;

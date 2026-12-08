@@ -4,11 +4,12 @@
 #
 # hw/gpu/release_gate.sh - the GPU release gate (round 6, G2), run from the
 # Windows desktop, once per release candidate: on each GPU, `make HIP=1
-# check-gpu` in full with no GPU_SKIP, as the recipe spells it (check_wave's
-# line with it), then the lead's seam script (p1p2_seam.py), each built from
-# bundles at the commit asked for; the logs collected; one summary
+# check-gpu` in full, GPU_LEGS and GPU_SKIP cleared, as the recipe spells
+# it (check_wave's line with it), then the lead's seam script
+# (p1p2_seam.py), each built from bundles at the commit asked for; the logs
+# collected; a summary for each host, and the gate's verdict from both
 # (hw/gpu/gate_summary.py). The host half is hw/gpu/gate_host.sh. What
-# entry 59 did by hand.
+# docs/VALIDATION.md's entry 59 did by hand.
 #
 #   GATE_DIR=DIR release_gate.sh bundles COMMIT
 #       DIR/bundles/<commit>/: this repository's bundle (every branch that
@@ -33,7 +34,10 @@
 #       (CLAUDE.md: a job the Bash tool starts runs at BelowNormal.)
 #   release_gate.sh run RUNDIR        (go.sh's) the launcher: below
 #   release_gate.sh status RUNDIR     where a run is, read only
-#   release_gate.sh summary RUNDIR [RUNDIR ...]
+#   release_gate.sh summary RUNDIR [RUNDIR ...]    each run for its own host
+#   release_gate.sh summary --joint RUNDIR RUNDIR  the gate's verdict: the
+#       RX 7600's run and the RTX 5060 Ti's, at one commit, both
+#       control+gate, or refused (gate_summary.py)
 #
 # The launcher. wsl: the desktop's clock around the one wsl.exe call that
 # runs the whole host session, which writes its logs into RUNDIR/host as
@@ -42,11 +46,17 @@
 # short and its realtime clock steps (G3, MEASURED 2026-12-04). rx: the
 # session starts detached on nvidia-box (setsid nohup), and the launcher
 # polls it over ssh, each call under a timeout, then collects its files.
-# Either way the host session stops itself 10 minutes before the booking
-# ends, reckoned when it takes the GPU's lock (gate_host.sh); the launcher
+# The host session stops itself 10 minutes before the booking ends by its
+# own clock, reckoned when it takes the GPU's lock (gate_host.sh). In WSL
+# that clock runs slow, so the launcher stops the run itself 10 minutes
+# before the booking's end by the desktop's `date` (gate_host.sh stop,
+# scope run: the run's own session, its own shells spared so that it still
+# records its end), and the host's timeout is a second stop. The launcher
 # gives up on a host that has not said "G2 DONE" 20 minutes after the
-# booking's end, and says so. Then it lists what of the run is still alive
-# on the host, writes the summary, and releases its bookings.
+# booking's end: it stops the run's whole session by the same rule
+# (gate_host.sh stop, scope all), or says plainly that it did not. Then it
+# lists what of the run is still alive on the host (read only), writes the
+# summary, and releases its bookings.
 #
 # Config: $GATE_DIR/config.sh sets FP256_BUNDLE, REBOUND_BUNDLE, MPMATH_TGZ
 # (local files, the pins' bundles and mpmath 1.3.0), SEAM (p1p2_seam.py),
@@ -206,9 +216,9 @@ attach() {   # attach PID [HOST]: the run's pid on each booking
 }
 
 watch_fails() {   # each new FAIL line in the run's logs: an urgent to the lead at once
-    # (the brief: "Any FAIL goes to the lead as an urgent at once, with its
-    # log"). control.log is left out: its one FAIL is the planted one, and
-    # the summary holds it. URGENT_DIR unset: nothing is sent.
+    # (any FAIL goes to the lead as an urgent at once, with its log).
+    # control.log is left out: its one FAIL is the planted one, and the
+    # summary holds it. URGENT_DIR unset: nothing is sent.
     [ -n "${URGENT_DIR:-}" ] || return 0
     local pat='^  FAIL |^RESULT: FAIL|^make: \*\*\*|^REFUSED' lines new f slug t
     case "$KIND" in
@@ -269,6 +279,29 @@ watch_fails() {   # each new FAIL line in the run's logs: an urgent to the lead 
     echo "urgent: $f ($(printf '%s\n' "$new" | wc -l) new FAIL line(s)) at $(now)" >> "$RD/launcher.log"
 }
 
+host_stop() {   # host_stop SCOPE WHY: the run's own session on its host stopped, by gate_host.sh stop's rule
+    # (only the session the run recorded at its start, while it is still the
+    # run's; anything else is reported, never signalled). Its lines, and
+    # plainly whether it stopped anything; exit 0 when it did, or found the
+    # session with nothing of it left.
+    local out rc said
+    case "$KIND" in
+    wsl) out=$(WSL_T=150 wslx bash "$(mnt "$RD")/src/gate_host.sh" stop "$WSL_W" "$RUN" "$1" "$2" 2>&1); rc=$?;;
+    dry) out=$(bash "$RD/src/gate_host.sh" stop "$GATE_DIR/g2-dry-launch" "$RUN" "$1" "$2" 2>&1); rc=$?;;
+    rx)  said=$(printf '%s' "$2" | tr -d "'")         # (no quote inside the remote shell's quotes)
+         out=$(rssh "bash $RW/runs/$RUN/src/gate_host.sh stop $RW $RUN $1 '$said'" 150 2>&1); rc=$?;;
+    esac
+    case $rc in
+    0) said="the run's session was found and nothing of it was left to stop";;
+    1) said="the run's own processes were signalled, as listed";;
+    124|137) said="the call to the host timed out: NOTHING is known to have been stopped";;
+    *) said="NOTHING was signalled: the run's processes are NOT known to be stopped";;
+    esac
+    printf '%s\n' "$out" | cut -c1-400 | sed 's/^/  /'
+    echo "  gate_host.sh stop $1: rc $rc: $said ($(now))"
+    case $rc in 0|1) return 0;; *) return 1;; esac
+}
+
 end_urgent() {   # a run whose summary is not a PASS: an urgent to the lead, with its verdict and reasons
     # (a setup that failed, a stop, a refusal can print no FAIL line for
     # watch_fails to find)
@@ -323,9 +356,20 @@ cmd_run() {
         local wp; wp=$(cat /proc/$p/winpid 2>/dev/null)
         echo "$KIND: msys pid $p, windows pid $wp, from $(now)" >> "$RD/launcher.log"
         [ -n "$wp" ] && attach "$wp"
+        # the run's stop by the desktop's clock, 10 minutes before the booking
+        # ends: WSL's own clocks run slow (the host's timeout stays, a second stop)
+        local stopat=$(( endt - 600 )) stopped=0
+        echo "the stop by the desktop's clock: at $(date -d @$stopat '+%F %T %z'), if the run is still going" >> "$RD/launcher.log"
         while kill -0 $p 2>/dev/null; do
+            if [ $stopped = 0 ] && [ "$(date +%s)" -ge $stopat ]; then
+                stopped=1
+                echo "stop: the desktop's clock is at 10 minutes before the booking's end, $(now), and the run is still going: its own session stopped (gate_host.sh stop, scope run)" >> "$RD/launcher.log"
+                host_stop run "the desktop clock: 10 minutes before the booking ends" >> "$RD/launcher.log" 2>&1
+            fi
             if [ "$(date +%s)" -gt $giveup ]; then
-                echo "gave up: wsl.exe had not returned 20 minutes after the booking's end, $(now); killed here (the VM's processes are NOT known to be stopped)" >> "$RD/launcher.log"
+                echo "gave up: wsl.exe had not returned 20 minutes after the booking's end, $(now): the run's whole session stopped (gate_host.sh stop, scope all), then wsl.exe killed here" >> "$RD/launcher.log"
+                host_stop all "the launcher gave up, 20 minutes after the booking ends" >> "$RD/launcher.log" 2>&1 \
+                    || echo "  the run's session was NOT stopped: its processes in the VM are NOT known to be stopped" >> "$RD/launcher.log"
                 kill $p 2>/dev/null; taskkill //F //PID "$wp" > /dev/null 2>&1
                 rc=4
                 break
@@ -366,7 +410,9 @@ cmd_run() {
                 watch_fails
                 case "$last" in "G2 DONE"*) break;; esac
                 if [ "$(date +%s)" -gt $giveup ]; then
-                    echo "gave up: no G2 DONE from nvidia-box 20 minutes after the booking's end, $(now) (last README line: $last)" >> "$RD/launcher.log"
+                    echo "gave up: no G2 DONE from nvidia-box 20 minutes after the booking's end, $(now) (last README line: $last): the run's whole session stopped (gate_host.sh stop, scope all)" >> "$RD/launcher.log"
+                    host_stop all "the launcher gave up, 20 minutes after the booking ends" >> "$RD/launcher.log" 2>&1 \
+                        || echo "  the run's session was NOT stopped: its processes on nvidia-box are NOT known to be stopped" >> "$RD/launcher.log"
                     rc=4; break
                 fi
             done
