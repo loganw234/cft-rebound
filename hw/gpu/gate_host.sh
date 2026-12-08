@@ -37,7 +37,7 @@
 #   MODE    gate     - `make HIP=1 check-gpu` with GPU_LEGS and GPU_SKIP
 #                      cleared on its command line (neither reaches it from
 #                      the environment), as the recipe spells it (check_wave's line with it),
-#                      then the lead's seam script, p1p2_seam.py. If make
+#                      then the seam script, hw/gpu/p1p2_seam.py. If make
 #                      stops at the recipe's first line, check_wave's line is
 #                      run on its own afterwards, as the recipe spells it
 #                      (read from `make -n`), and said so: the gate has FAILed
@@ -79,18 +79,24 @@
 # The run leads a session of its own (setsid, where the shell that starts
 # it leads none) and records it at its start: session_sid, the session's
 # id with its leader's arguments, and session_shell, the shell that records
-# the run's end. Only processes of that session, and their children, are
-# ever signalled (leftovers at the end, and `stop`); anything else that
-# names W is reported by name and left alone.
+# the run's end. Only processes of that session, and their descendants,
+# are ever signalled (leftovers at the end, and `stop`); anything else that
+# names W is reported by name and left alone. The session is the run's
+# while its leader's arguments are `gate_host.sh session` (or session-own)
+# with this W, and this RUN in RUN's place.
 #
 #   gate_host.sh stop W RUN SCOPE WHY
 #       From outside the run (release_gate.sh): TERM to the run's own
 #       session's processes, KILL to any left after 60 s, by the session_sid
 #       the run recorded and only while that session's leader is still this
-#       run's; SCOPE run spares the session's own shells, so that the run
-#       still records its end, its leftovers and "G2 DONE", and SCOPE all
-#       spares nothing. What it did goes to README (stop_asked, stop,
-#       stop_seen, stop_kill) and to its output.
+#       run's (W and RUN, as above); SCOPE run spares the session's own
+#       shells, so that the run still records its end, its leftovers and
+#       "G2 DONE", and SCOPE all spares nothing. What it did goes to README
+#       (stop_asked, stop, stop_seen, stop_kill) and to its output. Exit 0
+#       when nothing of the session is left (found with nothing of it left,
+#       or ended: no process of it listed), 1 when it signalled, 2 when it
+#       could not list or the session is not the run's, 3 when the run
+#       recorded none.
 
 set -u
 SELF=$(readlink -f "$0")
@@ -388,8 +394,9 @@ locked() {   # under the lock and the timeout: the probe, the tree, the steps
 #
 # A process is signalled only as one of this run's own: a member of the
 # session the run leads, whose id the run records when it starts
-# (session_sid, with its leader's arguments), or a child (by parent pid,
-# at the listing) of such a member: check_gpu.py starts its stand-in
+# (session_sid, with its leader's arguments), or a descendant (by parent
+# pid, at any depth, at the listing) of such a member, and only while the
+# session's leader is this run's (run_leader): check_gpu.py starts its stand-in
 # control in a session of its own (start_new_session). Never by a path or
 # a pattern: anything else that names the run's directory (another
 # session's tail, grep, an ssh poll, walltime_leg.py on a witness) is
@@ -419,6 +426,19 @@ sid_of() {   # the session id of a pid, from /proc
     read -r st < "/proc/$1/stat" 2>/dev/null || return 1
     set -- ${st##*) }
     echo "$4"
+}
+
+run_leader() {   # run_leader ARGS: ARGS are this run's session leader's: gate_host.sh session|session-own W KIND COMMIT RUN ...
+    # (by its words: W, and RUN in RUN's place; a leader that names W and
+    # another run is not this run's)
+    local a i
+    read -r -a a <<< "$1"
+    for ((i = 0; i + 5 < ${#a[@]}; i++)); do
+        case "${a[i]}" in *gate_host.sh) ;; *) continue;; esac
+        case "${a[i+1]}" in session|session-own) ;; *) continue;; esac
+        [ "${a[i+2]}" = "$W" ] && [ "${a[i+5]}" = "$RUN" ] && return 0
+    done
+    return 1
 }
 
 own_procs() {   # own_procs LISTING SID KEEP ME: "O pid args" for the run's own, "N pid args" for any other naming W
@@ -451,17 +471,24 @@ own_procs() {   # own_procs LISTING SID KEEP ME: "O pid args" for the run's own,
 }
 
 signal_own() {   # signal_own KEY SID KEEP WAIT: TERM the run's own, KILL any left after WAIT s; the rest reported
-    local key=$1 sid=$2 keep=$3 wait=${G2_WAIT:-$4} pf=$W/tmp/$1.ps lead sel own seen left t=0 ours=0 me=$BASHPID
+    local key=$1 sid=$2 keep=$3 wait=${G2_WAIT:-$4} pf=$W/tmp/$1.ps lead sel own seen left t=0 ours=0 gone=0 me=$BASHPID
     mkdir -p "$W/tmp"
     # into a file: a listing that cannot list is no evidence that nothing is left
     if ! procs > "$pf" 2>&1 || [ ! -s "$pf" ]; then
         readme "$key" "NOT CHECKED: no process listing: $(head -c 120 "$pf" 2>/dev/null | tr '\n' ' ')"; return 2
     fi
     lead=$(awk -v s="$sid" '$1 == s { sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, ""); print; exit }' "$pf")
-    case " $lead " in *"gate_host.sh session $W "*|*"gate_host.sh session-own $W "*) ours=1;; esac
+    run_leader "$lead" && ours=1
+    awk -v s="$sid" '$3 == s { n++ } END { exit (n ? 1 : 0) }' "$pf" && gone=1
     sel=$(own_procs "$pf" "$sid" "$keep" "$me")
     if [ $ours = 1 ]; then
         own=$(echo "$sel" | sed -n 's/^O //p'); seen=$(echo "$sel" | sed -n 's/^N //p')
+    elif [ $gone = 1 ]; then
+        # no process of the session is listed, its leader included: the run's
+        # session has ended, and nothing of it is left to signal (a
+        # descendant in a session of its own has lost its parent to init)
+        own=""; seen=$(echo "$sel" | sed -n 's/^[ON] //p')
+        readme "$key" "none: no process of the session $sid recorded at the start is left, its leader included; the run's session has ended ($(grep -m1 '^G2 DONE' "$R/README" 2>/dev/null || echo 'its README has no G2 DONE line')) ($(now))"
     else
         # the session recorded is not this run's now (its leader gone, or its
         # id another's): no process is proved the run's by it, so none is signalled
@@ -469,7 +496,7 @@ signal_own() {   # signal_own KEY SID KEEP WAIT: TERM the run's own, KILL any le
         readme "$key" "NOTHING SIGNALLED: the session $sid recorded at the start is not this run's now (its leader: ${lead:-gone}) ($(now))"
     fi
     [ -n "$seen" ] && readme "${key}_seen" "$(echo "$seen" | wc -l) process(es) not of this run's session name its directory, NOT signalled: $(echo "$seen" | cut -c1-120 | tr '\n' ';')"
-    [ $ours = 1 ] || return 2
+    [ $ours = 1 ] || return $(( gone ? 0 : 2 ))
     [ -z "$own" ] && { readme "$key" "none of this run's session $sid ($(now))"; return 0; }
     readme "$key" "$(echo "$own" | wc -l) process(es) of this run's session $sid, TERM now and KILL to any left after $wait s: $(echo "$own" | cut -c1-120 | tr '\n' ';')"
     echo "$own" | awk '{print $1}' | xargs -r kill -TERM 2>/dev/null
@@ -493,12 +520,12 @@ own_session() {   # at the start: the session this run leads, recorded, or that 
     procs > "$pf" 2>/dev/null
     sid=$(awk -v p="$me" '$1 == p { print $3; exit }' "$pf")
     lead=$(awk -v s="$sid" '$1 == s { sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ ?/, ""); print; exit }' "$pf")
-    case " $lead " in
-    *"gate_host.sh session $W "*|*"gate_host.sh session-own $W "*)
+    if run_leader "$lead"; then
         readme session_sid "$sid (its leader, pid $sid: ${lead:0:160})"
-        readme session_shell "$me";;
-    *)  readme session_sid "none: this run leads no session of its own (session ${sid:-not listed}, led by: ${lead:-not listed}); leftovers and a stop signal nothing, they report";;
-    esac
+        readme session_shell "$me"
+    else
+        readme session_sid "none: this run leads no session of its own (session ${sid:-not listed}, led by: ${lead:-not listed}); leftovers and a stop signal nothing, they report"
+    fi
 }
 
 leftovers() {   # at the end: this run's own processes still alive, stopped; the rest reported
