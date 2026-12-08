@@ -423,7 +423,8 @@ class Host:
             m = re.match(r"^check_gpu's part 4 \(the legs\): (\d+) FAIL$", r)
             if m and hits.get("check-gpu.log") == int(m.group(1)):
                 continue
-            if re.match(r"^make HIP=1 check-gpu: rc 2 |^make stopped before check_wave's line \(rc 2 ", r) \
+            if re.match(r"^make HIP=1 check-gpu: rc 2 "
+                        r"|^make stopped at the recipe's first line, before check_wave's line \(rc 2 ", r) \
                     and hits.get("check-gpu.log"):
                 continue
             return False
@@ -651,7 +652,10 @@ def summarize(rundir, repo, known=()):
             text_alone = read(os.path.join(H.h, "check-wave-alone.log"))
             if text_alone is not None:
                 wave = H.wave_of("check-wave-alone.log", text_alone, "run on its own after make stopped", True)
-                H.bad("make stopped before check_wave's line (%s)" % f.get("gate_make", "?"))
+                # the whole fact in one reason: make stopped, and what check_wave's line then did
+                H.bad("make stopped at the recipe's first line, before check_wave's line (%s); check_wave's line "
+                      "then ran on its own, as the recipe spells it: %s, %d ok, %d FAIL"
+                      % (f.get("gate_make", "?"), wave["result"] or "no RESULT line", wave["ok"], wave["fail"]))
             else:
                 H.bad("check_wave's line: NOT RUN (%s)" % f.get("check_wave_alone", "make stopped before it"))
         if not f.get("gate_make", "").startswith("rc 0 "):
