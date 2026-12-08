@@ -118,8 +118,8 @@ aggregate arithmetic integrated **10% slower** than the shipped quad.
 The same measurement priced the arithmetic at about **a fifth of card
 wall clock** - an 11% faster engine moved the integration 2%. So a
 faster or wider bitstream is not the lever; the engine's vectors being
-plain `calloc` rather than device-resident `cft_alloc` is. docs/
-HARDWARE.md ranks the rest, docs/BITSTREAM.md has the bitstream flow,
+plain `calloc` rather than device-resident `cft_alloc` is. docs/history/
+HARDWARE.md ranks the rest, docs/history/BITSTREAM.md has the bitstream flow,
 and docs/VALIDATION.md entries 34-36 are the numbers.
 
 Two runs of one configuration differ by up to 6% on the small problems

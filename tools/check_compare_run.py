@@ -619,7 +619,7 @@ def edit_file(path, fn):
 def case7(clean, fmts, waves, scratch, cft, progs, quick, record, drive, run, verdict, trailers, member_lines):
     """CASE 7, the producer's own attempts records and schedules (ROUND5.md,
     P3): the head of this file says what each part holds."""
-    print("check_compare_run: case 7 - the producer's own attempts records and schedules (ROUND5.md, P3)")
+    print("check_compare_run: case 7 - the producer's own attempts records and schedules (docs/history/ROUND5.md, P3)")
     fmts = [f for f in fmts if f in clean]
     if "fp64" not in fmts:
         verdict(False, "case 7: case 1's binary64 record, to take a producer's files beside")

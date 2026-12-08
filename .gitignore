@@ -38,7 +38,7 @@ gate1_two.bin
 .claude/worktrees/
 
 # The round ledger: cross-agent scaffolding for a parcel round, at a
-# path every worktree can reach. docs/PARCEL-ROUNDS.md explains it.
+# path every worktree can reach. docs/history/PARCEL-ROUNDS.md explains it.
 # Never history - the lead folds what is durable into VALIDATION or
 # ROADMAP and deletes the directory.
 .ledger/
@@ -48,5 +48,5 @@ gate1_two.bin
 build-hw-*/
 
 # Benchmark working directory on a build host (hw/bench-*.sh, hw/bench-workload.py):
-# the datasets that are kept are copied to docs/bench/ and committed there.
+# the datasets kept before 1.0 were copied to docs/history/bench/ and committed there.
 bench-modes/

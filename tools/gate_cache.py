@@ -3,7 +3,7 @@
 # Copyright 2026 the cft-rebound contributors.
 """Skip a suite leg whose inputs have not changed since it passed.
 
-The full suite is about forty minutes, which is the wrong tool for
+The full suite takes hours, which is the wrong tool for
 "I edited a docstring, did I break anything". This makes `make
 check-quick` skip a leg whose inputs are byte-for-byte what they were
 when that leg last passed, and leaves `make check` alone.
@@ -24,10 +24,14 @@ is byte-identical, nothing that could change its behaviour changed. The
 build system already decides when to relink; this trusts that decision
 rather than re-deriving it badly.
 
-It works here because every verdict in this suite is bit-identity -
-no tolerance, no timing, no seed. A rerun of the same bytes over the
-same inputs cannot answer differently. A suite whose assertions were
-statistical could not use this.
+It works here because every verdict in this suite is deterministic: no
+timing, no unseeded random number. Most are bit-identity. The few held
+to theory compare within a bound fixed in their own script - check_zonal
+(the zonal term's rates), check_ring and check_ring_seams (the ring's
+frame) and check_reversal (a reversal's printed values) - and a fixed
+bound over the same bits gives the same answer. A rerun of the same
+bytes over the same inputs cannot answer differently. A suite whose
+assertions were statistical could not use this.
 
 WHAT IS IN THE KEY
 ------------------

@@ -3332,7 +3332,7 @@ def main():
     art = args.artifact
     ART[0] = art
     real = os.path.join(build, "ias15_cft" + EXE)
-    print("check_gpu: this tree on %s, held to the software backend gate by gate (ROUND5.md, P1)" % art)
+    print("check_gpu: this tree on %s, held to the software backend gate by gate (docs/history/ROUND5.md, P1)" % art)
     try:
         legs = makefile_legs()
         names = [leg for _, leg in GPU_LEGS]

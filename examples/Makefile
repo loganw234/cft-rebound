@@ -20,10 +20,14 @@
 #
 # (The repository root's `make example` does exactly that, and runs it.)
 #
-# A PREFIX with a space in it is not supported here: make cannot hold a
-# space in a variable, and an absolute PREFIX that has one fails to build
-# (MEASURED, round 6). In a tree under such a path, give a relative PREFIX
-# without one, as the repository root's `make example` does.
+# A PREFIX with a space in it is not supported here. make holds the space,
+# but the -I$(PREFIX)/include and -L$(PREFIX)/lib below go to the shell
+# unquoted, so it splits each at the space: the compiler is handed
+# -I.../sp and a stray ace/inst/include, and the build stops at
+# "cft_rebound.h: No such file or directory" (MEASURED, round 6, R5, with
+# PREFIX=<scratch>/sp ace/inst on the Windows desktop). In a tree under such
+# a path, give a relative PREFIX without one, as the repository root's
+# `make example` does.
 
 CC      ?= gcc
 PREFIX  ?= /usr/local

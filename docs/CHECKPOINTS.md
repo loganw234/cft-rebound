@@ -33,7 +33,7 @@ Every 1.0 save carries two fields of its own (99270ec, 3e9bcd7, 9f71d89,
 | | above 1 | a later format: refused by name, `CFT_ARCHIVE_UNKNOWN_VERSION` |
 | `cft_reread` | 0 | nothing pending |
 | | 1 | saved at `accurate = 0` with a re-read pending: the next step re-reads every particle, the clock and both steps from binary64, as after a removal and an add |
-| | 2 | saved at `accurate = 1` after a body-count change the state did not take: refused by name (below) |
+| | 2 | saved at `accurate = 1` after a body-count change the state did not take, because the engine would not open, a setting was refused or another simulation held the engine: refused by name (below) |
 | | 3 or more | refused as damage |
 
 A snapshot saved before the first step, as REBOUND's interval and step
@@ -142,8 +142,11 @@ the lead; 25c4bc8, 7747f0e):
 
 Paths 1 and 3 refuse a file of 2 GiB or more, with its size and the
 limit: "on this platform this library and REBOUND's reader address a
-file only up to 2 GiB - 1 (2147483647 bytes)". Linux and macOS, where a
-`long` is 8 bytes, are not affected.
+file only up to 2 GiB - 1 (2147483647 bytes)". On 64-bit Linux and
+macOS a `long` is 8 bytes, so neither the defect nor the refusal is
+expected there: BELIEVED, from the code, and not measured on either (the
+gates' real-limit cases print "n/a" where a `long` is 8 bytes, and macOS
+has not been run).
 
 **The guard.** Before each step the drop-in adds the automatic
 archive's size, read in 64 bits, to a bound on everything REBOUND can
