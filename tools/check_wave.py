@@ -153,11 +153,15 @@
 #      that is no die's, and two dies with one sentence. It prints the count
 #      on the twin and on a GPU build, this build by its run and the other
 #      by the cases its run makes. At G3b: 57 die calls in wave_main.cpp and
-#      3 in wave_gpu.inc; the twin compiles 57, 52 held by its 64 cases and 5
-#      unreachable; a GPU build compiles 59, 51 held by its 63 cases and 8
-#      unreachable. Among them: a NUL byte in a problem file, a negative
-#      --member, and an --attempts-dir it cannot write, refused before the
-#      record's first line.
+#      3 in wave_gpu.inc; the twin compiles 57, 52 held by its 66 cases and 5
+#      unreachable; a GPU build compiles 59, 51 held by its 65 cases and 8
+#      unreachable. Among them: a NUL byte or a Ctrl-Z (0x1A) in a problem
+#      file, a negative --member, and an --attempts-dir it cannot write -
+#      its .att, .sched and .key each a case - refused before the record's
+#      first line. THE ATTEMPTS FILES KEPT (att_kept()): a run that is
+#      refused, or stops on a flag before it writes its records, leaves
+#      every file in its --attempts-dir byte for byte as it was, and makes
+#      none; four scenarios, two of them VG3's.
 #   8. Malformed problem files (round 6, G3b): a corpus generated here at
 #      check time (malformed_cases(); --malformed-out DIR writes it), each
 #      file run through this program and through the port, `ias15_cft
@@ -167,8 +171,12 @@
 #      ended without a signal (a negative exit status on POSIX, an
 #      exception's NTSTATUS such as 0xC0000005 on Windows). The two programs
 #      read a problem file through the same function and refuse it in the
-#      same words: each file's sentence is one, held in both. 80 files at
-#      G3b, 160 runs. Two outcomes depend on the host's line ends, and are
+#      same words: each file's sentence is one, held in both. 83 files at
+#      G3b, 166 runs. A NUL or a Ctrl-Z (0x1A) is refused from a scan of the
+#      file's bytes, alike on every host: Windows' text mode had ended a file
+#      at a Ctrl-Z, so a body line after one was dropped without a word
+#      there (VG3, MEASURED); three files hold it, LF and CR LF, and a
+#      Ctrl-Z as the last byte. Two outcomes depend on the host's line ends, and are
 #      held by platform: a nameless system line and a 2047-character line,
 #      each with CR LF line ends, run on Windows, whose text mode reads CR
 #      LF as LF, and are refused elsewhere. Both run on Windows (MEASURED).
@@ -1295,10 +1303,14 @@ def refusals(work, wave, dev, gpu):
          "--member '-1': it takes a whole number from 0 (a C int)"),
         ("a NUL byte in a comment line", one + "# x\0y\n", [], 3,
          "line 5 of {P} has a NUL byte, character 4: a problem file is text"),
+        ("a Ctrl-Z byte (0x1A) in a comment line (where Windows' text mode had ended the file, until G3b)",
+         one + "# x\x1ay\n", [], 3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"),
         ("--attempts-dir that is not there (the record and then perror's words, rc 2, until G3b)", one,
          ["--attempts-dir", "{A}"], 2, "--attempts-dir {A}: member0.att: No such file or directory"),
         ("--attempts-dir whose member0.key is a directory (a .key that did not open was skipped until G3b)", one,
          ["--attempts-dir", "{K}"], 2, "--attempts-dir {K}: member0.key: {KWHY}"),
+        ("--attempts-dir whose member0.sched is a directory", one, ["--attempts-dir", "{S}"], 2,
+         "--attempts-dir {S}: member0.sched: {KWHY}"),
         ("'N 2x'", ens.replace("N 2\n", "N 2x\n"), [], 3,
          "line 3 of {P}: 'N 2x' does not give N, the bodies a system, as a whole number"),
         ("a problem file that is not there", MISSING, [], 2, "--problem {P}: No such file or directory"),
@@ -1323,18 +1335,21 @@ def refusals(work, wave, dev, gpu):
     cases.append(("--device gpu on a host build", one, ["--device", "gpu"], 3,
                   "--device gpu: this build has no GPU (make HIP=1 wave)"))
     # the attempts directories: {A} is not there; {K} is, with member0.key
-    # a directory, so the .key is the file that does not open; {KWHY} is
-    # what this host's C library says when one opens a directory to write
+    # a directory, so the .key is the file that does not open, and {S} with
+    # member0.sched one; {KWHY} is what this host's C library says when one
+    # opens a directory to write
     att_none, att_key = os.path.join(work, "att_none"), os.path.join(work, "att_key")
+    att_sched = os.path.join(work, "att_sched")
     if os.path.isdir(att_none):
         shutil.rmtree(att_none)
     os.makedirs(os.path.join(att_key, "member0.key"), exist_ok=True)
+    os.makedirs(os.path.join(att_sched, "member0.sched"), exist_ok=True)
     try:
         open(os.path.join(att_key, "member0.key"), "w").close()
         kwhy = "(this host opened a directory to write)"
     except OSError as e:
         kwhy = e.strerror
-    sub = lambda s: s.replace("{A}", att_none).replace("{K}", att_key).replace("{KWHY}", kwhy)
+    sub = lambda s: s.replace("{A}", att_none).replace("{K}", att_key).replace("{S}", att_sched).replace("{KWHY}", kwhy)
     held = []                    # (what, rc, sentence, passed; None: not run on this build): the die map's evidence
     for n, (what, text, more, want_rc, sentence) in enumerate(cases):
         if gpu and what in TWIN_ONLY:
@@ -1378,7 +1393,66 @@ def refusals(work, wave, dev, gpu):
     verdict(ok, "the flag stop, two bodies at one position: rc %d, \"%s\"; %d header line(s) on stdout and %d sample "
             "line(s)%s" % (rc, got[:300], sum(1 for l in out.splitlines() if l.startswith("#")), len(sample_lines(out)),
                            "" if ok else "; WANTED rc 3, \"wave: %s\", the header and no sample line" % sentence[:200]))
+    att_kept(work, wave, dev, prob, sentence, ens, kwhy)
     die_map(held, gpu)
+
+
+def att_kept(work, wave, dev, stop, stop_sentence, ens, kwhy):
+    """PART 7 (round 6, G3b): an attempts directory's files, kept. A run
+    that is refused, or that stops before it writes its records, leaves every
+    file there byte for byte as it was, and makes none. Each scenario starts
+    from a whole run's files (or from none), runs again into the same
+    directory, and holds the listing and every file's bytes. 667ea81 opened
+    each file to write before the run, which emptied a previous run's files
+    when the run then stopped on a flag, and emptied member0.att when
+    member0.sched was a directory (VG3, MEASURED); and it made the files it
+    checked, empty, when the run was refused."""
+    ensp = os.path.join(work, "keep_ens.txt")
+    write(ensp, "name keep_ens\n" + ens)
+    steps = ["--steps", "2", "--sample", "1"]
+
+    def snap(d):
+        return {f: (open(os.path.join(d, f), "rb").read() if os.path.isfile(os.path.join(d, f)) else "a directory")
+                for f in sorted(os.listdir(d))}
+
+    scenarios = (
+        ("a run that stops on a flag, after a whole run's files (VG3's)",
+         ["--problem", stop, "--no-flag-abort"], None, ["--problem", stop], 3, stop_sentence),
+        ("member0.sched a directory, after a whole run's files (VG3's)",
+         ["--problem", ensp], "member0.sched", ["--problem", ensp], 2, "--attempts-dir {D}: member0.sched: " + kwhy),
+        ("member1.key a directory, after a whole run's files",
+         ["--problem", ensp], "member1.key", ["--problem", ensp], 2, "--attempts-dir {D}: member1.key: " + kwhy),
+        ("member0.key a directory and no other file: none made",
+         None, "member0.key", ["--problem", ensp], 2, "--attempts-dir {D}: member0.key: " + kwhy))
+    for n, (what, first, dirname, again, want_rc, sentence) in enumerate(scenarios):
+        d = os.path.join(work, "att_kept_%d" % n)
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+        os.makedirs(d)
+        setup = ""
+        if first is not None:
+            rc0, out0, err0 = run([wave] + dev + first + steps + ["--attempts-dir", d, "--quiet"])
+            made = snap(d)
+            if rc0 != 0 or not made or not all(made.values()):
+                setup = "; the first run did not leave its files: rc %d, %s" % (rc0, sorted(made))
+        if dirname is not None:
+            if os.path.isfile(os.path.join(d, dirname)):
+                os.remove(os.path.join(d, dirname))
+            os.makedirs(os.path.join(d, dirname))
+        before = snap(d)
+        rc, out, err = run([wave] + dev + again + steps + ["--attempts-dir", d])
+        after = snap(d)
+        got = err.strip()
+        want = "wave: " + sentence.replace("{D}", d)
+        changed = ["%s: %s" % (f, "made" if f not in before else "gone" if f not in after else
+                               "%d bytes, was %d" % (len(after[f]), len(before[f])) if isinstance(after[f], bytes)
+                               and isinstance(before[f], bytes) else "changed")
+                   for f in sorted(set(before) | set(after)) if before.get(f) != after.get(f)]
+        ok = not setup and rc == want_rc and got == want and not changed
+        verdict(ok, "the attempts files kept, %s: rc %d, \"%s\"; %d file(s) there, each its bytes as before, none made%s"
+                % (what, rc, got[:160], len(before), "" if ok else "; NOT SO: %s%s%s" % (
+                    ", ".join(changed) or "the files kept", setup,
+                    "" if rc == want_rc and got == want else "; WANTED rc %d, \"%s\"" % (want_rc, want[:160]))))
 
 
 # The die() calls no input reaches, each with the reason: the die map's
@@ -1553,6 +1627,18 @@ def malformed_cases():
     add("a name line of exactly 2047 characters, CR LF line ends",
         m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n").replace("\n", "\r\n"),
         run1 if os.name == "nt" else (3, "line 1 of {P} is longer than 2047 characters"))
+    # a Ctrl-Z (0x1A): Windows' text mode ended the file at it, so a body
+    # line after it was dropped without a word - a file of three bodies ran
+    # with two - where Linux read the byte (VG3, MEASURED). Refused alike on
+    # both hosts, by the line and character each host's reading counts: the
+    # line ends before it, and the bytes since the last, CR LF or LF
+    zc = M_ONE + "# x\x1ay\n" + "body c 0x1p-10 0x0p+0 0x1p+1 0x0p+0 -0x1p-1 0x0p+0 0x0p+0\n"
+    add("a Ctrl-Z in a comment line, a third body line after it (Windows had run two bodies)", zc,
+        (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
+    add("a Ctrl-Z in a comment line, a third body line after it, CR LF line ends", zc.replace("\n", "\r\n"),
+        (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 4: a problem file is text"))
+    add("a Ctrl-Z alone as the file's last byte, after its last line end (Windows had run it, Linux read a line)",
+        M_ONE + "\x1a", (3, "line 5 of {P} has a Ctrl-Z byte (0x1A), character 1: a problem file is text"))
     add("a problem file that is not there", MISSING, (2, "--problem {P}: No such file or directory"))
     return c
 

@@ -1137,6 +1137,27 @@ static char *problem_word(char *line, const char *orig, size_t ln, const char *p
     return w;
 }
 
+/* A problem file is text (round 6, G3b): a NUL byte or a Ctrl-Z (0x1A) is
+ * refused by line and character, on every host, from the bytes as they are
+ * on disk, before the file is read as text: strlen stops at a NUL, and
+ * Windows' text mode ends a file at its first Ctrl-Z, so the rest of a line,
+ * or of the file, had been dropped without a word (VG3, MEASURED). The line
+ * and character are what each host's text reading counts. wave scans the
+ * same way (src/wave/wave_main.cpp, problem_bytes()), in the same words. */
+static void problem_bytes(const char *path){
+    FILE *f = fopen(path, "rb");
+    if (!f) return;               /* the reading after refuses it by name */
+    size_t line = 1, col = 0;
+    for (int c; (c = getc(f)) != EOF; ){
+        col++;
+        if (c == '\n'){ line++; col = 0; }
+        else if (c == 0 || c == 0x1A)
+            die("line %zu of %s has %s, character %zu: a problem file is text", line, path,
+                c ? "a Ctrl-Z byte (0x1A)" : "a NUL byte", col);
+    }
+    fclose(f);
+}
+
 static void read_problem(const char *path){
     /* the file is read once (round 6, G3b): both passes read its lines from
      * memory, each through problem_word(); a line longer than the buffer,
@@ -1144,18 +1165,11 @@ static void read_problem(const char *path){
     char line[2048];
     char **txt = NULL;       /* the file's lines, as fgets gives them */
     size_t ntxt = 0, captxt = 0;
+    problem_bytes(path);     /* no NUL and no Ctrl-Z: strlen and text mode see every byte */
     FILE *f = fopen(path, "r");
     if (f)
-        /* a NUL byte is refused (round 6, G3b): with the buffer filled with a
-         * byte that is not NUL before each fgets, the NUL fgets writes is the
-         * last in the buffer, and one before it is the file's own; strlen had
-         * stopped there, and past character 2047 the rest came back as a line
-         * of its own (VG3, MEASURED). wave reads the same way. */
-        while (memset(line, '\n', sizeof line), fgets(line, sizeof line, f)){
-            size_t end = sizeof line - 1;
-            while (line[end]) end--;
+        while (fgets(line, sizeof line, f)){
             const size_t n = strlen(line);
-            if (n != end) die("line %zu of %s has a NUL byte, character %zu: a problem file is text", ntxt + 1, path, n + 1);
             if (n == sizeof line - 1 && line[n - 1] != '\n'){
                 const int c = getc(f);           /* a line of exactly 2047 characters ends here */
                 if (c != '\n' && c != EOF) die("line %zu of %s is longer than %d characters", ntxt + 1, path, (int)sizeof line - 1);

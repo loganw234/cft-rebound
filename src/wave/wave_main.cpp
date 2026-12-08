@@ -41,6 +41,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <string>
 #include <vector>
@@ -154,6 +155,32 @@ static char *problem_word(char *line, const char *orig, size_t ln, const char *p
     return w;
 }
 
+/* A problem file is text (round 6, G3b): a NUL byte or a Ctrl-Z (0x1A) in
+ * it is refused by line and character, on every host, before the file is
+ * read as text. The scan reads the bytes as they are on disk ("rb"), since
+ * neither byte reaches the reading after intact: strlen stops at a NUL, so
+ * the rest of its line was dropped and, past character 2047, came back as a
+ * line of its own; and Windows' text mode ends a file at its first Ctrl-Z,
+ * so a body line after one was dropped there without a word and read on
+ * Linux (VG3, MEASURED, both). The line is one more than the line ends
+ * ('\n') before the byte, and the character one more than the bytes since
+ * the last: what each host's text reading counts, as text mode turns only
+ * CR LF into '\n'. A file that does not open is left to that reading, which
+ * refuses it by name. The port scans the same way, in the same words. */
+static void problem_bytes(const char *path){
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    size_t line = 1, col = 0;
+    for (int c; (c = getc(f)) != EOF; ){
+        col++;
+        if (c == '\n'){ line++; col = 0; }
+        else if (c == 0 || c == 0x1A)
+            die(3, "line %zu of %s has %s, character %zu: a problem file is text", line, path,
+                c ? "a Ctrl-Z byte (0x1A)" : "a NUL byte", col);
+    }
+    fclose(f);
+}
+
 /* read_problem() (src/ias15_cft.c), line for line in what it takes and
  * refuses, in the same words. Round 6's G3b made both programs read a file
  * the same new way: the file is read once, and both passes read its lines
@@ -167,21 +194,11 @@ static char *problem_word(char *line, const char *orig, size_t ln, const char *p
 static Problem read_problem(const char *path, int member){
     std::vector<std::string> L;          /* the file's lines, as fgets gives them */
     char line[2048];
+    problem_bytes(path);                 /* no NUL and no Ctrl-Z: strlen and text mode see every byte */
     FILE *f = fopen(path, "r");
     if (f)
-        /* A problem file is text, and a NUL byte in it is refused. The buffer
-         * is filled with a byte that is not NUL before each fgets, so the NUL
-         * fgets writes after what it read is the last one in the buffer, and
-         * a NUL before it is the file's own. strlen had stopped at one: the
-         * rest of the line was dropped, and past character 2047 it came back
-         * as a line of its own - a body line hidden there ran (VG3, MEASURED,
-         * in both programs). The port reads the same way, in the same words. */
-        while (memset(line, '\n', sizeof line), fgets(line, sizeof line, f)){
-            size_t end = sizeof line - 1;
-            while (line[end]) end--;
+        while (fgets(line, sizeof line, f)){
             const size_t n = strlen(line);
-            if (n != end)
-                die(3, "line %zu of %s has a NUL byte, character %zu: a problem file is text", L.size() + 1, path, n + 1);
             if (n == sizeof line - 1 && line[n - 1] != '\n'){
                 const int c = getc(f);           /* a line of exactly 2047 characters ends here */
                 if (c != '\n' && c != EOF)
@@ -504,18 +521,33 @@ static int zonal_selftest_from(const char *path, Consts &K, int gpu){
     return 0;
 }
 
-/* An attempts file (round 6, G3b): DIR/member<k>.<ext>, opened to be
- * written, or a refusal by name with exit status 2, as a problem file that
- * does not open is. main() opens every file the run will write before the
- * record's first line, so a directory it cannot write is refused before
- * anything is printed. Before, the whole record was printed, then perror's
- * words alone, rc 2; and a .key that did not open was skipped without a word
- * (VG3, MEASURED and READ). */
-static FILE *att_open(const char *dir, int mk, const char *ext){
+/* An attempts file (round 6, G3b): DIR/member<k>.<ext>, opened with MODE,
+ * or a refusal by name with exit status 2, as a problem file that does not
+ * open is. Before, the whole record was printed, then perror's words alone,
+ * rc 2; and a .key that did not open was skipped without a word (VG3,
+ * MEASURED and READ). */
+static FILE *att_open(const char *dir, int mk, const char *ext, const char *mode){
     const std::string path = std::string(dir) + "/member" + std::to_string(mk) + "." + ext;
-    FILE *f = fopen(path.c_str(), "w");
+    FILE *f = fopen(path.c_str(), mode);
     if (!f) die(2, "--attempts-dir %s: member%d.%s: %s", dir, mk, ext, strerror(errno));
     return f;
+}
+
+/* main() checks every file the run will write before the record's first
+ * line, so a directory it cannot write is refused before anything is
+ * printed. The check opens each to append, which writes nothing and
+ * truncates nothing, and removes again a file it had to make: a run that is
+ * refused, or stops before it writes its records, leaves every file there
+ * as it was, and makes none. The records are written, and the files
+ * truncated, only after the run (att_open(..., "w")). 667ea81's check opened
+ * each to write, which emptied a previous run's files before a run that
+ * then stopped on a flag (VG3, MEASURED). */
+static void att_check(const char *dir, int mk, const char *ext){
+    const std::string path = std::string(dir) + "/member" + std::to_string(mk) + "." + ext;
+    struct stat st;
+    const bool was = stat(path.c_str(), &st) == 0;
+    fclose(att_open(dir, mk, ext, "a"));
+    if (!was) remove(path.c_str());
 }
 
 /* An integer argument (round 6, G3b): a whole decimal number that the
@@ -616,10 +648,10 @@ int main(int argc, char **argv){
     }
     K.adaptive = 0.0 < K.eps;
     const double dt0 = text_value(dt_txt, "--dt");
-    /* every attempts file the run writes, opened before the record's first line (att_open()) */
+    /* every attempts file the run writes, checked before the record's first line (att_check()) */
     if (att_dir)
         for (int s = 0; s < P.E; s++)
-            for (const char *ext : {"att", "sched", "key"}) fclose(att_open(att_dir, member >= 0 ? member : s, ext));
+            for (const char *ext : {"att", "sched", "key"}) att_check(att_dir, member >= 0 ? member : s, ext);
     if (do_dump) dump_constants(K);
 
     const int E = P.E, N = P.N;
@@ -786,19 +818,19 @@ int main(int argc, char **argv){
             const int keym = member >= 0 ? member : (E > 1 ? s : -1);
             const std::string key = run_key(P, K, keym, steps, sample, tol_shift, key_engine, dt0, &P.bodies[(size_t)s * N]);
             char hx[40];
-            FILE *fa = att_open(att_dir, mk, "att");
+            FILE *fa = att_open(att_dir, mk, "att", "w");
             fprintf(fa, "# cft-rebound attempts v1\n# run %s\n# a line a step attempt, in the order they were tried: "
                     "the dt it tried, then a where it was accepted or r where it was rejected; the last line is the dt "
                     "the run takes next, then next\n", key.c_str());
             for (const Attempt &a : log[s]){ wave_to_hex(a.dt, hx); fprintf(fa, "%s %c\n", hx, a.accepted ? 'a' : 'r'); }
             wave_to_hex(out[s].dt, hx); fprintf(fa, "%s next\n", hx);
             fclose(fa);
-            FILE *fs = att_open(att_dir, mk, "sched");
+            FILE *fs = att_open(att_dir, mk, "sched", "w");
             fprintf(fs, "# cft-rebound corrector schedule v1\n# run %s\n# a line a step attempt, a field a system: the "
                     "corrector passes it took, c where the cap stopped it, - where it was not in the attempt\n", key.c_str());
             for (const Attempt &a : log[s]) fprintf(fs, "%d%s\n", a.iters, a.capped ? "c" : "");
             fclose(fs);
-            FILE *fk = att_open(att_dir, mk, "key");
+            FILE *fk = att_open(att_dir, mk, "key", "w");
             fprintf(fk, "%s\n", key.c_str());
             fclose(fk);
         }
