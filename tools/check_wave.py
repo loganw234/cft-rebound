@@ -180,12 +180,13 @@
 #      held by platform: a nameless system line and a 2047-character line,
 #      each with CR LF line ends, run on Windows, whose text mode reads CR
 #      LF as LF, and are refused elsewhere. Both run on Windows (MEASURED).
-#      On Linux the nameless system line is refused in both programs (CI
-#      47904546472 at 30a01ca, ubuntu-24.04, READ from its log); the
-#      2047-character line is BELIEVED refused, read from the code, until
-#      CI runs it. At b8e8653 the port died on four of these files (a
-#      name line with no name, in an ensemble and alone; a body line with no
-#      name; 'body' alone) and this program on one (VG3's).
+#      On Linux both are refused in both programs, on ubuntu-24.04: the
+#      nameless system line by CI 47904546472 at 30a01ca, and the
+#      2047-character line, as longer than 2047 characters, by CI
+#      47950600712 at 5d715d2 (each READ from its log). At b8e8653 the
+#      port died on four of these files (a name line with no name, in an
+#      ensemble and alone; a body line with no name; 'body' alone) and this
+#      program on one (VG3's).
 # On a GPU (--device gpu): the same parts on build/wave --device gpu, and
 # every record also against the host twin's, line for line. First, before
 # anything runs on it, `wave --device gpu --device-info` names the device
@@ -1623,7 +1624,8 @@ def malformed_cases():
         m_sub(M_ONE, M_BB, "# x\0" + "y" * 2043 + M_BB), (3, "line 4 of {P} has a NUL byte, character 4: a problem file is text"))
     # the host's line ends: Windows' text mode reads CR LF as LF, so this is
     # a 2047-character line there (VG3, MEASURED); elsewhere the CR is a
-    # 2048th character (BELIEVED, read from the code, until CI runs it)
+    # 2048th character, and both programs refuse the line (ubuntu-24.04,
+    # CI 47950600712 at 5d715d2, READ from its log)
     add("a name line of exactly 2047 characters, CR LF line ends",
         m_sub(M_ONE, "name one\n", "name " + "y" * 2042 + "\n").replace("\n", "\r\n"),
         run1 if os.name == "nt" else (3, "line 1 of {P} is longer than 2047 characters"))
