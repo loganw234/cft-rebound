@@ -73,10 +73,13 @@ int main(void){
      * Set s->max_iter yourself, or call cft_ias15_configure(), if you
      * want a specific cap. */
 
-    /* An artifact, if one is wanted, goes here:
+    /* An artifact, if one is wanted, goes here. It names a libcft
+     * backend: "hip:N" for a GPU, or a card's .xclbin, and the card is
+     * not part of 1.0:
+     *     cft_ias15_set_artifact("hip:0");
      *     cft_ias15_set_artifact("/path/to/cft_hw_quad.xclbin");
      * or in $CFT_REBOUND_ARTIFACT. Unset means the software backend,
-     * and the two produce the same bits. */
+     * and an artifact and the software backend produce the same bits. */
 
     reb_simulation_steps(r, 40);
     printf("40 binary256 steps: t = %.17g\n", r->t);

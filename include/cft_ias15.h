@@ -598,12 +598,14 @@ int cft_ias15_default_max_iter(int format);
 void cft_ias15_reserve(size_t n);
 
 /* The libcft artifact to open, or NULL (the default) for the software
- * backend. An explicit setting here wins; otherwise $CFT_REBOUND_ARTIFACT
- * names one, which is what lets the gate suite reach a card without a
- * flag of its own. Empty is treated as unset. The bits are the same
- * either way - docs/VALIDATION.md entry 27 ran check_dropin and
- * gate_real on a U50C quad tile at every format and diffed the output
- * against the software backend's: identical. */
+ * backend. It names a libcft backend: "hip:N" for a GPU, or a card's
+ * .xclbin, and the card is not part of 1.0. An explicit setting here
+ * wins; otherwise $CFT_REBOUND_ARTIFACT names one, which is what lets
+ * the gate suite reach a card without a flag of its own. Empty is
+ * treated as unset. The bits are the same either way - docs/VALIDATION.md
+ * entry 27 ran check_dropin and gate_real on a U50C quad tile at every
+ * format and diffed the output against the software backend's:
+ * identical. */
 void cft_ias15_set_artifact(const char *path);
 
 /* Not here since 1.0, and not promised (src/cft_ias15_internal.h, which
