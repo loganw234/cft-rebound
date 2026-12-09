@@ -53,7 +53,7 @@ Run this file to see what your REBOUND accepts::
     python python/cft_rebound.py [path-to-library]
 
 ``cft_rebound.__version__`` is the version of the tree this module was
-imported from, such as ``"1.0.0-dev"``. It is read at import from
+imported from, such as ``"1.0.0"``. It is read at import from
 ``include/cft_rebound_version.h`` beside this module, the one place the
 version is written, and no library is loaded to read it. It is
 ``"unknown"`` for a copy of this file taken out of its tree, which is

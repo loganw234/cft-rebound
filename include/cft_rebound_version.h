@@ -4,12 +4,13 @@
  * cft-rebound's version: the one place it is written (ROUND6.md, D9).
  *
  * Semantic versioning, MAJOR.MINOR.PATCH with an optional pre-release
- * after a hyphen: "1.0.0-dev" until the release candidate's commit,
- * which sets the suffix to "" and so makes it "1.0.0". Edit the four
+ * after a hyphen: "MAJOR.MINOR.PATCH-dev" until the release candidate's
+ * commit, which sets the suffix to "" and so makes it "MAJOR.MINOR.PATCH".
+ * The examples below write the string as <version>. Edit the four
  * macros below and nothing else: every other place the version appears
  * derives from them.
  *
- *   CFT_REBOUND_VERSION    the string, "1.0.0-dev", assembled below from
+ *   CFT_REBOUND_VERSION    the string, <version>, assembled below from
  *                          the four, so the string and the numbers cannot
  *                          disagree
  *   cft_rebound_version()  the same string, compiled into libcft_ias15,
@@ -17,9 +18,9 @@
  *                          a program compares the library it linked with
  *                          the header it compiled against by
  *                          strcmp(cft_rebound_version(), CFT_REBOUND_VERSION)
- *   ias15_cft --version    "ias15_cft (cft-rebound) 1.0.0-dev"
- *   wave --version         "wave (cft-rebound) 1.0.0-dev"
- *   the identity           cft_rebound=1.0.0-dev, the first word of the
+ *   ias15_cft --version    "ias15_cft (cft-rebound) <version>"
+ *   wave --version         "wave (cft-rebound) <version>"
+ *   the identity           cft_rebound=<version>, the first word of the
  *                          record's `# identity` line and of the archive's
  *                          cft_identity (src/ias15_engine.h,
  *                          ias15_engine_identity()), and of wave's
@@ -41,7 +42,7 @@
 #define CFT_REBOUND_VERSION_PATCH  0
 /* "" at a release; otherwise a hyphen and a semantic-versioning
  * pre-release, such as "-dev" or "-rc.1" */
-#define CFT_REBOUND_VERSION_SUFFIX "-dev"
+#define CFT_REBOUND_VERSION_SUFFIX ""
 
 #define CFT_REBOUND_VERSION_STR_(x) #x
 #define CFT_REBOUND_VERSION_STR(x)  CFT_REBOUND_VERSION_STR_(x)
