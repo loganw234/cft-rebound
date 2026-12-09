@@ -5,7 +5,12 @@
 REBOUND's IAS15 integrator with every floating-point operation done by
 libcft, the IEEE 754 library of the cft-fp256 project, at binary64,
 binary128 or binary256. At binary64 it is REBOUND's own IAS15, bit for
-bit, which every suite tier checks. At every format it gives the same
+bit, which every suite tier checks. That holds against a REBOUND compiled
+without floating-point contraction, as this tree builds it: GCC's
+`-std=c99` gives that, and clang needs `-ffp-contract=off`, which the
+Makefile passes; a REBOUND built with clang's defaults, which may include
+some macOS builds, fuses `a*b + c` into one FMA, and its IAS15 then differs
+from the port's in the last bit. At every format it gives the same
 bits on each backend libcft runs it on: the software backend on the CPU,
 and a GPU through libcft's `hip:N` device. A REBOUND program changes one
 line to use it, and Python reaches it by name.

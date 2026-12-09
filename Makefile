@@ -77,7 +77,14 @@
 CC      ?= gcc
 PYTHON  ?= python3
 CFLAGS  ?= -O2
-CSTD    := -std=c99
+# -ffp-contract=off: no a*b + c fused into one FMA, in REBOUND's sources as
+# this Makefile builds them or in ours, so the doubles are REBOUND's. Every
+# C compile here carries CSTD. GCC holds to it under -std=c99 already, an
+# ISO mode, so the flag changes no object there; clang contracts by default
+# whatever -std says, and on macOS (Apple clang 21) binary64 then differed
+# from REBOUND in the last bit (round 6, R8; MEASURED there). libcft is
+# built by cft-fp256's own Makefile, on its own flags.
+CSTD    := -std=c99 -ffp-contract=off
 WARN    := -Wall -Wextra
 
 # make install: the usual conventions. PREFIX is where the package
@@ -106,8 +113,9 @@ VERSION_H := include/cft_rebound_version.h
 # and the archive's plumbing, is not installed.
 PUBLIC_H  := $(sort $(wildcard include/*.h))
 
-# REBOUND's generic (non-Windows-MSVC) flags, plus -O2. -std=c99 also
-# pins -ffp-contract=off, so no FMA contraction changes the doubles.
+# REBOUND's generic (non-Windows-MSVC) flags, plus -O2 and CSTD's
+# -ffp-contract=off, so no FMA contraction changes the doubles: -std=c99
+# alone pins that on GCC only, not on clang (above).
 # git is silenced as the cd is: where no git checkout holds $(REB) (a tree
 # from a source archive, check_install's copy) it printed "fatal: not a git
 # repository" on every make, and the hash is "unknown" there either way
