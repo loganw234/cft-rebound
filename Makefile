@@ -302,27 +302,36 @@ $(B)/ias15_ref$(EXE): ref/ias15_ref.c src/hexfloat.h $(B)/librebound.a
 # if that file is not there at run time the search falls through to
 # $CFT_REBOUND_IAS15 and then to PATH (src/cft_rebound_run.c).
 #
-# So the object depends on a stamp named for the BINDIR it was compiled
-# with (its POSIX cksum): a BINDIR that differs from the last build's
-# names a stamp that does not exist yet, which is made, with the old one
-# removed, and the object is rebuilt; the same BINDIR names a stamp that
-# is there, and nothing is done. Until 1.0 the stamp was one file behind
-# a rule forced to run every time, which rewrote it only when BINDIR
-# changed - so `make -n` listed it, the object and the library after
-# every build, and a second `make` was never empty (round 6, R6).
-BINDIR_STAMP := $(B)/bindir-$(firstword $(shell printf '%s' '$(BINDIR)' | cksum)).stamp
-$(BINDIR_STAMP):
-	@mkdir -p $(B)
-	@rm -f $(B)/bindir.stamp $(B)/bindir-*.stamp
-	@echo '$(BINDIR)' > $@
+# So the object, and the library made from it, each depend on a marker
+# named for the BINDIR it was built with (its POSIX cksum), which its
+# recipe leaves, at its own time, once it is built. A BINDIR that differs
+# from the last build's names a marker that does not exist, so both are
+# rebuilt whatever the times say; the same BINDIR names one that is there,
+# no newer than what it marks, and nothing is done. The rebuild rests on
+# the name alone: until R8 a stamp named so was made first and the object
+# rebuilt because the stamp was newer, which a make that compares whole
+# seconds (GNU make 3.81, macOS's) did not see when `make all` and
+# `make install PREFIX=x` fell in one second, so the installed library
+# ran /usr/local/bin/ias15_cft (round 6, R8, M4; MEASURED by the lead).
+# Before that the stamp was one file behind a rule forced to run every
+# time - so `make -n` listed it, the object and the library after every
+# build, and a second `make` was never empty (round 6, R6).
+BINDIR_SUM   := $(firstword $(shell printf '%s' '$(BINDIR)' | cksum))
+RUN_BINDIR   := $(B)/cft_rebound_run.bindir-$(BINDIR_SUM)
+LIBRB_BINDIR := $(B)/libcft_rebound.bindir-$(BINDIR_SUM)
+$(RUN_BINDIR) $(LIBRB_BINDIR): ;
 
-$(B)/cft_rebound_run.o: src/cft_rebound_run.c $(PUBLIC_H) src/hexfloat.h src/cft_supported.h $(BINDIR_STAMP)
+$(B)/cft_rebound_run.o: src/cft_rebound_run.c $(PUBLIC_H) src/hexfloat.h src/cft_supported.h $(RUN_BINDIR)
 	@mkdir -p $(B)
+	@rm -f $(B)/cft_rebound_run.bindir-* $(B)/bindir.stamp $(B)/bindir-*.stamp
 	$(CC) -c $(CSTD) $(CFLAGS) $(WARN) $(REB_USEFLAGS) -Iinclude -Isrc -I$(REB) -I$(CFT)/include \
 	    -DCFT_REBOUND_IAS15_DEFAULT='"$(BINDIR)/ias15_cft$(EXE)"' -o $@ src/cft_rebound_run.c
+	@touch -r $@ $(RUN_BINDIR)
 
-$(B)/libcft_rebound.a: $(B)/cft_rebound_run.o $(B)/cft_supported.o $(B)/cft_version.o
-	ar rcs $@ $^
+$(B)/libcft_rebound.a: $(B)/cft_rebound_run.o $(B)/cft_supported.o $(B)/cft_version.o $(LIBRB_BINDIR)
+	@rm -f $(B)/libcft_rebound.bindir-*
+	ar rcs $@ $(filter %.o,$^)
+	@touch -r $@ $(LIBRB_BINDIR)
 
 # cft_rebound_version(): one object in all three libraries, as
 # cft_supported.o is in two, so each answers for itself.
