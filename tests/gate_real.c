@@ -3697,6 +3697,11 @@ static void gate_setenv(const char *name, const char *value){
 #ifdef _WIN32
     _putenv_s(name, value ? value : "");
 #else
+    /* POSIX's, in <stdlib.h>, where glibc hides them under -std=c99 and
+     * GCC 14 refuses an undeclared call. Declared here rather than by a
+     * feature macro, which would reach every header this file includes. */
+    int setenv(const char *, const char *, int);
+    int unsetenv(const char *);
     if (value) setenv(name, value, 1); else unsetenv(name);
 #endif
 }
