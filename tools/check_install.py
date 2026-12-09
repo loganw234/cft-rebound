@@ -104,6 +104,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 WINDOWS = os.name == "nt"
@@ -184,13 +185,33 @@ def run_make(cmd):
 
 
 def make_says(cmd):
-    """A make whose output is read as data, an --eval'd rule's echo: its
-    stdout alone, its stderr apart. Merged, a tree that no git checkout
-    holds put `fatal: not a git repository` among the names (the GITHASH
-    $(shell), before it was silenced), and each word became a file name
-    (VR6, MEASURED, round 6, R6, item 12)."""
+    """A make whose output is read as data, a rule's echo: its stdout
+    alone, its stderr apart. Merged, a tree that no git checkout holds put
+    `fatal: not a git repository` among the names (the GITHASH $(shell),
+    before it was silenced), and each word became a file name (VR6,
+    MEASURED, round 6, R6, item 12)."""
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=make_env())
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
+
+
+def make_echo(make, words, cdir=None):
+    """What the Makefile's variables expand to: WORDS (make syntax, such as
+    "$(B)/$(SHLIB)") echoed by a one-rule makefile read after the tree's
+    own, `make -f Makefile -f <that file> <its goal>`, run in CDIR (-C) or
+    here; make_says reads it. GNU make 3.81, macOS's, has no --eval, which
+    came in 4.0, and refused the option there (round 6, R8, M3; MEASURED by
+    the lead). -f is in every GNU make, and unlike --eval no -f reaches a
+    sub-make through MAKEFLAGS. The file is written under a directory of
+    its own and removed after."""
+    d = tempfile.mkdtemp(prefix="check_install_echo_")
+    mk = os.path.join(d, "echo.mk")
+    try:
+        with open(mk, "w", encoding="ascii") as f:
+            f.write("check-install-echo: ; @echo %s\n" % words)
+        return make_says(make + ["--no-print-directory", "-s"] + (["-C", cdir] if cdir else []) +
+                         ["-f", "Makefile", "-f", mk.replace("\\", "/"), "check-install-echo"])
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def files_under(d):
@@ -325,9 +346,7 @@ def spaced_tree(make, build, work):
         print("\n".join(hout.splitlines()[-10:]))
     # install-python-lib into the same PREFIX, given a stand-in of each file
     # it copies that this copy has not built (the docstring says why).
-    rc, said, err = make_says(make + ["--no-print-directory", "-s", "-C", cfwd, "--eval",
-                                      "check-install-shlib: ; @echo $(B)/$(SHLIB) $(CFT_SHLIB_EXTRA)",
-                                      "check-install-shlib"])
+    rc, said, err = make_echo(make, "$(B)/$(SHLIB) $(CFT_SHLIB_EXTRA)", cfwd)
     names = said.split() if rc == 0 else []
     # No word but the library's name, and libcft's where it has one, is
     # written as a file.
@@ -389,9 +408,7 @@ def up_to_date(make, build, goals):
             "" if not cmds else ": %d, the first %s" % (len(cmds), cmds[0][:100])))
     # A tree built before these rules: a gravity .cfta newer than the header
     # that already holds its image. One make must settle it, bytes unchanged.
-    rc, out, _ = make_says(make + ["--no-print-directory", "-s", "--eval",
-                                   "check-install-gravity-cfta: ; @echo $(GRAVITY_CFTA)",
-                                   "check-install-gravity-cfta"])
+    rc, out, _ = make_echo(make, "$(GRAVITY_CFTA)")
     cfta = out.split()[0] if rc == 0 and out.split() else None
     cfta_st = None
     header = os.path.join(build, "gravity_images.h")
@@ -418,8 +435,7 @@ def up_to_date(make, build, goals):
     # embedding once, rewrite neither header and relink nothing, and leave
     # `make -q` at 0. Both embeddings run here, with make_env's variable set,
     # so a relative cft-asm back in either rule fails this too.
-    rc, said, _ = make_says(make + ["--no-print-directory", "-s", "--eval",
-                                    "check-install-asm: ; @echo $(ASM)", "check-install-asm"])
+    rc, said, _ = make_echo(make, "$(ASM)")
     asm = said.split()[0] if rc == 0 and len(said.split()) == 1 else None
     script = os.path.join("tools", "embed_programs.py")
     built = [os.path.join(build, n) for n in ("gravity_images.h", "normalabs_images.h", "ias15_cft" + EXE,

@@ -135,7 +135,8 @@ on 2026-12-04 at main `4f53e4d`, and every block but Python's again on
 
 ### Building
 
-On Linux, with git, gcc, GNU make and a Python that has mpmath:
+On Linux, with git, gcc, GNU make 3.81 or later and a Python that has
+mpmath:
 
     make third-party        # clone the pinned upstreams; refuses any other commit
     make libcft             # libcft, from the pinned cft-fp256
