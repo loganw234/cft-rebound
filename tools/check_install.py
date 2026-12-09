@@ -65,6 +65,11 @@ compiled into libcft_rebound.
      header recipe of `+@:` printed `:` there). The three files' times,
      and the two embedding stamps', are then put back as they were, and
      `make -q GOALS` must return 0 and `make -n GOALS` list no command.
+     Each input is made newer 50 ms into the next whole second after the
+     make before, and must be newer in whole seconds than the header or
+     the stamps: GNU make 3.81 compares whole seconds, and on macOS it took
+     an input set in the second the make before wrote a stamp in as not
+     newer, so one embedding ran, not two (round 6, R8, M6).
   6. A TREE UNDER A PATH WITH A SPACE (round 6, R6, item 12). Items 9 and
      11 gave cft-asm by its absolute path, which holds the tree's, and in a
      tree under C:\\Users\\First Last\\ `make` split it at the space. So
@@ -212,6 +217,19 @@ def make_echo(make, words, cdir=None):
                          ["-f", "Makefile", "-f", mk.replace("\\", "/"), "check-install-echo"])
     finally:
         shutil.rmtree(d, ignore_errors=True)
+
+
+def a_second_on():
+    """The time to make an input newer by, for step 5: 50 ms into the next
+    whole second. GNU make 3.81, macOS's, compares whole seconds, so an
+    input set to a time in the second a file was written in is not newer
+    than that file to it. On the Mac the make that settles a .cfta made
+    newer rewrote the gravity embedding's stamp, the script and cft-asm were
+    then set to time.time() in that same second, and one embedding ran, not
+    two (round 6, R8, M6; MEASURED by the lead). Every make before this has
+    returned, so whatever it wrote is in an earlier second than this."""
+    time.sleep(1.0 - time.time() % 1.0 + 0.05)
+    return time.time()
 
 
 def files_under(d):
@@ -416,16 +434,18 @@ def up_to_date(make, build, goals):
                "the gravity programs, read from the Makefile: %s, the first of %d" % (cfta, len(out.split()))):
         before = open(cfta, "rb").read(), open(header, "rb").read()
         cfta_st = os.stat(cfta)
-        now = time.time()
+        now = a_second_on()
         os.utime(cfta, (now, now))
-        newer = os.path.getmtime(cfta) > os.path.getmtime(header)
+        # newer in whole seconds, as make 3.81 compares them (M6)
+        newer = int(os.path.getmtime(cfta)) > int(os.path.getmtime(header))
         rc, out = run_make(make + ["--no-print-directory"] + goals)
         rc2, out2 = run_make(make + ["-q"] + goals)
         same = (open(cfta, "rb").read(), open(header, "rb").read()) == before
         if not verdict(newer and rc == 0 and rc2 == 0 and same,
-                       "%s made newer than the header, as a tree built before 1.0 has it: one `make` settles "
+                       "%s made newer than the header%s, as a tree built before 1.0 has it: one `make` settles "
                        "it (rc %d), then `make -q` rc %d, both files' bytes %s"
-                       % (cfta, rc, rc2, "unchanged" if same else "CHANGED")) and rc:
+                       % (cfta, "" if newer else " (NOT by a whole second, which make 3.81 does not see)",
+                          rc, rc2, "unchanged" if same else "CHANGED")) and rc:
             print(out[-2000:])
     # A change that leaves both headers' bytes as they were (round 6, R6,
     # item 13; VR6 finding 5): the embedding's script and the assembler made
@@ -451,9 +471,13 @@ def up_to_date(make, build, goals):
             with open(p, "rb") as f:
                 return os.stat(p).st_mtime_ns, f.read()
         was = {p: state(p) for p in built}
-        now = time.time()
+        now = a_second_on()
         for p, _ in saved:
             os.utime(p, (now, now))
+        # Newer than each embedding's stamp in whole seconds, as make 3.81
+        # compares them (M6): the make above rewrote the gravity one's.
+        late = [os.path.basename(p) for p, _ in stamps
+                if os.path.exists(p) and int(os.path.getmtime(p)) >= int(now)]
         rc, out = run_make(make + ["--no-print-directory"] + goals)
         rc2, _ = run_make(make + ["-q"] + goals)
         # And `make -n` there, before any time is put back: what a developer
@@ -462,10 +486,12 @@ def up_to_date(make, build, goals):
         ncmds = [l for l in nout.splitlines() if l.strip() and not make_said(l)]
         runs = len([l for l in out.splitlines() if l.startswith("embed_programs: ")])
         moved = [os.path.basename(p) for p in built if state(p) != was[p]]
-        if not verdict(rc == 0 and rc2 == 0 and rc3 == 0 and not ncmds and runs == 2 and not moved,
-                       "tools/embed_programs.py and %s made newer, what they write the same: one `make` runs the "
+        if not verdict(not late and rc == 0 and rc2 == 0 and rc3 == 0 and not ncmds and runs == 2 and not moved,
+                       "tools/embed_programs.py and %s made newer%s, what they write the same: one `make` runs the "
                        "two embeddings (%d run) and settles it (rc %d), then `make -q` rc %d and `make -n` lists %s; %s"
-                       % (os.path.basename(asm), runs, rc, rc2,
+                       % (os.path.basename(asm),
+                          "" if not late else " (NOT by a whole second than %s, which make 3.81 does not see)"
+                          % " or ".join(late), runs, rc, rc2,
                           "no command" if not ncmds else "%d, the first %s" % (len(ncmds), ncmds[0][:100]),
                           "no header rewritten and nothing relinked"
                           if not moved else "REWRITTEN OR RELINKED: " + " ".join(moved))) and rc:
