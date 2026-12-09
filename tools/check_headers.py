@@ -41,7 +41,9 @@ binarydata.h again (it no longer compiles against REBOUND's public set);
 the subprocess line used for the drop-in (it no longer links); a public
 declaration with no definition (the address program no longer links).
 Each control's edit must land exactly once, or it is not run and the leg
-fails.
+fails. The three that must not link read the names left undefined in GNU
+ld's words and in Apple ld64's, C and C++ (round 6, R8), and that reader is
+held first to what each linker printed for the same links.
 
 The install's own directories are read from the lines it printed and found
 in the stage, never passed in: MSYS2 rewrites an argument that looks like a
@@ -108,6 +110,87 @@ def verdict(ok, what):
 def run(cmd, env=None, cwd=None):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=cwd)
     return p.returncode, p.stdout.decode("utf-8", "replace")
+
+
+# The names a failed link left undefined, in each linker's words (round 6,
+# R8, M2). Controls (a), (c) and (d) read only GNU ld's, so on macOS each
+# caught "0 undefined ()" and failed (MEASURED by the lead).
+#   GNU ld (Linux, mingw-w64): undefined reference to `cft_x', and for a C++
+#     reference the demangled `cft_x(reb_simulation*, char const*)'.
+#   Apple's ld64: under "Undefined symbols for architecture <arch>:", the
+#     line   "_cft_x", referenced from:   for a C name, with the platform's
+#     leading underscore, and   "cft_x(reb_simulation*, char const*)",
+#     referenced from:   for a C++ one, demangled, with none.
+# Each gives the bare name, cft_x.
+UNDEF_GNU = re.compile(r"undefined reference to `(cft_\w+)")
+UNDEF_LD64 = re.compile(r'^[ \t]*"_?(cft_\w+)[^"\n]*", referenced from:', re.M)
+
+
+def undefined(log):
+    """The cft_ names a link's output reports undefined, by either linker."""
+    return sorted(set(UNDEF_GNU.findall(log)) | set(UNDEF_LD64.findall(log)))
+
+
+# What each linker printed for the same links, a C program calling
+# cft_archive_probe2 and control (d)'s planted name, and a C++ one calling
+# cft_archive_load declared without extern "C": GNU ld's captured on the
+# project's desktop (mingw-w64's, and a glibc 2.39 cross toolchain's), ld64's
+# on macOS 26.6.2 arm64 (the lead's, round 6). The paths of the linker, the
+# temporary directory and the user are shortened; the rest is as printed.
+UNDEF_SAMPLES = (
+    ("GNU ld, mingw-w64, C",
+     "C:/msys64/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.1.0/../../../../x86_64-w64-mingw32/bin/ld.exe: "
+     "C:\\Users\\u\\AppData\\Local\\Temp\\ccwcaA1u.o:u.c:(.text+0x11): undefined reference to `cft_archive_probe2'\n"
+     "C:/msys64/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.1.0/../../../../x86_64-w64-mingw32/bin/ld.exe: "
+     "C:\\Users\\u\\AppData\\Local\\Temp\\ccwcaA1u.o:u.c:(.text+0x18): undefined reference to "
+     "`cft_ias15_planted_nowhere'\n"
+     "collect2.exe: error: ld returned 1 exit status\n",
+     ["cft_archive_probe2", "cft_ias15_planted_nowhere"]),
+    ("GNU ld, mingw-w64, C++",
+     "C:/msys64/mingw64/bin/../lib/gcc/x86_64-w64-mingw32/16.1.0/../../../../x86_64-w64-mingw32/bin/ld.exe: "
+     "C:\\Users\\u\\AppData\\Local\\Temp\\ccylqTTc.o:m.cpp:(.text+0x18): undefined reference to "
+     "`cft_archive_load(reb_simulation*, char const*)'\n"
+     "collect2.exe: error: ld returned 1 exit status\n",
+     ["cft_archive_load"]),
+    ("GNU ld, glibc, C",
+     "/usr/bin/ld: /tmp/ccw3lg2Y.o: in function `main':\n"
+     "u.c:(.text+0xc): undefined reference to `cft_archive_probe2'\n"
+     "/usr/bin/ld: u.c:(.text+0x14): undefined reference to `cft_ias15_planted_nowhere'\n"
+     "collect2: error: ld returned 1 exit status\n",
+     ["cft_archive_probe2", "cft_ias15_planted_nowhere"]),
+    ("ld64, macOS, C",
+     "Undefined symbols for architecture arm64:\n"
+     "  \"_cft_archive_probe2\", referenced from:\n"
+     "      _main in u-ffad57.o\n"
+     "  \"_cft_ias15_planted_nowhere\", referenced from:\n"
+     "      _main in u-ffad57.o\n"
+     "ld: symbol(s) not found for architecture arm64\n"
+     "clang: error: linker command failed with exit code 1 (use -v to see invocation)\n",
+     ["cft_archive_probe2", "cft_ias15_planted_nowhere"]),
+    ("ld64, macOS, C++",
+     "Undefined symbols for architecture arm64:\n"
+     "  \"cft_archive_load(reb_simulation*, char const*)\", referenced from:\n"
+     "      _main in m-4374bd.o\n"
+     "ld: symbol(s) not found for architecture arm64\n"
+     "clang++: error: linker command failed with exit code 1 (use -v to see invocation)\n",
+     ["cft_archive_load"]),
+    ("either linker, nothing undefined",
+     "collect2: error: ld returned 1 exit status\nld: symbol(s) not found for architecture arm64\n", []),
+)
+
+
+def undefined_self_test():
+    """The reader on each sample: exactly the names the link left undefined,
+    and control (d)'s planted name by itself, not as a prefix of another."""
+    print("check_headers: the undefined-name reader on GNU ld's and ld64's words (round 6, R8)", flush=True)
+    for what, text, want in UNDEF_SAMPLES:
+        got = undefined(text)
+        verdict(got == want, "%s: %d undefined (%s)" % (what, len(got), ", ".join(got) or "none"))
+    near = UNDEF_SAMPLES[3][1].replace("_cft_ias15_planted_nowhere\"", "_cft_ias15_planted_nowhere2\"")
+    got = undefined(near)
+    verdict(near != UNDEF_SAMPLES[3][1] and "cft_ias15_planted_nowhere" not in got
+            and "cft_ias15_planted_nowhere2" in got,
+            "ld64, a name the planted one is a prefix of, read as itself: %s" % ", ".join(got))
 
 
 # The libraries a printed line names that the install or the system
@@ -762,6 +845,9 @@ def main():
         if rc:
             print(log[-2000:])
 
+    # the reader (a), (c) and (d) use, on both linkers' words first
+    undefined_self_test()
+
     # the controls, each from a copy of the stage's headers
     print("check_headers: R7a's four controls, each a copy that must fail")
 
@@ -786,7 +872,7 @@ def main():
         ('#ifdef __cplusplus\n}\n#endif\n#endif /* CFT_ARCHIVE_H */', '#endif /* CFT_ARCHIVE_H */')])
     if d:
         rc, log = build("ctl_a.cpp", DROPIN_C, "c++", "dropin", os.path.join(work, "ctl_a" + EXE), inc_dir=d)
-        undef = sorted(set(re.findall(r"undefined reference to `(cft_\w+)", log)))
+        undef = undefined(log)
         verdict(rc != 0 and undef and all(u.startswith("cft_archive_") for u in undef),
                 "control (a), cft_archive.h without extern \"C\": the C++ drop-in does not link, the %d archive "
                 "calls it makes undefined (%s)" % (len(undef), ", ".join(undef)))
@@ -801,7 +887,7 @@ def main():
                 % (m.group(0).strip() if m else "no such error, rc %d" % rc))
     # (c) the subprocess line used for the drop-in: it must not link
     rc, log = build("ctl_c.c", DROPIN_C, "c", "subprocess", os.path.join(work, "ctl_c" + EXE))
-    undef = sorted(set(re.findall(r"undefined reference to `(cft_\w+)", log)))
+    undef = undefined(log)
     verdict(rc != 0 and len(undef) > 0, "control (c), the drop-in linked by the subprocess API's line: "
             "%d undefined (%s)" % (len(undef), ", ".join(undef)))
     # (d) a public declaration with no definition: the address program must not link
@@ -814,11 +900,12 @@ def main():
         rc, log = build("ctl_d.c", addr2, "c", "dropin", os.path.join(work, "ctl_d" + EXE), inc_dir=d,
                         libs=union_libs())
         planted = "cft_ias15_planted_nowhere"
-        verdict(rc != 0 and planted in f2 and ("undefined reference to `%s'" % planted) in log,
+        undef = undefined(log)
+        verdict(rc != 0 and planted in f2 and planted in undef,
                 "control (d), a declaration with no definition: read as public function %d of %d, and the "
                 "address program does not link (%s)" % (f2.index(planted) + 1 if planted in f2 else 0, len(f2),
-                                                         "undefined reference to %s" % planted
-                                                         if planted in log else "rc %d" % rc))
+                                                         "undefined: %s" % ", ".join(undef)
+                                                         if undef else "nothing undefined read, rc %d" % rc))
 
     print("RESULT: %s" % ("PASS" if failures == 0 else "FAIL (%d)" % failures))
     return 1 if failures else 0
