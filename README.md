@@ -25,6 +25,22 @@ enough for most work (docs/HORIZON.md). The price is speed: the wide
 arithmetic is a software library, and a step at binary64 is about 3,000
 to 4,000 times REBOUND's ("What it costs").
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/formats-dark.svg">
+  <img src="docs/figures/formats-light.svg" alt="Two line charts of a run's relative energy error against time, on a log scale. Left, two-body Kepler at REBOUND's default tolerance over 195 orbits: binary64 wanders between 7e-16 and 5.3e-15, and binary128 and binary256 lie on one line, rising steadily from 1.2e-20 to 4.6e-19. Right, the outer solar system at a fixed step of 20 days: binary64 between 2.5e-18 and 9.2e-16 over 1,200 years, binary128 between 3.7e-36 and 7.8e-34 over 1,200 years, and binary256 between 2.5e-36 and 4.9e-36 over the 300 years it was run.">
+</picture>
+
+*What each format buys:* the energy error of each sample against time,
+scored from the record's exact bits (MEASURED on 2026-09-09, the software
+backend; docs/VALIDATION.md entry 8). On Kepler at REBOUND's default
+tolerance, binary64's error is its round-off, four orders above the
+method's own; binary128 and binary256 give the method's own, the same
+to every digit printed. On the outer solar system at a step of 20 days,
+binary128 is at its own round-off floor, and binary256 goes under it.
+The data are
+docs/figures/formats.csv, copied from results/, and
+docs/figures/make_figures.py draws every figure here.
+
 This is 1.0.0, released as source only, the tag `v1.0.0` (CHANGELOG.md;
 docs/RELEASE-1.0.md, the release notes). CHANGELOG.md lists what 1.0
 does and how it got there. The FP256 card of the project's earlier
@@ -132,8 +148,9 @@ its 3,000 to 4,000 times REBOUND's step buys only the ability to change
 format. On this shared desktop the port's rows took up to 17 % less time
 on 12-10 than in their runs on 12-09.
 Entry 37's rows (248.7 s against 0.11 s, 4.9 s against 4 ms) were
-amd-arc-box's, which was not run at the release candidate. Memory and
-time: "Scope".
+amd-arc-box's (Ubuntu 24.04, 36 threads, the host of the project's
+Alveo U50C card), which was not run at the release candidate. Memory
+and time: "Scope".
 
 **On a GPU, `hip:N` gives the same bits, and is not yet the fast
 path**: most library calls are a kernel launch each, and IAS15 makes
@@ -142,7 +159,20 @@ median of three runs a row, each range spanning the three formats
 (entry 60). The RTX 5060 Ti's rows are timed by the desktop's clock
 around each run in WSL, the whole process less an empty `wsl.exe` call,
 its software backend on the same desktop's CPU; the RX 7600's by the
-program's own clock on nvidia-box.
+program's own clock on nvidia-box, the Linux host that holds it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/gpu-hip-dark.svg">
+  <img src="docs/figures/gpu-hip-light.svg" alt="A dot plot of hip:0's time on the RTX 5060 Ti over the software backend's, on a log scale with a line at 1 times, one dot for each format in four rows. Two-body Kepler, loop engine: 11.6 to 16.8 times. Two-body Kepler, program engine: 3.9 to 4.8 times. One 64-body ring wave, loop engine: 0.46 to 0.71 times. One 64-body ring wave, program engine: 0.40 to 0.65 times. Binary256 is the lowest of the three in every row but the Kepler program engine's, where binary128 is.">
+</picture>
+
+*hip:0 against the software backend, on the RTX 5060 Ti:* a run's time
+over the software backend's, the median of three runs a row, at each
+format (MEASURED on 2026-12-10 at `29df56b`, entry 60). Under 1× the GPU
+is the faster: only on the ring wave, where a call carries a vector. The
+RX 7600 is not drawn: its software rows were thermally limited, so it
+has no ratio. The data are docs/figures/gpu_hip_vs_software.csv, each
+run's times from G4's log in `archive/round6-ledger.zip`.
 
 | problem, engine | RTX 5060 Ti: wall time over the software backend's | µs a library call | RX 7600: wall time, s | µs a library call |
 |---|---|---|---|---|
@@ -196,6 +226,21 @@ program's own timer around its stepping launches, the RTX 5060 Ti's
 rescaled by the measured rate of WSL's monotonic clock, which that
 timer reads: 0.94201 of the desktop's.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/wave-dark.svg">
+  <img src="docs/figures/wave-light.svg" alt="A horizontal bar chart of system-steps a second on two rungs of the ladder. 527 waves: the host twin on one CPU core about 1,000, the RX 7600 55,000, the RTX 5060 Ti 63,000. 1,755 waves: the host twin about 1,000, the RX 7600 59,000, the RTX 5060 Ti 67,000.">
+</picture>
+
+*The wave kernel against its host twin:* system-steps a second on the
+ladder's two rungs. The GPUs' are by the kernel's own timer, the median
+of three runs at `29df56b` (MEASURED on 2026-12-10, entry 60), the RX
+7600's with its host CPU at 89 to 90 °C; the host twin's is by its own
+`wall_seconds`, one run a rung on 2026-12-04 in the ladder's replay,
+which also wrote its attempts records, on the desktop shared with other
+work (MEASURED, round 6's G3, in `archive/round6-ledger.zip`). The two
+were not timed alike, so the gap these figures give, 52 to 70 times, is
+approximate. The data are docs/figures/wave_ladder.csv.
+
 | waves (particles) | RX 7600: whole run | kernel | system-steps a second, by the kernel | RTX 5060 Ti: whole run | kernel | system-steps a second, by the kernel |
 |---|---|---|---|---|---|---|
 | 527 (30,039) | 3.94 s | 3.45 s | 55,000 | 3.67 s | 3.03 s | 63,000 |
@@ -227,8 +272,12 @@ mpmath:
     make all programs       # ias15_cft, ias15_ref, both libraries, the sequencer programs
 
 `make third-party` downloads, so it was not run here; CI runs these lines
-on Linux and Windows for every push. On Windows, with MSYS2's MINGW64
-toolchain from Git Bash, and the same variables for every `make` below:
+on Linux and Windows for every push. On macOS (arm64, Apple clang 21,
+GNU make 3.81), `make libcft` and `make all programs wave-host` built
+the release candidate in a fresh clone given the pins, each rc 0,
+before its `make check-quick` (MEASURED on 2026-12-08, docs/VALIDATION.md
+entry 60). On Windows, with MSYS2's MINGW64 toolchain from Git Bash, and
+the same variables for every `make` below:
 
     export PATH="/c/msys64/mingw64/bin:$PATH"     # the 64-bit toolchain, first
     make OS=Windows_NT TMP=C:/Users/you/AppData/Local/Temp TEMP=C:/Users/you/AppData/Local/Temp \
@@ -641,7 +690,11 @@ host only. docs/CHECKING.md says what each holds, and what
 - **binary128 is worth having, and binary256 mostly is not.** binary128
   removes binary64's four orders of round-off at REBOUND's default
   tolerance, and up to eighteen at ten times the steps; binary256
-  matches binary128 at every step a user would choose (entry 8).
+  matches binary128 until the step is small enough for the method's own
+  error to fall under binary128's round-off: 800 steps an orbit on the
+  eccentric Kepler orbit, and 10 to 20 days on the outer solar system,
+  where it is worth one to six orders more (entry 8, and the first
+  figure).
 - **The horizon:** on a regular Kepler orbit at the default tolerance,
   binary128 reaches 1e-6 of an orbit at 2.4e7 orbits, eleven times
   binary64's 2.2e6 (entry 15, docs/HORIZON.md).
@@ -688,6 +741,10 @@ checks before it links.
   release gate, the wave kernel's gate, and what check_install and
   check_headers hold of an install; with the source tree's layout.
 - docs/VALIDATION.md: every run and what it said, failures included.
+- docs/figures/: this README's figures, the CSV data each draws with its
+  source, and `make_figures.py`, which draws them with matplotlib and
+  holds each CSV to its source (`--check-data`). No build or gate reads
+  it.
 - docs/history/: plans and measurements before 1.0, with an index.
 - examples/: `dropin.c`, `roundtrip.c`, and a REBOUND program's Makefile
   with the added lines marked.

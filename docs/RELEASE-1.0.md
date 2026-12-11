@@ -15,8 +15,10 @@ before taking it up.
 
 - **Source only.** The tag `v1.0.0`, and no binaries: build it as the
   README's "Building" says. The release candidate is `29df56b`; the
-  commits after it to the tag change documents and the ledger's archive
-  only, so the tag builds what `29df56b` builds.
+  commits after it to the tag change documents (with the README's
+  figures, their data and the script that draws them, in docs/figures/)
+  and the ledger's archive only, so the tag builds what `29df56b`
+  builds.
 - **Two pinned upstreams,** cloned by `make third-party`, which refuses
   any other commit: REBOUND `bdfda4bd` (5.1.1 and six commits) and
   cft-fp256 `96d99d8` (libcft ABI 0.18).

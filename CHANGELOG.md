@@ -26,8 +26,10 @@ that wrote them rather than by date.
 The release candidate is `29df56b`, main since 2026-12-09, which carries
 every line below. The tag `v1.0.0`, source only, is on the commit that
 completes this release's documents; the commits after `29df56b` change
-documents and the ledger's archive only, so the tag builds what
-`29df56b` builds, and the tag, annotated, carries the release's date.
+documents (with the README's figures, their data and the script that
+draws them, in docs/figures/) and the ledger's archive only, so the tag
+builds what `29df56b` builds, and the tag, annotated, carries the
+release's date.
 Round 6's VALIDATION entry is 60: the release candidate run whole on
 Windows, Linux and macOS, in CI, and on both GPUs. Each line's own runs
 are in the round's ledger, `archive/round6-ledger.zip`.
