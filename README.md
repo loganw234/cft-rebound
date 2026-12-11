@@ -42,7 +42,7 @@ an artifact naming a card's `.xclbin` is outside what 1.0 supports
 | the C drop-in: checkpoints | `make check` | `gate_real` at all three formats; `check_checkpoint`, binary64 only in its quick form | - |
 | the subprocess API | `gate_subprocess` | `gate_subprocess`'s quick form: its cases at binary64, and its long line at binary256 | - |
 | Python | `make check-python` and its control: steps, save, load and resume at all three formats | the same two recipes, on the device | - |
-| platforms | Windows (MSYS2 MINGW64): `make check`. Linux: [R4: Linux, the full suite]. macOS (arm64, Apple clang): `make check-quick`, run once | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
+| platforms | Windows (MSYS2 MINGW64): `make check`. Linux (Ubuntu 22.04 under WSL2, gcc 11.4): `make check`. macOS (arm64, Apple clang): `make check-quick`, run once | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
 | GPUs measured | - | RX 7600 (gfx1102, ROCm), RTX 5060 Ti (sm_120, HIP's NVIDIA layer); no other HIP device has run (one built for its own `HIP_ARCH` is BELIEVED to work) | the same two |
 
 These gates hold the bits to a reference and fail on any that differs:
@@ -52,7 +52,11 @@ wide formats, the software backend's run of the same arguments for
 
 - **The CPU:** `make check`, 33 legs, passed at the release candidate
   `29df56b` on the project's Windows desktop, 2026-12-08 22:15 to 12-09
-  01:46, from clean. [R4: Linux - the full `make check` at `29df56b`.]
+  01:46, from clean. On Linux, in cft2204 (Ubuntu 22.04 under WSL2 on
+  the same desktop, gcc 11.4), the same 33 legs passed at `29df56b` from
+  a fresh clone on 2026-12-11, rc 0, one run: each leg printed as many
+  verdicts as on Windows, but check_install, without the 7 that only
+  Windows has.
   On macOS (arm64, Apple clang 21, GNU make 3.81) `make check-quick`
   passed at `29df56b` on 2026-12-08, 33 legs, all executed, one run. CI
   runs `make check-quick` and the Python recipes on Linux and Windows

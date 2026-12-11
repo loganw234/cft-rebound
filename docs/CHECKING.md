@@ -16,7 +16,7 @@ a packager can rely on of an install.
 
 | target | what it means | measured |
 |---|---|---|
-| `make check` | every gate at every format; it **never skips** | 33 legs, 3 h 31 min from clean, build included, on the project's Windows desktop beside other work, at `29df56b` (2026-12-08, one run). [R4: Linux] |
+| `make check` | every gate at every format; it **never skips** | 33 legs, 3 h 31 min from clean, build included, on the project's Windows desktop beside other work, at `29df56b` (2026-12-08, one run). On Linux, in cft2204 (Ubuntu 22.04 under WSL2 on the same desktop, gcc 11.4), 33 legs, 4 h 53 min, at `29df56b` (2026-12-11, one run, shared host, on a built tree after a 17 s build from a fresh clone) |
 | `make check-quick` | the same gates with cheaper arguments, skipping a leg whose inputs are what they were when it last passed | cold on GitHub's runners, its make step 1 h 26 min on Windows and 1 h 52 min on Linux, at 33 legs, at `29df56b` (run 48347871131, 2026-12-09: one run each, not an average); on macOS (an M2 Pro) 1 h 13 min from an empty cache, after the build, at `29df56b` (one run) |
 | `make check-light` | every case, with most step counts scaled to a tenth | 33 legs, 1 h 29 min from clean, build included, on the shared desktop, at `ee76c14` (2026-12-08, one run) |
 

@@ -25,9 +25,10 @@ before taking it up.
 
 - **On the CPU,** the software backend at all three formats. At the
   release candidate: the full `make check`, 33 legs, on Windows (MSYS2
-  MINGW64); [R4: Linux - the full `make check` at `29df56b`]; `make
-  check-quick` on macOS (arm64, Apple clang 21, GNU make 3.81), once;
-  and CI's `make check-quick` and Python recipes on Linux and Windows.
+  MINGW64) and on Linux (Ubuntu 22.04 under WSL2, gcc 11.4), once each;
+  `make check-quick` on macOS (arm64, Apple clang 21, GNU make 3.81),
+  once; and CI's `make check-quick` and Python recipes on Linux and
+  Windows.
 - **On a GPU,** `hip:N`, Linux only, WSL included: the GPU release gate
   passed on the RX 7600 and the RTX 5060 Ti, every process held to the
   software backend's bits. No other HIP device has run: that one built

@@ -8994,8 +8994,11 @@ The runs used:
   WSL cft-gpu (B0930 to B0934);
 - for G4's rows, the RX 7600 again, every booking released (G4's final
   report, in the round's ledger);
-- [R4: Linux - cft2204, its toolchain and booking, from the lead's
-  reading of the run.]
+- cft2204, a WSL2 Ubuntu 22.04 distro on this desktop (kernel
+  5.15.153.1-microsoft-standard-WSL2): gcc 11.4.0 (Ubuntu
+  11.4.0-1ubuntu1~22.04.3), GNU make 4.3, Python 3.10.12 with mpmath
+  1.4.1, for the full `make check` on Linux (B1243, cft2204 exclusive,
+  and B1244, this desktop shared, carried in B1086 and B1087).
 
 ### The suites on the CPU
 
@@ -9080,8 +9083,31 @@ MEASURED, both job logs read):
   the control passing. Every " FAIL" in either log (65 each) is a
   control's expected one.
 
-**Linux, the full `make check`:** [R4: Linux - the lead's run in
-cft2204 at `29df56b`, started 00:19:47 on 2026-12-11, read leg by leg.]
+**Linux, the full `make check`** (the lead, MEASURED, read leg by leg
+against the Windows run's log). A fresh clone at `29df56b` in cft2204,
+the pins cloned locally from the main checkout's, `make check-pins` rc
+0; `make all` rc 0 in 17 s, its 14 warnings all `-Wunused-result` in
+REBOUND's binarydata.c and simulationarchive.c. Then one `make check`,
+no `-j`, 00:21:41 to 05:14:36 on 2026-12-11 with rc 0: 4 h 53 min by
+the VM's clock, whose span matched the desktop's stamps around the
+`wsl.exe` call. The desktop was shared: a correctness gate, not a
+timing. (Thursday's run, cut by its own limit after 21 legs, is
+superseded.)
+
+| | `29df56b`, Linux |
+|---|---|
+| legs | 33, each `--mode full`: Windows' 33 in the same order |
+| lines beginning `  ok ` | 2016; each leg's counts of `ok`, PASS, FAIL and err lines equal Windows', but check_install's |
+| lines beginning `RESULT` | 24, all PASS |
+| lines beginning FAIL; `make: ***`; Traceback | 0; 0; 0 |
+| check_install's `ok` lines | 32: Windows' 39 less its 7 Windows-only verdicts (tools/check_install.py:115, :629, :646, :684 and :692); the rest in their Linux form, `.so` libraries, 16 files uninstalled against 15 |
+
+The 71 lines carrying " FAIL" are Windows' 71 planted controls,
+differing only in path separators and the contraction control's
+compiler (gcc 11.4.0 against 16.1.0). `make check`'s own build of
+gate_subprocess drew one warning, `-Wformat-truncation` on a `snprintf`
+of a path at tests/gate_subprocess.c:445. The counts were taken again
+here from the log.
 
 ### The GPU release gate
 
