@@ -77,7 +77,8 @@ wide formats, the software backend's run of the same arguments for
   33 legs do not run on a GPU (entry 60).
 - **The tier, and three children.** `hip:N` runs the pinned
   cft-fp256's default tier, generic at `96d99d8`: every device line of
-  the gate says `tier generic`, and `CFT_HIP_TIER=fixed` is not gated. A
+  the gate that prints a tier says `tier generic`, none `tier fixed`,
+  and `CFT_HIP_TIER=fixed` is not gated. A
   pin past cft-fp256's G3E makes the default fixed, and the device line
   then says `tier fixed`. Three of `gate_real`'s child modes open no
   device and pass with no device line, so check-gpu cannot tell one that
