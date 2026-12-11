@@ -142,7 +142,7 @@ So `hip:N` wins only where a call carries a vector. On the 64-body ring
 wave it takes 0.40 to 0.71 of the software backend's time on the RTX
 5060 Ti, at every format and on both engines, and 0.40 to 0.46 at
 binary256; on two-body Kepler it is 3.9 to 16.8 times slower. A call
-costs 150 to 280 µs on the RTX 5060 Ti and 295 to 700 µs on the RX 7600,
+costs 152 to 280 µs on the RTX 5060 Ti and 295 to 700 µs on the RX 7600,
 whatever it computes.
 
 Library calls a run, the trailer's `calls=`, the same in every run on

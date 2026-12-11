@@ -54,7 +54,7 @@ before taking it up.
 - **It is slow.** A step at binary64 costs about 3,000 to 4,000 times
   REBOUND's, on the project's desktop.
 - **`hip:N` is slower than the software backend on small problems.**
-  A library call costs 150 to 280 µs on the RTX 5060 Ti and 295 to 700
+  A library call costs 152 to 280 µs on the RTX 5060 Ti and 295 to 700
   µs on the RX 7600, whatever it computes, and IAS15 makes many small
   ones. On two-body Kepler the RTX 5060 Ti took 3.9 to 16.8 times the
   software backend's time; on a 64-body ring wave, 0.40 to 0.71 of it.
