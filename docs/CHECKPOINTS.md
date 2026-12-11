@@ -116,7 +116,8 @@ to the same one again, starts the integrator's state afresh. A save
 appended to the old archive afterwards damages it. REBOUND's own append
 writes a field that the archive's first snapshot has, and the
 simulation it saves lacks, as a name with no data, and it does the same
-for its own integrators (decision 15; VR7, MEASURED).
+for its own integrators (docs/history/ROUND6.md, decision 15; VR7,
+MEASURED).
 
 - Paths 1 and 3 refuse such an archive by name. The sentence names its
   first damaged snapshot and that snapshot's first field without data,
@@ -132,8 +133,8 @@ for its own integrators (decision 15; VR7, MEASURED).
 ## On Windows, keep each archive under 2 GiB
 
 On Windows a C `long` is 4 bytes, and REBOUND's archive code addresses a
-file with a `long` and a 32-bit `stat()` (decision 17; MEASURED by R7 and
-the lead; 25c4bc8, 7747f0e):
+file with a `long` and a 32-bit `stat()` (docs/history/ROUND6.md,
+decision 17; MEASURED by R7 and the lead; 25c4bc8, 7747f0e):
 - its index of an archive past 2 GiB stops one snapshot short, with
   only its "seems to be corrupted" warning, so its "last" snapshot is an
   earlier one;
@@ -184,7 +185,7 @@ WSL.
 
 `accurate` decides what a body-count change does (the README, "Scope").
 Around a checkpoint (7d8b1db, 9f71d89, 9f3387b, ddc2698, 3e9bcd7,
-6a7003f, 6ea08a9; decisions 14 and 16):
+6a7003f, 6ea08a9; docs/history/ROUND6.md, decisions 14 and 16):
 
 - **A save between a body-count change and the next step resumes** at
   both settings, by every path, at every format. REBOUND's own snapshot

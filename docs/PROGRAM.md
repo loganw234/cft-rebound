@@ -5,8 +5,10 @@
 
 `ias15_cft` is the port as a program, `ias15_ref` is REBOUND's own IAS15
 on the same problems, and `wave` is the wave kernel. Each reads a problem
-file and writes a record (docs/RECORD.md) on standard output. Their
-command lines are part of what 1.0 promises.
+file and writes a record (docs/RECORD.md) on standard output. The
+command lines of `ias15_cft` and `wave` are part of what 1.0 promises;
+`ias15_ref`'s is not (docs/history/ROUND6.md, "Stable in 1.0",
+decision 9).
 
 ## ias15_cft
 

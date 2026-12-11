@@ -17,6 +17,12 @@ repository's root, or from docs/ for the files that were in docs/.
 docs/VALIDATION.md, ROADMAP.md and comments in the code still cite them
 at the paths they had, given in the second column.
 
+`METHOD.md`, which the round plans and some comments in the code and
+tools cite by section, is not in this repository and never was: it is
+the parcel-round method's canonical file, in the standalone ParcelRound
+repository, as `CASE-STUDY-4.md` is. PARCEL-ROUNDS.md, below, is the
+method as this project worked it.
+
 | file | was at | what it was |
 |---|---|---|
 | [PARCELS.md](PARCELS.md) | PARCELS.md | Round 2's plan (2026-09-11): from a correct port to one a stranger can use |

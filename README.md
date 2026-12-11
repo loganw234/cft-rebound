@@ -25,8 +25,12 @@ enough for most work (docs/HORIZON.md). The price is speed: the wide
 arithmetic is a software library, and a step at binary64 is about 3,000
 to 4,000 times REBOUND's ("What it costs").
 
-**1.0.0 is not released yet**: the tree says `1.0.0-dev` until the
-release candidate. CHANGELOG.md lists what 1.0 does and how it got there.
+This is 1.0.0, released as source only, the tag `v1.0.0` (CHANGELOG.md;
+docs/RELEASE-1.0.md, the release notes). CHANGELOG.md lists what 1.0
+does and how it got there. The FP256 card of the project's earlier
+rounds, an FPGA card, is not part of 1.0: no gate of 1.0 ran on it, and
+an artifact naming a card's `.xclbin` is outside what 1.0 supports
+(docs/history/HARDWARE.md has what the card measured).
 
 ## What 1.0 supports, and what holds it
 
@@ -262,6 +266,16 @@ step's N unless `cft_ias15_reserve(n)` came first. Only one custom
 integrator can be registered in a process: REBOUND 5.1.1 hangs on a
 second.
 
+**Which REBOUND.** The install's lines leave `-lrebound` and REBOUND's
+`rebound.h` to you, and the drop-in reads REBOUND's structs, so build
+against the pinned REBOUND: `bdfda4bd`, 5.1.1 and six commits, whose
+`rebound.h` is the 5.1.1 wheel's ("Licence and provenance"). `make
+third-party` clones it into `third_party/rebound`, and `make librebound`
+builds its library as `build/librebound.a`, which `make install` does
+not install. Every C gate links that REBOUND. Nothing on the C path
+checks which one you link, as `make python-lib` does for the wheel's
+header, and another REBOUND is not supported.
+
 ### The subprocess API
 
 For a caller that keeps the engine out of its address space:
@@ -306,6 +320,15 @@ Build the library against the REBOUND wheel your interpreter has
 
     make python-lib         # build/libcft_ias15.so (.dylib on macOS, .dll on Windows)
     make check-python       # REBOUND's own ias15 against it, 13 values bit for bit
+
+That comparison holds where your wheel's REBOUND was compiled without
+floating-point contraction, as on the CI's Linux and Windows. REBOUND's
+setup.py passes `-ffp-contract=off` only when `FFP_CONTRACT_OFF` is set
+in the environment of its build, and REBOUND's own
+`reb_check_fp_contract()`, from Python
+`rebound.clibrebound.reb_check_fp_contract()`, returns non-zero where
+its library fused `a*b + c` (READ at the pin: setup.py:51-53,
+src/rebound.c:270). Python on macOS is not measured in 1.0.
 
 Then, from the repository's root:
 
@@ -543,7 +566,21 @@ registration and settings, the subprocess API's functions and structs,
 Python's `__all__`, the record v1 (docs/RECORD.md), the archive's fields
 (`cft_archive_version` 1), and the command lines of `ias15_cft` and
 `wave`. The libraries export more names, which are not promised, and
-libcft's own ABI, 0.18, is pinned by commit, outside the promise.
+libcft's own ABI, 0.18, is pinned by commit, outside the promise. The
+command lines promised are `ias15_cft`'s and `wave`'s, not `ias15_ref`'s
+(docs/PROGRAM.md).
+- **The version, `1.0.0`,** is written once, in
+  `include/cft_rebound_version.h`, which `cft_rebound.h` and
+  `cft_ias15.h` include: `CFT_REBOUND_VERSION` is the string a program
+  was compiled against, and `cft_rebound_version()` the one its library
+  was built with, so `strcmp(cft_rebound_version(), CFT_REBOUND_VERSION)`
+  tells a program the two apart. Python's `cft_rebound.__version__` is
+  read from the same header, and `cft_rebound.load()` warns, naming
+  both, when the library it loads answers another. `ias15_cft --version`
+  and `wave --version` print it, and every record and archive carries it
+  as `cft_rebound=1.0.0`, the first word of its identity.
+  `tools/check_version.py` holds each of these to the header, in every
+  tier.
 - **Two numberings of the formats:** `cft_rebound.h` counts 0, 1, 2; the
   drop-in, the archive and Python's `sim.integrator.cft_format` take
   libcft's `CFT_FP64` = 1, `CFT_FP128` = 2, `CFT_FP256` = 3. Convert by
