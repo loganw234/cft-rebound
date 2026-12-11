@@ -3,7 +3,7 @@
 
 # Round 6: v1.0 - the first release, with the GPU path in it
 
-> **Where the round stands (2026-12-11 05:32, Friday):** main = origin/main =
+> **Where the round stands (2026-12-11 05:53, Friday):** main = origin/main =
 > the release candidate `29df56b`, landed 2026-12-09 09:20:56. Each item of
 > the release bar is met at it, read from its logs (the list is in "What
 > the round found against this plan", at the end):
@@ -18,9 +18,9 @@
 > - every parcel's verifier READY, VR5 for R5's part 3, the release
 >   documents, through `a81308c`.
 >
-> R5's part 3 is documents only. Its last commit carries this file, as
+> R5's part 3 is documents only. Its closing commits carry this file, as
 > docs/history/ROUND6.md, and the round's ledger as
-> archive/round6-ledger.zip. The v1.0.0 tag goes on that commit (D19)
+> archive/round6-ledger.zip. The v1.0.0 tag goes on the last of them (D19)
 > once Logan has read the CHANGELOG and the release notes, and only at
 > Logan's word. First the lead shows that part 3 changes no built
 > artifact. The tag's own ledger lines go in a commit after the tag.
@@ -945,18 +945,24 @@ line and so has to touch both places anyway.)
   - **Linux:** the full `make check` in cft2204 (Ubuntu 22.04 under
     WSL2, gcc 11.4.0, GNU make 4.3), from a fresh clone, 2026-12-11
     00:21:41 to 05:14:36, rc 0, 33 legs (B1243, B1244).
-    - Thursday's run passed legs 1 to 21 and was then stopped by its own
-      limit at 14:05. It shared the desktop with cft-debris's card
-      timings and G4's rows. Friday's ran whole in 4 h 53 min.
-    - **Read against Windows' log:** every leg matches but two, and both
-      differences are the platform's.
+    - Thursday's run, from 09:23, passed legs 1 to 21 and was then
+      stopped by its own limit at 14:05. It shared the desktop with
+      Undertone round 10's bookings (09:29 to 14:20) and, until 10:14,
+      another project's disk scan.
+    - Friday's ran whole in 4 h 53 min. The desktop was shared more
+      lightly: cft-debris's two light-CPU notices (00:25 to 00:50, 01:00
+      to 01:11) and G4's nvidia-box work, driven from the desktop until
+      01:04. Neither run is a timing.
+    - **Read against Windows' log:** 29 of the 33 legs print Windows'
+      verdicts exactly. The four that differ do so for the platform.
       - check_install has 32 `ok` lines against 39. The 7 are verdicts
         only Windows has.
-      - gate_real has 6 fewer verdicts at each format. Its two real-limit
-        cases print `n/a` where a long is 8 bytes, as on macOS.
+      - Each of the three gate_real legs has 6 fewer `ok` and 2 `n/a` in
+        their place. Its two real-limit cases print `n/a` where a long
+        is 8 bytes, as on macOS.
     - **The lead's first reading missed gate_real** (VR5 found it). It
-      counted lines beginning `  ok `, and gate_real's begin `  fp64
-      ok`. A tally must count each leg's own verdict form.
+      counted lines beginning `  ok `, and gate_real's verdicts begin
+      `  fp64   ok`. A tally must count each leg's own verdict form.
 - **A warning a Linux user sees when building the library** (VR2, READ
   from CI's logs).
   - The warning: gcc 13.3 with Ubuntu's fortified memcpy says "argument
@@ -2207,12 +2213,14 @@ the round's ledger, archive/round6-ledger.zip.
 
 **The release bar at `29df56b`, item by item:**
 - **Every parcel's verifier READY:** VR1, VR2, VR3, VR6, VR7, VR7c, VR8,
-  VW (the Linux warning's fix), VG1, VG2 and VG3. VR5 is READY for R5's
-  parts 1 and 2, and for part 3 through `a81308c`, its documents.
-  - VR5's look at part 3's last commit, the one carrying this file,
-    comes after it and is in the ledger.
-  - R4's runs are the lead's, and G4's rows are G4's. VR5 traced every
-    figure the release documents take from them to the raw logs.
+  VW (round6-warn, the warning of two checkpoint defects), VG1, VG2 and
+  VG3. VR5 is READY for R5's parts 1 and 2, and for part 3 through
+  `a81308c`, its documents.
+  - VR5's looks at the commits that carry this file come after them.
+    They are in the lead's ledger, and reach the archive when it is
+    rebuilt after the tag.
+  - R4's runs are the lead's, and G4's rows are G4's. VR5 checked the
+    figures its reports name against the raw logs.
 - **The full `make check`:** on this desktop, from clean, 2026-12-08
   22:15 to 12-09 01:46. On Linux in cft2204, 2026-12-11 00:21 to 05:14.
   Each ran 33 legs, rc 0, read leg by leg (under R4).
@@ -2251,11 +2259,13 @@ the round's ledger, archive/round6-ledger.zip.
     `  ok `, and gate_real's verdicts begin `  fp64   ok`.
   - Its correction then miscounted the `n/a` lines, matching a case's
     description as a verdict.
-  - VR5 and R5 caught both. A tally must count each leg's own verdict
+  - VR5 caught the first. R5's recount caught the second, which VR5's
+    report had repeated. A tally must count each leg's own verdict
     form.
-- **The full Linux check took 4 h 53 min with the desktop to itself,**
-  against Thursday's 1.83 times the desktop a leg, when the desktop was
-  shared. Thursday's run was stopped by its own limit after 21 legs.
+- **The full Linux check needed two tries.** Thursday's, taking about
+  1.83 times the desktop's time a leg, was stopped by its own limit
+  after 21 legs. Friday's ran whole in 4 h 53 min. Both shared the
+  desktop, Thursday's more heavily, so neither is a timing (under R4).
 - **The plan believed two weeks or more.** It was approved 2026-12-01;
   the release candidate landed 12-09, and its last gate ended 12-11.
 

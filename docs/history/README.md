@@ -44,4 +44,6 @@ Part of this history, and kept where they are:
   parcels", and what each round found since. It is the integrator's file.
 - **archive/round2-ledger.zip to round6-ledger.zip**: each round's ledger.
   docs/VALIDATION.md cites them at those paths, so they did not move.
-  ROUND6.md's `.ledger/` is round6-ledger/ in the last.
+  ROUND6.md's `.ledger/` is round6-ledger/ in the last, but for
+  upstream-rebound-draft.md, Logan's unposted draft, which decision 21
+  keeps out of it.

@@ -26,11 +26,12 @@ that wrote them rather than by date.
 The release candidate is `29df56b`, main since 2026-12-09, which carries
 every line below. The tag `v1.0.0`, source only, is on the commit that
 completes this release's documents; the commits after `29df56b` change
-documents only, so the tag builds what `29df56b` builds, and the tag
-carries the release's date. Round 6's VALIDATION entry is 60: the
-release candidate run whole on Windows, Linux and macOS, in CI, and on
-both GPUs. Each line's own runs are in the round's ledger,
-`archive/round6-ledger.zip`. docs/RELEASE-1.0.md has the release notes.
+documents and the ledger's archive only, so the tag builds what
+`29df56b` builds, and the tag, annotated, carries the release's date.
+Round 6's VALIDATION entry is 60: the release candidate run whole on
+Windows, Linux and macOS, in CI, and on both GPUs. Each line's own runs
+are in the round's ledger, `archive/round6-ledger.zip`.
+docs/RELEASE-1.0.md has the release notes.
 
 - **User-facing:** A version, written once, in `include/cft_rebound_version.h`. `make install` installs the header, and `cft_rebound.h` and `cft_ias15.h` include it. It defines `CFT_REBOUND_VERSION_MAJOR`, `_MINOR` and `_PATCH`, and a `_SUFFIX` that is `"-dev"` until the release candidate and `""` from it. The string `CFT_REBOUND_VERSION` is put together from those four, so the two cannot disagree. It reads `1.0.0-dev` until the release candidate's commit makes it `1.0.0`. (commit `f116186`; entry 60)
 - **User-facing:** `cft_rebound_version()` returns the version a library was compiled with. It is in `libcft_ias15.a`, `libcft_rebound.a` and the Python shared library alike, so a program can compare the library it linked with the header it compiled against. (commit `f116186`; entry 60)
