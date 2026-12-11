@@ -145,10 +145,12 @@ program's own clock on nvidia-box.
 The RX 7600's host CPU was at 88 to 91 °C from the fourth row on, and
 at 1,300 to 2,400 MHz from the second round on (3,500 idle); the third
 run of a row came out -6.7 % to +7.7 % against the first. Its software
-rows were thermally limited, so it has no ratio here (entry 60). It
-took 1.6 to 2.7 times the RTX 5060 Ti's time a run, by each one's
-program clock; how much of that is its hot host is not measured, and it
-is BELIEVED a few per cent, from three rows run cool.
+rows were thermally limited, so it has no ratio here (entry 60). By
+each one's program clock, the RTX 5060 Ti's rescaled by 1/0.94201 for
+the WSL clock's rate, the RX 7600 took 1.60 to 2.65 times the RTX 5060
+Ti's time a run: 2.00 to 2.65 on Kepler, 1.60 to 1.92 on the ring wave.
+How much of that is its hot host is not measured, and it is BELIEVED a
+few per cent, from three rows run cool.
 
 So `hip:N` wins only where a call carries a vector. On the 64-body ring
 wave it takes 0.40 to 0.71 of the software backend's time on the RTX

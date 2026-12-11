@@ -9271,8 +9271,13 @@ went on, the ladder and the counts under gdb included, to 12-11 00:43.
 - The RTX 5060 Ti's program clock spread 0.8 to 8.4 % across a row's
   runs. The RX 7600's third run against its first was -6.7 % to +7.7 %,
   and ring wave fp64 loop spread 11.8 % across its three.
-- The RX 7600 took 1.6 to 2.7 times the RTX 5060 Ti's time a run, by
-  each one's program clock: Kepler 2.0 to 2.7, the ring wave 1.6 to 1.9.
+- The RX 7600 took 1.60 to 2.65 times the RTX 5060 Ti's time a run, by
+  each one's program clock, the RTX 5060 Ti's rescaled by 1/0.94201:
+  Kepler 2.00 to 2.65, the ring wave 1.60 to 1.92 (medians of three,
+  the RX 7600's `wall_seconds` to the hundredth costs.py prints; highest
+  Kepler binary256 program, 35.72 s against 12.707 / 0.94201 = 13.489 s,
+  lowest ring wave binary128 program, 12.45 s against 7.770 s). By the
+  raw WSL clock it would be 1.70 to 2.81.
 
 **Library calls a run** (the trailer's `calls=`, the same in every run,
 on both backends and every host), and in brackets the calls that stay
@@ -9406,6 +9411,6 @@ none (`by=opt_in`); parts B and D HELD. Its fix is after 1.0.
 - **amd-arc-box** was not run at the release candidate, so entry 37's
   CPU rows there are not repeated.
 - **The fixed tier.** No run here set `CFT_HIP_TIER`.
-- **How much of the RX 7600's 1.6 to 2.7 times is its hot host,**
+- **How much of the RX 7600's 1.60 to 2.65 times is its hot host,**
   beyond the three cool rows.
 - **The card.** No XRT build was made; the card is not in 1.0.
