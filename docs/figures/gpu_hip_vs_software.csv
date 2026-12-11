@@ -1,0 +1,29 @@
+# hip:0 on the RTX 5060 Ti against the software backend, at the release
+# candidate 29df56b. MEASURED by round 6's G4 on 2026-12-10, 08:35 to 09:10,
+# in WSL cft-gpu on the project's desktop, shared; docs/VALIDATION.md entry
+# 60, "hip:N against the software backend".
+# Source: archive/round6-ledger.zip, round6-ledger/evidence/g4/wsl-series-1210-083514/read.txt,
+# "THE ROWS, ONE PROCESS A CALL": each run's "hip:0 desk" and "software
+# desk", in seconds: the desktop's clock around the wsl.exe call, less the
+# median empty wsl.exe call (0.221 s), opening the GPU included; the
+# software backend on the same desktop's CPU, inside WSL. Every record was
+# identical to its software twin's.
+# The figure draws median(hip:0) / median(software) a row: g4_hip_over_software
+# is G4's own figure for it ("hip/sw: ... desk"), and entry60_over_software
+# the figure entry 60 prints. The RX 7600 has no row here: its software rows
+# were thermally limited (entry 60), so it has no ratio.
+# problem kepler is two-body Kepler; ring is one 64-body ring wave (7 massive
+# bodies, 57 test particles); engine is --engine loop or program.
+problem,engine,format,calls,hip0_s_run1,hip0_s_run2,hip0_s_run3,software_s_run1,software_s_run2,software_s_run3,g4_hip_over_software,entry60_over_software
+kepler,loop,fp64,111019,17.356,16.734,16.904,1.059,1.009,0.962,16.75,16.8
+kepler,loop,fp128,251481,41.672,41.737,42.546,2.898,2.920,3.208,14.30,14.3
+kepler,loop,fp256,347703,66.367,66.004,66.198,5.697,5.574,6.090,11.62,11.6
+kepler,program,fp64,24039,4.541,4.518,4.572,0.940,0.972,0.937,4.83,4.8
+kepler,program,fp128,40230,8.784,8.950,9.514,2.321,2.313,2.472,3.86,3.9
+kepler,program,fp256,51003,14.000,14.062,14.061,3.415,3.408,3.309,4.13,4.1
+ring,loop,fp64,37451,6.695,6.818,6.637,9.541,9.422,8.875,0.71,0.71
+ring,loop,fp128,59205,11.430,11.680,11.591,20.686,20.520,21.136,0.56,0.56
+ring,loop,fp256,56165,13.824,13.707,13.219,30.013,29.339,30.452,0.46,0.46
+ring,program,fp64,22956,5.183,4.877,4.792,7.527,8.092,7.081,0.65,0.65
+ring,program,fp128,35018,8.438,8.115,8.030,16.809,16.761,15.599,0.48,0.48
+ring,program,fp256,32429,9.092,9.087,8.922,23.395,22.907,22.012,0.40,0.40
