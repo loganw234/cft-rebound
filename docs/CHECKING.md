@@ -162,10 +162,59 @@ two variables below choose which lines run.
   the pinned clone with its own `setup.py build_ext`, without pip; with
   that module `check-rebound-match` prints "cannot compare" and does not
   refuse.
-- **Its cost.** On the RX 7600 a full run took 23 h 41 min, then 33 min
-  for check_wave and the seam script (round 6, 2026-12-02 to 12-03,
-  under strace). Book a window for it. [G2: the release gate's script
-  and its cost on both GPUs.]
+- **Its cost.** At the release candidate check_gpu took 1554 min on the
+  RX 7600, under strace, and 790 min on the RTX 5060 Ti; then
+  check_wave's line 31 and 19 min, and the seam script 167 and 83 s
+  (docs/VALIDATION.md entry 60). Book a window for it.
+
+## The GPU release gate
+
+A release candidate is held on both GPUs by `hw/gpu/release_gate.sh`
+(round 6), run from the project's Windows desktop. On each GPU it runs
+`make HIP=1 check-gpu` in full, `GPU_LEGS` and `GPU_SKIP` cleared, so
+check_wave's line runs too, then the seam script `hw/gpu/p1p2_seam.py`,
+each in a fresh tree built from git bundles of the commit and the pins.
+Nothing comes from the web.
+
+    GATE_DIR=DIR hw/gpu/release_gate.sh bundles COMMIT
+    GATE_DIR=DIR hw/gpu/release_gate.sh prepare rx|wsl COMMIT control+gate "UNTIL"
+    # then PowerShell's Start-Process on the go.sh that prepare names
+    GATE_DIR=DIR hw/gpu/release_gate.sh summary --joint RX_RUNDIR WSL_RUNDIR
+
+- **The scripts.** `release_gate.sh` is the desktop's half: it refuses
+  by name a host that does not answer, books the GPU in the project's
+  TimeSheet, starts the host's half, `hw/gpu/gate_host.sh`, collects its
+  logs and releases the bookings. The run is stopped 10 minutes before
+  the booking ends. `DIR/config.sh` names the bundles, the hosts
+  and the desktop's Python: the scripts are written for this project's
+  two GPU hosts. `hw/gpu/gate_summary.py` reads a run into its host's
+  summary and two runs into the gate's verdict, and
+  `hw/gpu/make_vars_test.py` holds `GPU_LEGS` and `GPU_SKIP` (above).
+- **The control comes first.** In the tree, check_record_grammar's
+  expectation of its own control (a) is changed, the edit landing
+  exactly once or refused, and `make HIP=1 check-gpu
+  GPU_LEGS=check_version,check_record_grammar` must FAIL, naming
+  check_record_grammar. A make that returns 0 refuses the gate after it.
+- **The verdict.** A host's summary gives every leg's verdict, counts,
+  witness line and time, by the host's clock and the desktop's, then
+  check_wave's line, the seam, the tree's commit and status at the build,
+  the lock and the end, and the control. Its own control then plants a
+  failure in a copy of the run's logs, one at a time, each landing
+  exactly once, and each must turn the verdict to FAIL by name. `summary
+  --joint` is a PASS only when the RX 7600's run and the RTX 5060 Ti's,
+  at one commit, are each a PASS of the control and the gate. A subset
+  (`control+subset UNTIL PLAN`) is named as one, never as the gate.
+- **p1p2_seam.py** is round 5's seam script (entry 58), kept byte for
+  byte: entries 58 to 60 name it by its sha256, `f4e475dd...`, which a
+  licence header would change, so it carries none. It is under this
+  repository's licence, GPL-3.0-or-later (LICENSE, NOTICE), as the
+  scripts beside it state in theirs.
+
+At the release candidate `29df56b`, on 2026-12-09 and 10, the gate was
+PASS on both GPUs: on the RX 7600 check_gpu 89 ok and 0 FAIL, 20 of 20
+legs, check_wave 347 ok, and the seam 24 ok; on the RTX 5060 Ti the
+same, with 88 ok, its WSL host having no strace for control g. Each
+control failed by name, as it must (entry 60).
 
 ## The wave kernel's gate
 

@@ -32,7 +32,7 @@ release candidate. CHANGELOG.md lists what 1.0 does and how it got there.
 
 | | the software backend (CPU) | `hip:N` (a GPU) | the wave kernel |
 |---|---|---|---|
-| formats | binary64, binary128, binary256 | the same three, with the software backend's bits | binary64 only: the FMA form, in the GPU's own arithmetic |
+| formats | binary64, binary128, binary256 | the same three, with the software backend's bits: held by every leg below at binary64, and at binary128 and binary256 by the cases named under the table | binary64 only: the FMA form, in the GPU's own arithmetic |
 | the standalone program, `ias15_cft` | `make check` | `make HIP=1 check-gpu` | `wave`, held by `tools/check_wave.py` |
 | the C drop-in: steps | `make check` | `check_dropin --light`, `check_corrector --library`, `check_dropin --wide256` | - |
 | the C drop-in: checkpoints | `make check` | `gate_real` at all three formats; `check_checkpoint`, binary64 only in its quick form | - |
@@ -50,17 +50,31 @@ wide formats, the software backend's run of the same arguments for
   2026-12-08 on the project's Windows desktop. CI runs `make
   check-quick` and the Python recipes on Linux and Windows for every
   push, and `make check-light` nightly.
-- **`hip:N`:** round 6 ran `make HIP=1 check-gpu` on both GPUs on
-  2026-12-02 and 12-03, every process held to the software backend's.
-  On the RX 7600 it ended 82 ok and 1 FAIL, `check_python`, on a
-  refusal's wording that a fix then in progress changed; the Python
-  recipes, `gate_real` and `check_checkpoint` passed again on the RX 7600
-  at the merged tree. On the RTX 5060 Ti it ended 78 ok and 0 FAIL with
-  three legs not run, `check_compare_run`, `check_python` and
-  `check_dropin_wide256`, each of which passed on that GPU in a run of
-  its own or at the pin before. Its record is the CHANGELOG's check-gpu
-  lines; round 6's VALIDATION entry is not written yet. [G2: the release
-  gate on both GPUs at the release candidate, in place of these runs.]
+- **`hip:N`:** the GPU release gate (docs/CHECKING.md) ran `make HIP=1
+  check-gpu` in full, then the seam script, on both GPUs at the release
+  candidate `29df56b` on 2026-12-09 and 10, every process held to the
+  software backend's: PASS on each. On the RX 7600, check_gpu 89 ok and
+  0 FAIL, 20 of 20 legs, check_wave 347 ok and the seam 24 ok; on the
+  RTX 5060 Ti the same, with 88 ok, its WSL host having no strace for
+  one control. Each run began with a planted failing leg, which failed
+  by name (docs/VALIDATION.md entry 60).
+- **`hip:N` at binary128 and binary256** holds what check-gpu's quick
+  forms run there: `check_version`, `check_record_grammar` and
+  `check_python` (save, load and resume) at all three formats;
+  `gate_real` at each; `gate_subprocess`'s binary256 long line;
+  `check_dropin --wide256`; `check_zonal`'s integrations;
+  `check_reversal`'s two-step carry; `check_compare_run`'s binary128
+  difference; and the routes. Its other legs are binary64 on the device,
+  the drop-in at binary128 is held on the CPU only, and 13 of the tiers'
+  33 legs do not run on a GPU (entry 60).
+- **The tier, and three children.** `hip:N` runs the pinned
+  cft-fp256's default tier, generic at `96d99d8`: every device line of
+  the gate says `tier generic`, and `CFT_HIP_TIER=fixed` is not gated. A
+  pin past cft-fp256's G3E makes the default fixed, and the device line
+  then says `tier fixed`. Three of `gate_real`'s child modes open no
+  device and pass with no device line, so check-gpu cannot tell one that
+  opened the software backend from one that opened nothing; at 1.0 they
+  only load archives and never step.
 - **The wave kernel:** its records were the port's, bit for bit, on both
   GPUs (docs/VALIDATION.md entry 56), and on round 6's ladder every
   member of 527 Saturn-ring waves was the port's, and every member of
@@ -556,9 +570,9 @@ checks before it links.
 - docs/RECORD.md: the record, v1.
 - docs/ENSEMBLE.md, docs/HORIZON.md and docs/RING.md: ensembles, when
   binary64 stops being enough, and the Saturn ring's tools.
-- docs/CHECKING.md: the suites, the gate cache, CI, check-gpu, the wave
-  kernel's gate, and what check_install and check_headers hold of an
-  install; with the source tree's layout.
+- docs/CHECKING.md: the suites, the gate cache, CI, check-gpu, the GPU
+  release gate, the wave kernel's gate, and what check_install and
+  check_headers hold of an install; with the source tree's layout.
 - docs/VALIDATION.md: every run and what it said, failures included.
 - docs/history/: plans and measurements before 1.0, with an index.
 - examples/: `dropin.c`, `roundtrip.c`, and a REBOUND program's Makefile

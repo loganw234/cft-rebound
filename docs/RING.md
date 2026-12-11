@@ -260,7 +260,10 @@ docs/HOSTAPI.md, "The GPU backend", at `eae74e3e`: an element is
 `cft_sf_compute` and a program lane is `seq_run_block`, one thread a
 lane; the device refuses an index table, augmentedAddition's two
 control codes, and any non-zero scratch depth at open, 256 included,
-since it fixes its own at 256 slots.
+since it fixes its own at 256 slots. That was round 5's pin. At 1.0's,
+`96d99d8`, the device's probe publishes all four routes, the index-table
+ones among them, with 256 scratch slots and 512 constants (MEASURED on
+both GPUs by the release gate, VALIDATION entry 60).
 
     make clean
     make HIP=1 [HIP_PLATFORM=nvidia HIP_ROOT=... HIP_ARCH=...] all programs
@@ -299,12 +302,17 @@ name (docs/CHECKING.md).
   again on the software backend, and stdout and every output file are
   compared byte for byte, with the header's `backend=` value, the
   self-tests' banners, the trailer's 13 timings by name and an
-  unpublished route's `by=` set aside. MEASURED on both GPUs: every
-  process of every leg, 774 of them in check_compare_run alone.
+  unpublished route's `by=` set aside. MEASURED on both GPUs at the
+  release candidate: every process of every leg, 1,606 of them in
+  check_compare_run alone (entry 60).
 - **That nothing ran past the witness,** where strace is installed:
   every exec accounted for, on nvidia-box's RX 7600.
-- **The routes:** forced on, `scalar` and `reduce_seg` give the software
-  backend's bits, and `indexed` and `pair_gather` are refused by name.
+- **The routes:** each route the device publishes, forced on, gives the
+  software backend's bits, and one it does not publish is refused by
+  name. At round 5's pin `scalar` and `reduce_seg` ran and `indexed` and
+  `pair_gather` were refused; at 1.0's the device publishes all four,
+  and all four ran in the software backend's bits on both GPUs at every
+  format (entry 60).
 - **The GPU seam:** compare_run.py holds a `hip:0` record of the
   two-wave ring to this tree's CPU reruns. A plant in each wave of every
   class a particle's replay carries, the schedule, the trailer's
@@ -334,10 +342,21 @@ name (docs/CHECKING.md).
   driver's check that a process ran on the device; only the leg's own
   verdict would fail it (V1; the second of the merge message's three
   open notes).
-- **The legs it does not run.** gate_real's self-contained mode refuses
-  `hip:0` on its identity check, and check_seams fails there on the
-  forced routes the device does not publish. check_checkpoint passes on
-  `hip:0`, outside check-gpu.
+- **A child that opens no device.** gate_real's `--big-child`,
+  `--switch-child` and `--switch-rebound` children are listed as opening
+  none, and pass with no device line. libcft prints no line for the
+  software backend, so in those three modes check-gpu cannot tell
+  "opened nothing" from "opened the software backend". At 1.0 those
+  children only probe and load archives, and never step
+  (tests/gate_real.c, READ). Every other child with no device line
+  fails.
+- **The legs it does not run, and the wide formats.** Of the tiers' 33
+  legs, 13 do not run on the device: constants, check_headers,
+  check_install, check_exports, check_refusals, check_dropin_wide,
+  check_door, check_gravity, check_scalar, check_archive,
+  check_bodycount, check_seams and check_ring_seams. The twenty it runs,
+  in their quick forms, hold binary128 and binary256 only where the
+  README's support table says (entry 60).
 
 ## What check_wave holds of the wave kernel's records
 
