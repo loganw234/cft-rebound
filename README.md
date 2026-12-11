@@ -282,8 +282,8 @@ compiles `wave_host` with `c++`, MEASURED).
 on Linux and Windows for every push.
 
 On macOS, the same lines, with Apple's Command Line Tools: clang, its
-`c++`, and the GNU make 3.81 they ship. `PYTHON` defaults to `python3`,
-and the Mac's own `/usr/bin/python3` with mpmath served. At `29df56b`, on
+`c++`, and the GNU make 3.81 they ship. The run there was given
+`PYTHON=/usr/bin/python3`, the Mac's own, with mpmath. At `29df56b`, on
 arm64 with Apple clang 21, `make libcft` and `make all programs
 wave-host` built in a fresh clone given the pins, each rc 0, and `make
 check-quick` passed, run once (MEASURED on 2026-12-08, docs/VALIDATION.md
@@ -409,7 +409,7 @@ example.
 Build the library against the REBOUND wheel your interpreter has, the
 version tested:
 
-    pip install rebound==5.1.1
+    pip install rebound==5.1.1   # downloads, so not run here; CI installs this wheel on every push
 
 `make python-lib` runs `check-rebound-match` before it links, which
 refuses a wheel whose `rebound.h` is not the pinned REBOUND's, line

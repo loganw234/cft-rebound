@@ -2296,9 +2296,10 @@ the round's ledger, archive/round6-ledger.zip.
       macOS's build lines.
     - It drew three figures from measured data in docs/figures/: what
       each format buys (entry 8); `hip:0` against the software backend
-      on the RTX 5060 Ti; and the wave kernel against its host twin
-      (both entry 60). The RX 7600's software rows were thermally
-      limited, so it has no ratio to draw.
+      on the RTX 5060 Ti (entry 60); and the wave kernel against its
+      host twin, the GPUs' rates from entry 60 and the twin's from G3's
+      run of 2026-12-04 on the shared desktop. The RX 7600's software
+      rows were thermally limited, so it has no ratio to draw.
   - **AT2** audited v1.0 at `9a4474a` against this plan, D1-D21, the
     release bar, the first audit's checks and the release documents.
     Nothing blocked the tag. Four documentation fixes went into R9's
