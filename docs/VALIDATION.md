@@ -8998,7 +8998,7 @@ The runs used:
   5.15.153.1-microsoft-standard-WSL2): gcc 11.4.0 (Ubuntu
   11.4.0-1ubuntu1~22.04.3), GNU make 4.3, Python 3.10.12 with mpmath
   1.4.1, for the full `make check` on Linux (B1243, cft2204 exclusive,
-  and B1244, this desktop shared, carried in B1086 and B1087).
+  and B1244, this desktop shared).
 
 ### The suites on the CPU
 
@@ -9089,18 +9089,21 @@ the pins cloned locally from the main checkout's, `make check-pins` rc
 0; `make all` rc 0 in 17 s, its 14 warnings all `-Wunused-result` in
 REBOUND's binarydata.c and simulationarchive.c. Then one `make check`,
 no `-j`, 00:21:41 to 05:14:36 on 2026-12-11 with rc 0: 4 h 53 min by
-the VM's clock, whose span matched the desktop's stamps around the
-`wsl.exe` call. The desktop was shared: a correctness gate, not a
+the VM's `date`, whose span matched the desktop's stamps around the
+`wsl.exe` call, so no rescale applies (cft-gpu's 0.94201 is another
+VM's). The desktop was shared: a correctness gate, not a
 timing. (Thursday's run, cut by its own limit after 21 legs, is
 superseded.)
 
 | | `29df56b`, Linux |
 |---|---|
 | legs | 33, each `--mode full`: Windows' 33 in the same order |
-| lines beginning `  ok ` | 2016; each leg's counts of `ok`, PASS, FAIL and err lines equal Windows', but check_install's |
+| lines beginning `  ok ` | 2016, against Windows' 2023: check_install's 7 |
+| verdicts a leg (`ok`, `n/a`, PASS, FAIL and err as one of a line's first three words) | Windows' in 29 of 33 legs; not in check_install and the three gate_real legs |
 | lines beginning `RESULT` | 24, all PASS |
 | lines beginning FAIL; `make: ***`; Traceback | 0; 0; 0 |
 | check_install's `ok` lines | 32: Windows' 39 less its 7 Windows-only verdicts (tools/check_install.py:115, :629, :646, :684 and :692); the rest in their Linux form, `.so` libraries, 16 files uninstalled against 15 |
+| gate_real's verdicts at each format | 6 `ok` fewer and 2 `n/a`, as on macOS: its two real-limit cases, item 25(b) (files past 2 GiB, 2 `ok` on Windows) and item 30 at the real limit (4), each "does not apply here - a long is 8 bytes"; lines beginning `  fpNN   ok`, 178, 183 and 183 against 184, 189 and 189 |
 
 The 71 lines carrying " FAIL" are Windows' 71 planted controls,
 differing only in path separators and the contraction control's

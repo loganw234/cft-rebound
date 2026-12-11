@@ -56,7 +56,8 @@ wide formats, the software backend's run of the same arguments for
   the same desktop, gcc 11.4), the same 33 legs passed at `29df56b` from
   a fresh clone on 2026-12-11, rc 0, one run: each leg printed as many
   verdicts as on Windows, but check_install, without the 7 that only
-  Windows has.
+  Windows has, and gate_real, whose two real-limit cases print `n/a` at
+  each format where a long is 8 bytes, as on macOS.
   On macOS (arm64, Apple clang 21, GNU make 3.81) `make check-quick`
   passed at `29df56b` on 2026-12-08, 33 legs, all executed, one run. CI
   runs `make check-quick` and the Python recipes on Linux and Windows
