@@ -9268,7 +9268,7 @@ went on, the ladder and the counts under gdb included, to 12-11 00:43.
   own clock, the RTX 5060 Ti's scaled by 1/0.942, Kepler is 147 to 264
   µs a call and 3.5 to 15.8 times software, and the ring wave 166 to 263
   µs and 0.37 to 0.66 times.
-- The RTX 5060 Ti's program clock spread 0.8 to 8.4 % across a row's
+- The RTX 5060 Ti's program clock spread 0.8 to 8.3 % across a row's
   runs. The RX 7600's third run against its first was -6.7 % to +7.7 %,
   and ring wave fp64 loop spread 11.8 % across its three.
 - The RX 7600 took 1.60 to 2.65 times the RTX 5060 Ti's time a run, by
