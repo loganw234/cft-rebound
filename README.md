@@ -128,8 +128,8 @@ time: "Scope".
 
 **On a GPU, `hip:N` gives the same bits, and is not yet the fast
 path**: most library calls are a kernel launch each, and IAS15 makes
-many small ones. Both GPUs at `29df56b`, MEASURED on 2026-12-10 and 11,
-the median of three runs a row, each range spanning the three formats
+many small ones. Both GPUs at `29df56b`, MEASURED on 2026-12-10, the
+median of three runs a row, each range spanning the three formats
 (entry 60). The RTX 5060 Ti's rows are timed by the desktop's clock
 around each run in WSL, the whole process less an empty `wsl.exe` call,
 its software backend on the same desktop's CPU; the RX 7600's by the
@@ -159,8 +159,9 @@ whatever it computes.
 
 Library calls a run, the trailer's `calls=`, the same in every run on
 both backends; in brackets, those that stay on the host, all
-`cft_class`, counted under gdb on the RX 7600 (the RTX 5060 Ti's split
-is BELIEVED the same: its WSL host has no gdb). Every other call enters
+`cft_class`, counted under gdb on the RX 7600 from 2026-12-10 23:38 to
+12-11 00:43 (the RTX 5060 Ti's split is BELIEVED the same: its WSL host
+has no gdb). Every other call enters
 libcft's GPU backend.
 
 | problem, engine | binary64 | binary128 | binary256 |
@@ -173,7 +174,7 @@ libcft's GPU backend.
 **The wave kernel is the fast path, at binary64.** Round 6's ladder
 (docs/PROGRAM.md): a Saturn ring of 64-body waves, 7 massive bodies and
 57 test particles each, 362 steps from a first step of 600 s. At
-`29df56b`, the median of three runs a row, MEASURED on 2026-12-10 and 11
+`29df56b`, the median of three runs a row, MEASURED on 2026-12-10
 (entry 60). "Whole run" is the process by the host's clock, opening the
 GPU and writing the record included: `date` around it on nvidia-box for
 the RX 7600, ROCm on native Linux, and the desktop's clock around the

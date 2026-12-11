@@ -9252,9 +9252,10 @@ Each time is the desktop's clock around the process less an empty
 `wsl.exe` call (0.22 s), opening the GPU included: the program's own
 clock inside WSL runs 0.94201 of the desktop's (G4, over 2,084 s; G3
 found it 6.0 % short on 2026-12-04, so the RTX 5060 Ti's times in
-entries 55 and 56 are on a short clock). The RX 7600 from 2026-12-10
-22:46 to 12-11 00:43, by the trailer's `wall_seconds` on nvidia-box,
-whose clock drifted +5 ppm against the desktop's.
+entries 55 and 56 are on a short clock). The RX 7600's rows on
+2026-12-10 from 22:46 to 23:22, by the trailer's `wall_seconds` on
+nvidia-box, whose clock drifted +5 ppm against the desktop's; its series
+went on, the ladder and the counts under gdb included, to 12-11 00:43.
 
 | row (fp64 / fp128 / fp256) | RTX 5060 Ti hip:0, s | over software | µs a call | RX 7600 hip:0, s | µs a call |
 |---|---|---|---|---|---|
@@ -9352,7 +9353,9 @@ package_throttle_count 72,316 to 84,455, package_throttle_total_time_ms
 | ring wave, program | 16.54 / 17.72 / 18.06, +9 % | 31.91 / 36.48 / 41.83, +31 % | 48.14 / 57.21 / 58.82, +22 % |
 
 **The wave kernel's ladder** (docs/PROGRAM.md, "The ladder"), its two
-rungs at the release candidate:
+rungs at the release candidate, on both GPUs on 2026-12-10: the RTX
+5060 Ti's from 08:46 to 09:10, a round of each after each round of its
+rows, and the RX 7600's from 23:49 to 23:50:
 
 | waves (particles) | RX 7600: whole run / kernel | system-steps a second | RTX 5060 Ti: whole run / kernel | system-steps a second |
 |---|---|---|---|---|
