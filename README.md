@@ -40,7 +40,7 @@ an artifact naming a card's `.xclbin` is outside what 1.0 supports
 | the standalone program, `ias15_cft` | `make check` | `make HIP=1 check-gpu` | `wave`, held by `tools/check_wave.py` |
 | the C drop-in: steps | `make check` | `check_dropin --light`, `check_corrector --library`, `check_dropin --wide256` | - |
 | the C drop-in: checkpoints | `make check` | `gate_real` at all three formats; `check_checkpoint`, binary64 only in its quick form | - |
-| the subprocess API | `gate_subprocess` | `gate_subprocess`, whose quick form carries the binary256 long line only | - |
+| the subprocess API | `gate_subprocess` | `gate_subprocess`'s quick form: its cases at binary64, and its long line at binary256 | - |
 | Python | `make check-python` and its control: steps, save, load and resume at all three formats | the same two recipes, on the device | - |
 | platforms | Windows (MSYS2 MINGW64): `make check`. Linux: [R4: Linux, the full suite]. macOS (arm64, Apple clang): `make check-quick`, run once | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
 | GPUs measured | - | RX 7600 (gfx1102, ROCm), RTX 5060 Ti (sm_120, HIP's NVIDIA layer); other HIP devices are expected to work, untested | the same two |
@@ -67,12 +67,21 @@ wide formats, the software backend's run of the same arguments for
   one control. Each run began with a planted failing leg, which failed
   by name (docs/VALIDATION.md entry 60).
 - **`hip:N` at binary128 and binary256** holds what check-gpu's quick
-  forms run there: `check_version`, `check_record_grammar` and
-  `check_python` (save, load and resume) at all three formats;
-  `gate_real` at each; `gate_subprocess`'s binary256 long line;
-  `check_dropin --wide256`; `check_zonal`'s integrations;
-  `check_reversal`'s two-step carry; `check_compare_run`'s binary128
-  difference; and the routes. Its other legs are binary64 on the device.
+  forms run there:
+  - `check_version` and `check_record_grammar` at all three formats;
+  - `check_python`'s save, load and resume at all three, and its
+    control's 252-step run at binary128;
+  - `gate_real`, whole, at each format;
+  - `gate_subprocess`'s record line past 64 KiB at binary256 (its other
+    cases are binary64);
+  - `check_dropin --wide256`;
+  - `check_zonal`'s selftest and its integrations at all three;
+  - `check_reversal`'s two-step carry at binary128 and binary256;
+  - `check_compare_run`'s binary128 difference (`--format-diff fp128`)
+    and its case 4, a binary128 record held at its own format;
+  - the routes, forced on, at all three.
+
+  Its other legs are binary64 on the device.
   `check_dropin --wide`, the drop-in's binary128 cases, runs on the CPU
   only; the drop-in still steps at binary128 on the device, in
   `gate_real`, `check_version` and `check_python`. 13 of the tiers' 33

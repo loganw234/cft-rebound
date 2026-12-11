@@ -9177,11 +9177,13 @@ quick form at `29df56b`):
 - gate_subprocess at binary64, and its long line at binary256 (all
   three formats, `--long-lines all`, are `make check`'s);
 - gate_real at binary128 and at binary256, each whole;
-- check_python: save, load and resume at all three formats;
+- check_python: save, load and resume at all three formats, and its
+  control's 252-step binary128 run;
 - check_dropin `--wide256`;
 - check_zonal: its selftest and its integrations at all three formats,
   its engines and forms at binary64 only;
-- check_compare_run: case 1 at binary64, with `--format-diff fp128`;
+- check_compare_run: case 1 at binary64, with `--format-diff fp128`,
+  and case 4's binary128 record, 4 steps, held at its own format;
 - check_reversal: the two-step carry at binary128 and binary256;
 - the routes, forced on, at all three formats.
 

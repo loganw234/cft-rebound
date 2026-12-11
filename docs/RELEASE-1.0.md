@@ -32,7 +32,8 @@ before taking it up.
   passed on the RX 7600 and the RTX 5060 Ti, every process held to the
   software backend's bits. Other HIP devices are expected to work and
   are untested. At binary128 and binary256 it holds only what the
-  README's support table lists.
+  README lists under its support table, in "`hip:N` at binary128 and
+  binary256".
 - **The wave kernel,** binary64 only, on the same two GPUs.
 
 ## Read this before you use it

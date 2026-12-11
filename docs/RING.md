@@ -369,7 +369,8 @@ not a failure of the release, and its fix is after 1.0 (entry 60).
   check_door, check_gravity, check_scalar, check_archive,
   check_bodycount, check_seams and check_ring_seams. The twenty it runs,
   in their quick forms, hold binary128 and binary256 only where the
-  README's support table says (entry 60).
+  README's list under its support table says, "`hip:N` at binary128 and
+  binary256" (entry 60).
 
 ## What check_wave holds of the wave kernel's records
 
