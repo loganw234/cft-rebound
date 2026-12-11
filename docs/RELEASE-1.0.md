@@ -30,8 +30,8 @@ before taking it up.
   and CI's `make check-quick` and Python recipes on Linux and Windows.
 - **On a GPU,** `hip:N`, Linux only, WSL included: the GPU release gate
   passed on the RX 7600 and the RTX 5060 Ti, every process held to the
-  software backend's bits. Other HIP devices are expected to work and
-  are untested. At binary128 and binary256 it holds only what the
+  software backend's bits. No other HIP device has run: that one built
+  for its own `HIP_ARCH` works is BELIEVED, not measured. At binary128 and binary256 it holds only what the
   README lists under its support table, in "`hip:N` at binary128 and
   binary256".
 - **The wave kernel,** binary64 only, on the same two GPUs.
@@ -55,9 +55,10 @@ before taking it up.
 - **It is slow.** A step at binary64 costs about 3,000 to 4,000 times
   REBOUND's, on the project's desktop.
 - **`hip:N` is slower than the software backend on small problems.**
-  A library call costs 152 to 280 µs on the RTX 5060 Ti and 295 to 700
-  µs on the RX 7600, whatever it computes, and IAS15 makes many small
-  ones. On two-body Kepler the RTX 5060 Ti took 3.9 to 16.8 times the
+  A run's time over its library calls was 152 to 280 µs on the RTX 5060
+  Ti and 295 to 700 µs on the RX 7600 in every row measured, two bodies
+  or 64, at each format and on both engines, and IAS15 makes many small
+  calls. On two-body Kepler the RTX 5060 Ti took 3.9 to 16.8 times the
   software backend's time; on a 64-body ring wave, 0.40 to 0.71 of it.
   The wave kernel is the fast path, at binary64 (README, "What it
   costs").

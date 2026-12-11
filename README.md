@@ -43,7 +43,7 @@ an artifact naming a card's `.xclbin` is outside what 1.0 supports
 | the subprocess API | `gate_subprocess` | `gate_subprocess`'s quick form: its cases at binary64, and its long line at binary256 | - |
 | Python | `make check-python` and its control: steps, save, load and resume at all three formats | the same two recipes, on the device | - |
 | platforms | Windows (MSYS2 MINGW64): `make check`. Linux: [R4: Linux, the full suite]. macOS (arm64, Apple clang): `make check-quick`, run once | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
-| GPUs measured | - | RX 7600 (gfx1102, ROCm), RTX 5060 Ti (sm_120, HIP's NVIDIA layer); other HIP devices are expected to work, untested | the same two |
+| GPUs measured | - | RX 7600 (gfx1102, ROCm), RTX 5060 Ti (sm_120, HIP's NVIDIA layer); no other HIP device has run (one built for its own `HIP_ARCH` is BELIEVED to work) | the same two |
 
 These gates hold the bits to a reference and fail on any that differs:
 REBOUND's own IAS15 at binary64, the port's own records and runs at the
@@ -158,9 +158,10 @@ few per cent, from three rows run cool.
 So `hip:N` wins only where a call carries a vector. On the 64-body ring
 wave it takes 0.40 to 0.71 of the software backend's time on the RTX
 5060 Ti, at every format and on both engines, and 0.40 to 0.46 at
-binary256; on two-body Kepler it is 3.9 to 16.8 times slower. A call
-costs 152 to 280 µs on the RTX 5060 Ti and 295 to 700 µs on the RX 7600,
-whatever it computes.
+binary256; on two-body Kepler it is 3.9 to 16.8 times slower. A run's
+time over its library calls was 152 to 280 µs on the RTX 5060 Ti and
+295 to 700 µs on the RX 7600 in every row, two bodies or 64, at each
+format and on both engines.
 
 Library calls a run, the trailer's `calls=`, the same in every run on
 both backends; in brackets, those that stay on the host, all
