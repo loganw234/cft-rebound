@@ -9129,6 +9129,11 @@ PASS".
   GPUs at all three formats, `indexed` and `pair_gather` among them: the
   device publishes all four at this pin. At round 5's pin it published
   two and refused the others by name (entry 54).
+- **Every process of every leg** was on the device and gave the
+  software backend's record from the same arguments, on each GPU: in
+  check_compare_run alone, 1,606 of 1,606 `ias15_cft` processes, each
+  with its device line, and their 1,606 records identical, against
+  entry 55's 774 (G2's two summaries, read here).
 - **The planted differences** of the legs round 6 added, each landing
   exactly once and caught by name, on each GPU: check_version 15 of 15,
   check_record_grammar 6, gate_subprocess 5, gate_real 8 at each
