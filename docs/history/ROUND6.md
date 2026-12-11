@@ -3,7 +3,23 @@
 
 # Round 6: v1.0 - the first release, with the GPU path in it
 
-> **Where the round stands (2026-12-11 05:53, Friday):** main = origin/main =
+> **Where the round stands (2026-12-11 07:47, Friday):** part 3 closed
+> at `9a4474a`, main = origin/main, and the block below still holds for
+> it. Before the tag Logan asked, on 12-11: "Before we release, do a pass
+> over the readme, regenerate some new visuals where needed (I dont
+> think the gpus have any visuals) as well as a pass ensuring v1.0.0
+> meets its requirements". Two parcels answered it (under "What the
+> round found against this plan", at the end):
+> - R9 read the README as a stranger would and drew three figures in
+>   docs/figures/, with their data and the script that draws them, which
+>   no build or gate reads. Its commits follow part 3's.
+> - AT2 audited v1.0 at `9a4474a`: nothing blocks the tag. Its four
+>   documentation fixes are in R9's commits.
+>
+> The tag now waits on VR5's look at R9's commits, CI on the commit to
+> be tagged, and Logan's word, which names that commit (D19).
+>
+> **Where the round stood (2026-12-11 05:53, Friday):** main = origin/main =
 > the release candidate `29df56b`, landed 2026-12-09 09:20:56. Each item of
 > the release bar is met at it, read from its logs (the list is in "What
 > the round found against this plan", at the end):
@@ -184,7 +200,7 @@ files, a system of more bodies than it holds and a non-finite input.
 **Stable in 1.0,** under semantic versioning, if Logan agrees (D9):
 - the installed headers: cft_rebound.h, cft_ias15.h, cft_ias15_state.h and
   cft_archive.h (as planned on 12-01; R7 removed cft_ias15_state.h from the
-  install, so 1.0's list is the README's, README.md:473-480);
+  install, so 1.0's list is the README's, under "Installing");
 - the drop-in's registration and settings;
 - the subprocess API's functions and structs;
 - the Python module's public names;
@@ -552,6 +568,12 @@ Each with the lead's recommendation first.
     (D11). The lead shows that part 3 changes no built artifact (the
     gate cache's artifact keys, and `git diff --stat` against the RC
     showing documents only) before asking for that word.
+    **2026-12-11:** Logan's request for a README pass, figures and a
+    requirements pass before the release (the status at the top) puts
+    R9's commits after part 3's. They change documents, with
+    docs/figures/'s script and data, which no build or gate reads. The
+    lead recommends tagging the last of them, so the tag carries what
+    Logan asked for before the release; the tag word names the commit.
 20. **This file in the tree** (asked 2026-12-08). Four tracked files
     cite ROUND6.md, which is untracked: CHANGELOG.md, ci.yml,
     docs/history/README.md and include/cft_rebound_version.h (VG2's
@@ -2266,6 +2288,26 @@ the round's ledger, archive/round6-ledger.zip.
   1.83 times the desktop's time a leg, was stopped by its own limit
   after 21 legs. Friday's ran whole in 4 h 53 min. Both shared the
   desktop, Thursday's more heavily, so neither is a timing (under R4).
+- **Logan asked for a README pass, figures and a requirements audit
+  before the tag** (12-11; the status at the top). Both ran as
+  documents only, without hardware.
+  - **R9** read the README as a stranger would.
+    - It corrected binary256's finding to what entry 8 says, and added
+      macOS's build lines.
+    - It drew three figures from measured data in docs/figures/: what
+      each format buys (entry 8); `hip:0` against the software backend
+      on the RTX 5060 Ti; and the wave kernel against its host twin
+      (both entry 60). The RX 7600's software rows were thermally
+      limited, so it has no ratio to draw.
+  - **AT2** audited v1.0 at `9a4474a` against this plan, D1-D21, the
+    release bar, the first audit's checks and the release documents.
+    Nothing blocked the tag. Four documentation fixes went into R9's
+    commits:
+    - the CHANGELOG's long-line thresholds were R3's 297 and 505, not
+      VR3's measured 299 and 507;
+    - the README named no C++ compiler, which `wave`'s host twin needs;
+    - the wheel was not pinned at 5.1.1;
+    - macOS had no build line.
 - **The plan believed two weeks or more.** It was approved 2026-12-01;
   the release candidate landed 12-09, and its last gate ended 12-11.
 
@@ -2277,3 +2319,22 @@ the round's ledger, archive/round6-ledger.zip.
 - A re-baseline of the RTX 5060 Ti's rows once it moves.
 - `make check-python` on a Mac, which needs REBOUND's wheel from pip.
 - G5, the fixed tier (D2), and a wider GPU gate (D18).
+- The README, at about 6,900 words, is past a ten-minute read.
+  Shortening it is a restructure (R9).
+- CLAUDE.md's tier table counts 24 to 26 legs; each tier now has 33.
+- The figures' SVGs carry matplotlib's trailing spaces, which `git diff
+  --check` flags.
+- AT2's (none blocks the tag):
+  - ROADMAP.md at the root, cited by the installed headers, still names
+    a private path.
+  - SPDX lines are missing on 15 documents, and on results/horizon's two
+    scripts, which also carry scratchpad paths.
+  - Two comments cite scratchpad files: tests/gate_subprocess.c:742 and
+    tools/cases_view.c:204.
+  - check_pins.sh holds the README's cft-fp256 row, not its REBOUND row.
+  - The ledger's archive names a second host's private-range address,
+    beside the RX host's that D21 named.
+  - A version suffix for main's first code commit after the tag, so that
+    main's builds do not print 1.0.0.
+  - A tag in cft-fp256 to hold `96d99d8` against a history rewrite.
+  - CI's `check_version --python-lib`, which check-python covers today.
