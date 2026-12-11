@@ -110,7 +110,7 @@ every name Python calls is exported.
 
     make clean
     make HIP=1 [HIP_PLATFORM=nvidia HIP_ROOT=... HIP_ARCH=...] all programs
-    make HIP=1 [the same variables] [GPU_EXPECT=TEXT] [GPU_LEGS=a,b] [GPU_SKIP=a,b] check-gpu
+    make HIP=1 [the same variables] [GPU_EXPECT=TEXT] [GPU_LEGS=LEGS] [GPU_SKIP=LEGS] check-gpu
 
 It runs this tree on `hip:0` as it is (tools/check_gpu.py). It is in no
 tier, never consults the gate cache, and refuses by name where there is
@@ -126,7 +126,8 @@ subprocess API (`gate_subprocess`), the drop-in's checkpoints
 `check_checkpoint`), Python (one leg, `check_python`, of the
 `check-python` recipe and its control), `check_version`,
 `check_record_grammar` and `check_dropin --wide256`. Its second line
-runs the wave kernel's gate on the GPU.
+runs the wave kernel's gate on the GPU, once the first has passed; the
+two variables below choose which lines run.
 
 - **The witness.** Every process a leg starts must print the device's
   `CFT_HIP_INFO` line, and its record, output and archive files must be
@@ -140,10 +141,22 @@ runs the wave kernel's gate on the GPU.
   process run past the witness.
 - **The variables.** `GPU_ARTIFACT` is the device, `hip:0` by default.
   `GPU_EXPECT` is text the device line must contain, or nothing runs: on
-  a host with two GPUs it names the one meant. `GPU_LEGS` runs only
-  those legs, without the controls, the routes and the seam;
-  `GPU_SKIP` runs every leg but those, and names each one it leaves out
-  as NOT RUN, so such a run is never reported as full.
+  a host with two GPUs it names the one meant. `GPU_LEGS` and
+  `GPU_SKIP` take names split by commas or spaces: the twenty legs, and
+  `check_wave` for the second line.
+  - `GPU_LEGS` runs only the legs it names, without the controls, the
+    routes and the seam, and the second line only if it names
+    `check_wave`. `GPU_LEGS=check_wave` alone runs the second line and
+    not the first, which prints "check_gpu: NOT RUN (GPU_LEGS names
+    check_wave alone)".
+  - `GPU_SKIP` runs every leg but those, and names each one it leaves
+    out as NOT RUN, so such a run is never reported as full.
+    `GPU_SKIP=check_wave` leaves out the second line.
+  - A second line left out prints "check_wave: NOT RUN (GPU_SKIP names
+    it)" or "check_wave: NOT RUN (GPU_LEGS does not name it)". With
+    neither variable set, both lines run. `hw/gpu/make_vars_test.py`
+    holds each of these cases by `make -n`, and that the three tiers'
+    commands are the same as before the change.
 - **Python on a GPU host** needs `make HIP=1 python-lib`, on Linux, and a
   rebound module. Round 6 built REBOUND's module on both GPU hosts from
   the pinned clone with its own `setup.py build_ext`, without pip; with
@@ -158,10 +171,11 @@ runs the wave kernel's gate on the GPU.
 
 `tools/check_wave.py` is a leg in every tier, on the host twin that
 `make wave-host` builds, and check-gpu's second line runs it on the
-kernel as `--device gpu --quick --expect '$(GPU_EXPECT)'`. It holds gate
-4's arithmetic, the records, the attempts files, the plants and the
-controls (docs/RING.md; docs/VALIDATION.md entry 56), and since 1.0 two
-parts more:
+kernel as `--device gpu --quick --expect '$(GPU_EXPECT)'`, unless
+`GPU_LEGS` or `GPU_SKIP` leaves it out by the name `check_wave`. It
+holds gate 4's arithmetic, the records, the attempts files, the plants
+and the controls (docs/RING.md; docs/VALIDATION.md entry 56), and since
+1.0 two parts more:
 - **Part 7, `wave`'s refusals.** A case for each sentence in
   docs/PROGRAM.md's table but the missing GPU's: a run that must end in
   that exit status and whole sentence and no other, with nothing on

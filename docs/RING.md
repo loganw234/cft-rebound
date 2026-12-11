@@ -265,7 +265,7 @@ since it fixes its own at 256 slots.
     make clean
     make HIP=1 [HIP_PLATFORM=nvidia HIP_ROOT=... HIP_ARCH=...] all programs
     make HIP=1 [the same variables as the build] [GPU_EXPECT=TEXT] \
-         [GPU_LEGS=a,b | GPU_SKIP=a,b] check-gpu
+         [GPU_LEGS=LEGS] [GPU_SKIP=LEGS] check-gpu
 
 It is in none of the three tiers, does not use the gate cache, and
 refuses by name where there is no `hip:0`. It runs twenty legs, which
@@ -279,8 +279,13 @@ check_zonal, check_reversal, gate_real at fp128, check_dropin_wide256,
 check_corrector, check_dropin_light and gate_real at fp256 (the GPU_LEGS
 list in tools/check_gpu.py). Under `HIP=1` it also builds
 `wave`, and its second line runs check_wave `--device gpu --quick` on the
-kernel, held to `GPU_EXPECT`; `GPU_LEGS` and `GPU_SKIP` do not reach that
-line (the wave kernel's section, below).
+kernel, held to `GPU_EXPECT`, once the first line has passed (the wave
+kernel's section, below). `GPU_LEGS` and `GPU_SKIP` take leg names split
+by commas or spaces, and reach the second line by the name
+`check_wave`: `GPU_SKIP=check_wave` leaves it out, a `GPU_LEGS` that
+does not name it leaves it out, and `GPU_LEGS=check_wave` alone runs it
+and not the first line. A line left out prints itself as NOT RUN, by
+name (docs/CHECKING.md).
 
 **What it holds,** for every process a leg starts, whatever starts it:
 - **That it ran on the device.** Every process prints the probe's
@@ -352,9 +357,11 @@ source, built for the CPU.
 
 Every tier builds `wave-host` and runs check_wave on the twin;
 check-gpu's second line runs it on the kernel, as `--device gpu --quick
---expect '$(GPU_EXPECT)'` (the Makefile's check-gpu recipe). The usage
-line above, the tool's own, does not show `--expect`. The program's
-options, problem files, refusals and limits are docs/PROGRAM.md's.
+--expect '$(GPU_EXPECT)'` (the Makefile's check-gpu recipe), unless
+`GPU_LEGS` or `GPU_SKIP` leaves it out by the name `check_wave`. The
+usage line above, the tool's own, does not show `--expect`. The
+program's options, problem files, refusals and limits are
+docs/PROGRAM.md's.
 
 **What a kernel's record carries.** The port's record format, so the
 driver holds it unchanged:
