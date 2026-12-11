@@ -391,6 +391,12 @@ and the RTX 5060 Ti (MEASURED):
   first step of 600 s with epsilon 1e-9, for 362 steps. The two rungs
   share no wave, but the 1,755-wave rung holds all of the 527-wave
   rung's particles, starting identically, in other company.
+- **Its file's hash.** A ring problem written at 1.0 differs from one
+  written on 2026-12-04 in exactly two comment lines (CHANGELOG.md), so
+  the sha256 `ladder.py` prints for the 527-wave rung, `741bb0c0...`
+  then, is `02af7050...` at 1.0. The bodies are the same, and so are the
+  records (MEASURED on four ring problems, docs/VALIDATION.md entry 60):
+  compare bodies or records, not the file's hash.
 - **Every member identical** on both rungs: the RX 7600 against the RTX
   5060 Ti, and each against the host twin, records and attempts records
   alike; and at 527 waves each GPU against the port, member by member,

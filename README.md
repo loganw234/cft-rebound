@@ -22,8 +22,8 @@ encounter. At REBOUND's default tolerance a binary64 Kepler run's error
 is its round-off, four orders of magnitude above the method's own, and
 binary128 removes it; binary256 rarely adds to that, and binary64 is
 enough for most work (docs/HORIZON.md). The price is speed: the wide
-arithmetic is a software library, about 2,000 times slower than REBOUND
-at binary64.
+arithmetic is a software library, and a step at binary64 is about 3,000
+to 4,000 times REBOUND's ("What it costs").
 
 **1.0.0 is not released yet**: the tree says `1.0.0-dev` until the
 release candidate. CHANGELOG.md lists what 1.0 does and how it got there.
@@ -87,58 +87,93 @@ wide formats, the software backend's run of the same arguments for
 ## What it costs
 
 **On the CPU,** at binary64, where the port is REBOUND bit for bit, it
-was about 2,000 times slower than REBOUND: 248.7 s against 0.11 s at 512
-bodies, 4.9 s against 4 ms on Kepler (docs/VALIDATION.md entry 37,
-2026-09-14, on amd-arc-box, an Ubuntu 24.04 host). On the outer solar
-system REBOUND did 92,400 steps a second and the port 40.2 at binary64,
-11.3 at binary128 and 3.6 at binary256 (entry 23, 2026-09-10, on the
-project's Windows desktop). That first factor buys only the ability to
-change format. One run a row, MEASURED at older pins; round 3 has since
-made a few-body run 13 to 21 % slower, on the same desktop (entries 43
-and 45). [G4: these rows at the release candidate.] Memory and time:
-"Scope".
+is about 3,000 to 4,000 times slower than REBOUND a step. At the release
+candidate `29df56b`, on the project's Windows desktop, shared, three
+runs a row, medians, MEASURED on 2026-12-10 (docs/VALIDATION.md entry
+60):
+- 512 bodies, 3 steps: 157.3 s against 0.15 s;
+- Kepler, 200 steps: 2.7 s against 0.10 s, most of REBOUND's being its
+  process starting.
+
+Taking that start out, by subtracting a short run from a long one, a
+step costs 4.1 µs against 13.4 ms on Kepler, about 3,300 times, and
+6.5 µs against 24.9 ms on the outer solar system, about 3,800 times.
+Over entry 23's 20,000 steps of the outer solar system, REBOUND did
+79,100 steps a second, and the port 40.2 at binary64, 12.1 at binary128
+and 4.0 at binary256. That first factor buys only the ability to change
+format. A row on this shared desktop moved up to 17 % between two days.
+Entry 37's rows (248.7 s against 0.11 s, 4.9 s against 4 ms) were
+amd-arc-box's, which was not run at the release candidate. Memory and
+time: "Scope".
 
 **On a GPU, `hip:N` gives the same bits, and is not yet the fast
 path**: most library calls are a kernel launch each, and IAS15 makes
-many small ones. On the RX 7600, at `20dad58` on 2026-11-16, one run a
-row, by each run's own wall clock (entry 55); each range spans the
-three formats:
+many small ones. Both GPUs at `29df56b`, MEASURED on 2026-12-10 and 11,
+the median of three runs a row, each range spanning the three formats
+(entry 60). The RTX 5060 Ti's rows are timed by the desktop's clock
+around each run in WSL, the whole process less an empty `wsl.exe` call,
+its software backend on the same desktop's CPU; the RX 7600's by the
+program's own clock on nvidia-box.
 
-| problem, engine | wall time over the software backend's | µs a library call |
-|---|---|---|
-| two-body Kepler, loop engine | 14.4 to 18.0 | 288 to 449 |
-| two-body Kepler, program engine | 5.6 to 7.8 | 333 to 690 |
-| one 64-body ring wave, loop engine | 0.4 to 0.6 | 274 to 430 |
-| one 64-body ring wave, program engine | 0.3 to 0.5 | 281 to 457 |
+| problem, engine | RTX 5060 Ti: wall time over the software backend's | µs a library call | RX 7600: wall time, s | µs a library call |
+|---|---|---|---|---|
+| two-body Kepler, loop engine | 11.6 to 16.8 | 152 to 190 | 32.7 to 159.1 | 295 to 457 |
+| two-body Kepler, program engine | 3.9 to 4.8 | 189 to 276 | 8.2 to 35.7 | 339 to 700 |
+| one 64-body ring wave, loop engine | 0.46 to 0.71 | 179 to 244 | 11.5 to 25.1 | 307 to 447 |
+| one 64-body ring wave, program engine | 0.40 to 0.65 | 212 to 280 | 7.5 to 15.8 | 325 to 487 |
 
-[G4: these rows at the release candidate on both GPUs, with each run's
-count of host and device calls. The RTX 5060 Ti's rows in entries 55 and
-56 were timed inside WSL, whose clock G3 measured 6.0 % short on
-2026-12-04, and are not repeated here.]
+The RX 7600's host CPU was at 88 to 91 °C from the fourth row on, and
+at 1,300 to 2,400 MHz from the second round on (3,500 idle); the third
+run of a row came out -6.7 % to +7.7 % against the first. Its software
+rows were thermally limited, so it has no ratio here (entry 60). It
+took 1.6 to 2.7 times the RTX 5060 Ti's time a run, by each one's
+program clock; how much of that is its hot host is not measured, and it
+is BELIEVED a few per cent, from three rows run cool.
+
+So `hip:N` wins only where a call carries a vector. On the 64-body ring
+wave it takes 0.40 to 0.71 of the software backend's time on the RTX
+5060 Ti, at every format and on both engines, and 0.40 to 0.46 at
+binary256; on two-body Kepler it is 3.9 to 16.8 times slower. A call
+costs 150 to 280 µs on the RTX 5060 Ti and 295 to 700 µs on the RX 7600,
+whatever it computes.
+
+Library calls a run, the trailer's `calls=`, the same in every run on
+both backends; in brackets, those that stay on the host, all
+`cft_class`, counted under gdb on the RX 7600 (the RTX 5060 Ti's split
+is BELIEVED the same: its WSL host has no gdb). Every other call enters
+libcft's GPU backend.
+
+| problem, engine | binary64 | binary128 | binary256 |
+|---|---|---|---|
+| two-body Kepler, loop engine | 111,019 (494) | 251,481 (1,002) | 347,703 (1,350) |
+| two-body Kepler, program engine | 24,039 (494) | 40,230 (1,008) | 51,003 (1,350) |
+| one 64-body ring wave, loop engine | 37,451 (84) | 59,205 (118) | 56,165 (108) |
+| one 64-body ring wave, program engine | 22,956 (86) | 35,018 (120) | 32,429 (108) |
 
 **The wave kernel is the fast path, at binary64.** Round 6's ladder
-(docs/PROGRAM.md) on the RX 7600, ROCm on native Linux: a Saturn ring of
-64-body waves, 7 massive bodies and 57 test particles each, 362 steps
-from a first step of 600 s, one run a row, MEASURED on 2026-12-04. "Whole
-run" is the process by the host's clock (`date`), opening the GPU and
-writing the record included; "kernel" is the program's own timer around
-its stepping launches.
+(docs/PROGRAM.md): a Saturn ring of 64-body waves, 7 massive bodies and
+57 test particles each, 362 steps from a first step of 600 s. At
+`29df56b`, the median of three runs a row, MEASURED on 2026-12-10 and 11
+(entry 60). "Whole run" is the process by the host's clock, opening the
+GPU and writing the record included: `date` around it on nvidia-box for
+the RX 7600, ROCm on native Linux, and the desktop's clock around the
+WSL call, less an empty one, for the RTX 5060 Ti. "Kernel" is the
+program's own timer around its stepping launches, the RTX 5060 Ti's
+rescaled by the WSL clock's measured rate, 0.94201 of the desktop's.
 
-| waves (particles) | whole run | kernel | system-steps a second, by the kernel |
-|---|---|---|---|
-| 527 (30,039) | 4.06 s | 3.39 s | 56,359 |
-| 1,755 (100,035) | 11.54 s | 10.79 s | 58,907 |
+| waves (particles) | RX 7600: whole run | kernel | system-steps a second, by the kernel | RTX 5060 Ti: whole run | kernel | system-steps a second, by the kernel |
+|---|---|---|---|---|---|---|
+| 527 (30,039) | 3.94 s | 3.45 s | 55,000 | 3.67 s | 3.03 s | 63,000 |
+| 1,755 (100,035) | 11.98 s | 10.83 s | 59,000 | 10.41 s | 9.49 s | 67,000 |
 
-The same two rungs on the project's desktop CPU, shared: the host twin
+The RX 7600's kernel ran with its host CPU at 89 to 90 °C. On 2026-12-04,
+the same two rungs on the project's desktop CPU, shared: the host twin
 (`wave --device host`, the hardware's binary64 on one core) ran the
 527-wave rung in 179 s and the 1,755 in 667 s by its own `wall_seconds`
 (181 s and 676 s around the process), about 1,000 system-steps a second.
 The port, in libcft's software binary64, took from 06:50 to 14:44 to
 replay the 527 members on two shared hosts, four to six at a time on the
-desktop, and would take about 130 core-hours for the 1,755. [G4: the
-ladder at the release candidate on both GPUs; the RTX 5060 Ti's rows,
-timed by the host's clock, since its runs inside WSL read a clock about
-6 % short.]
+desktop, and would take about 130 core-hours for the 1,755.
 
 ## Quickstart
 
