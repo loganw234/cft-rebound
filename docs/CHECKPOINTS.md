@@ -145,8 +145,8 @@ limit: "on this platform this library and REBOUND's reader address a
 file only up to 2 GiB - 1 (2147483647 bytes)". On 64-bit Linux and
 macOS a `long` is 8 bytes, so neither the defect nor the refusal is
 expected there: BELIEVED, from the code, and not measured on either (the
-gates' real-limit cases print "n/a" where a `long` is 8 bytes, and macOS
-has not been run).
+gates' real-limit cases print "n/a" where a `long` is 8 bytes, and did
+on macOS, arm64, at `29df56b`: docs/VALIDATION.md entry 60).
 
 **The guard.** Before each step the drop-in adds the automatic
 archive's size, read in 64 bits, to a bound on everything REBOUND can

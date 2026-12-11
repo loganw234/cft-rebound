@@ -524,7 +524,12 @@ CHANGELOG lines the later ones.
   The Darwin branch of the Makefile now passes
   `-Wl,-rpath,@loader_path` where it used to pass `$$ORIGIN`, which is
   the Linux spelling and means nothing to `dyld`; that is a correction
-  made by reading, not by running. [R4: macOS, run once.]
+  made by reading, not by running. At `29df56b` macOS ran `make
+  check-quick` once (docs/VALIDATION.md entry 60), whose check_install
+  installs a stand-in for `build/libcft_ias15.dylib` with `make
+  install-python-lib`; no Python library was built or loaded on a Mac,
+  which needs REBOUND's wheel there, and `make check-python` has not
+  run on macOS.
 - **The equivalence at `epsilon > 0`, and binary256's.** The 13-value
   comparison of `make check-python` and its control is binary64 and
   binary128 at a fixed step; binary256 was run once by hand on Windows

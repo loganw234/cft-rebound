@@ -38,7 +38,7 @@ release candidate. CHANGELOG.md lists what 1.0 does and how it got there.
 | the C drop-in: checkpoints | `make check` | `gate_real` at all three formats; `check_checkpoint`, binary64 only in its quick form | - |
 | the subprocess API | `gate_subprocess` | `gate_subprocess`, whose quick form carries the binary256 long line only | - |
 | Python | `make check-python` and its control: steps, save, load and resume at all three formats | the same two recipes, on the device | - |
-| platforms | Windows (MSYS2 MINGW64) and Linux. [R4: the full suite on Linux, and macOS] | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
+| platforms | Windows (MSYS2 MINGW64): `make check`. Linux: [R4: Linux, the full suite]. macOS (arm64, Apple clang): `make check-quick`, run once | Linux only, WSL included: the build reads `HIP` only off Windows | as `hip:N`; the host twin builds on Windows too |
 | GPUs measured | - | RX 7600 (gfx1102, ROCm), RTX 5060 Ti (sm_120, HIP's NVIDIA layer); other HIP devices are expected to work, untested | the same two |
 
 These gates hold the bits to a reference and fail on any that differs:
@@ -46,10 +46,14 @@ REBOUND's own IAS15 at binary64, the port's own records and runs at the
 wide formats, the software backend's run of the same arguments for
 `hip:N`, and the port for the wave kernel.
 
-- **The CPU:** `make check`, 33 legs, passed at main `4a2474a` on
-  2026-12-08 on the project's Windows desktop. CI runs `make
-  check-quick` and the Python recipes on Linux and Windows for every
-  push, and `make check-light` nightly.
+- **The CPU:** `make check`, 33 legs, passed at the release candidate
+  `29df56b` on the project's Windows desktop, 2026-12-08 22:15 to 12-09
+  01:46, from clean. [R4: Linux - the full `make check` at `29df56b`.]
+  On macOS (arm64, Apple clang 21, GNU make 3.81) `make check-quick`
+  passed at `29df56b` on 2026-12-08, 33 legs, all executed, one run. CI
+  runs `make check-quick` and the Python recipes on Linux and Windows
+  for every push, and `make check-light` nightly; on `29df56b` both
+  jobs passed (docs/VALIDATION.md entry 60).
 - **`hip:N`:** the GPU release gate (docs/CHECKING.md) ran `make HIP=1
   check-gpu` in full, then the seam script, on both GPUs at the release
   candidate `29df56b` on 2026-12-09 and 10, every process held to the
@@ -418,7 +422,14 @@ install-python-lib` copies it into `LIBDIR` (docs/PYTHON.md).
   -lstdc++ -lpthread -ldl -lrt` under HIP's NVIDIA layer (round 6,
   MEASURED on the RX 7600 and the RTX 5060 Ti). In `examples/Makefile`
   set `HIP=1` and the same HIP variables.
-- **macOS:** not run. [R4: macOS, run once.]
+- **macOS** (arm64, Apple clang 21, GNU make 3.81): `check_install`
+  passed there once, in `make check-quick` at `29df56b` on 2026-12-08
+  (docs/VALIDATION.md entry 60): an install into a stage and over one
+  from before 1.0, the installed `--version`s, `examples/dropin.c` built
+  by the printed drop-in line and run, `examples/Makefile` against the
+  install, an uninstall leaving nothing, and a copy of the tree under a
+  path with a space. The printed lines' form there is not given here:
+  take them from your own install.
 - **Over an install from before 1.0,** `make install` and `make
   uninstall` remove the `cft_ias15_state.h` it left (1.0 has no such
   header) and say so; a file of that name that no install wrote is
@@ -546,13 +557,15 @@ libcft's own ABI, 0.18, is pinned by commit, outside the promise.
 ## Checking it yourself
 
 `make check` runs every gate at every format and never skips: 33 legs,
-3 h 42 min on the project's desktop beside other work (at `4a2474a`,
-2026-12-08, one run). `make check-quick` runs them with cheaper
-arguments and skips a leg whose executed inputs are byte for byte those
-of its last pass, saying so. CI runs it from a cold cache for every
-push, CPU only, and fails by name unless every leg ran: 1 h 26 min on
-Windows and 1 h 52 min on Linux at 33 legs (at `4a2474a`, 2026-12-08,
-one run each). `make check-light` scales most step counts to a tenth:
+3 h 31 min from clean, build included, on the project's desktop beside
+other work (at `29df56b`, 2026-12-08, one run). `make check-quick` runs
+them with cheaper arguments and skips a leg whose executed inputs are
+byte for byte those of its last pass, saying so. CI runs it from a cold
+cache for every push, CPU only, and fails by name unless every leg ran:
+its make step 1 h 26 min on Windows and 1 h 52 min on Linux at 33 legs
+(at `29df56b`, 2026-12-08, one run each). On a MacBook (M2 Pro) it took
+1 h 13 min from an empty cache, after the build (at `29df56b`, one
+run). `make check-light` scales most step counts to a tenth:
 1 h 29 min from clean, build included, at 33 legs on the shared desktop
 (at `ee76c14`, 2026-12-08, one run). `make check-python` and its control
 are in no tier, and CI runs them; `make HIP=1 check-gpu` runs on a GPU

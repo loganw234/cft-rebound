@@ -16,8 +16,8 @@ a packager can rely on of an install.
 
 | target | what it means | measured |
 |---|---|---|
-| `make check` | every gate at every format; it **never skips** | 33 legs, 3 h 42 min on the project's Windows desktop beside other work, at `4a2474a` (2026-12-08, one run) |
-| `make check-quick` | the same gates with cheaper arguments, skipping a leg whose inputs are what they were when it last passed | cold on GitHub's runners, its make step 1 h 26 min on Windows and 1 h 52 min on Linux, at 33 legs, at `4a2474a` (run 48047182696, 2026-12-08: one run each, not an average) |
+| `make check` | every gate at every format; it **never skips** | 33 legs, 3 h 31 min from clean, build included, on the project's Windows desktop beside other work, at `29df56b` (2026-12-08, one run). [R4: Linux] |
+| `make check-quick` | the same gates with cheaper arguments, skipping a leg whose inputs are what they were when it last passed | cold on GitHub's runners, its make step 1 h 26 min on Windows and 1 h 52 min on Linux, at 33 legs, at `29df56b` (run 48347871131, 2026-12-08: one run each, not an average); on macOS (an M2 Pro) 1 h 13 min from an empty cache, after the build, at `29df56b` (one run) |
 | `make check-light` | every case, with most step counts scaled to a tenth | 33 legs, 1 h 29 min from clean, build included, on the shared desktop, at `ee76c14` (2026-12-08, one run) |
 
 `make check` is the target whose meaning must not change, so it always
@@ -263,8 +263,12 @@ prints in the build's; an uninstall that leaves nothing; a second
 `make` that has nothing to do; and, in a copy of the tree under a path
 with a space, `make all example`, the tiers' stage and `make
 install-python-lib` working, with the install's printed lines holding
-each directory as one word (CHANGELOG.md's check_install lines). It
-does not hold a macOS install, which has not been run.
+each directory as one word (CHANGELOG.md's check_install lines). On
+macOS it passed once, at `29df56b` in `make check-quick`, with 32 `ok`
+lines: Windows' 39 include 7 verdicts that only Windows has (the
+`lib*.dll` imports and the shell with no msys64), and its made-newer
+step ran both embeddings under GNU make 3.81, "(2 run)"
+(docs/VALIDATION.md entry 60).
 
 `tools/check_headers.py`, in every tier, installs into the build tree,
 compiles every installed header alone and together as C and as C++,
