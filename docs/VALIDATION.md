@@ -9248,9 +9248,14 @@ program prints none of its own.
   and 3.98 by the parent's), against entry 23's 40.2, 11.3 and 3.6.
   Round 3's slowing of a few-body run (entries 43 and 45) does not show
   at binary64 here.
-- A row moved 17 % between two days on this desktop: 512 bodies took
-  189.2 s by the parent's clock in one run on 12-09, under a heavier
-  load, and 157.6 s on 12-10 (189.0 s and 157.3 s by the port's own).
+- Between two days on this desktop, by the parent's clock, one run of
+  each row on 12-09 under a heavier load against 12-10's medians, the
+  port's rows took up to 17 % less on 12-10: 512 bodies 189.2 s against
+  157.6 s (189.0 s and 157.3 s by the port's own), Kepler 3.19 against
+  2.81 s (12 %), the outer solar system 8 % less at binary128 and
+  binary256 and 0.4 % more at binary64. REBOUND's runs of 0.1 to 0.3 s,
+  mostly its process starting, moved up to 22 % (Kepler, 0.133 against
+  0.104 s), and its run of no step spread 41 % across 12-10's three.
 - The window was shared with another project's `du`, unbooked, at about
   9 % of one CPU; the lead ruled no retiming, two runs of a row
   differing by 2 to 6 % (entry 45).

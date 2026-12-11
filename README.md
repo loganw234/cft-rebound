@@ -124,7 +124,8 @@ solar system, about 3,800 times. On the outer solar system REBOUND did
 included, and the port 40.2 at binary64, 12.1 at binary128 and 4.0 at
 binary256 by its own. At binary64 the port's bits are REBOUND's own, so
 its 3,000 to 4,000 times REBOUND's step buys only the ability to change
-format. A row on this shared desktop moved up to 17 % between two days.
+format. On this shared desktop the port's rows took up to 17 % less time
+on 12-10 than in one run each on 12-09.
 Entry 37's rows (248.7 s against 0.11 s, 4.9 s against 4 ms) were
 amd-arc-box's, which was not run at the release candidate. Memory and
 time: "Scope".
