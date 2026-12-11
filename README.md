@@ -156,7 +156,8 @@ at 1,300 to 2,400 MHz from the second round on (3,500 idle); the third
 run of a row came out -6.7 % to +7.7 % against the first. Its software
 rows were thermally limited, so it has no ratio here (entry 60). By
 each one's program clock, the RTX 5060 Ti's rescaled by 1/0.94201 for
-the WSL clock's rate, the RX 7600 took 1.60 to 2.65 times the RTX 5060
+the rate of WSL's monotonic clock, which the program reads, the RX 7600
+took 1.60 to 2.65 times the RTX 5060
 Ti's time a run: 2.00 to 2.65 on Kepler, 1.60 to 1.92 on the ring wave.
 How much of that is its hot host is not measured, and it is BELIEVED a
 few per cent, from three rows run cool.
@@ -192,7 +193,8 @@ GPU and writing the record included: `date` around it on nvidia-box for
 the RX 7600, ROCm on native Linux, and the desktop's clock around the
 WSL call, less an empty one, for the RTX 5060 Ti. "Kernel" is the
 program's own timer around its stepping launches, the RTX 5060 Ti's
-rescaled by the WSL clock's measured rate, 0.94201 of the desktop's.
+rescaled by the measured rate of WSL's monotonic clock, which that
+timer reads: 0.94201 of the desktop's.
 
 | waves (particles) | RX 7600: whole run | kernel | system-steps a second, by the kernel | RTX 5060 Ti: whole run | kernel | system-steps a second, by the kernel |
 |---|---|---|---|---|---|---|

@@ -9089,11 +9089,11 @@ the pins cloned locally from the main checkout's, `make check-pins` rc
 0; `make all` rc 0 in 17 s, its 14 warnings all `-Wunused-result` in
 REBOUND's binarydata.c and simulationarchive.c. Then one `make check`,
 no `-j`, 00:21:41 to 05:14:36 on 2026-12-11 with rc 0: 4 h 53 min by
-the VM's `date`, whose span matched the desktop's stamps around the
-`wsl.exe` call, so no rescale applies (cft-gpu's 0.94201 is another
-VM's). The desktop was shared: a correctness gate, not a
-timing. (Thursday's run, cut by its own limit after 21 legs, is
-superseded.)
+the VM's `date`, its realtime clock, whose span matched the desktop's
+stamps around the `wsl.exe` call. The 0.94201 that rescales G4's
+cft-gpu rows is the VM's monotonic clock, which `date` does not read.
+The desktop was shared: a correctness gate, not a timing. (Thursday's
+run, cut by its own limit after 21 legs, is superseded.)
 
 | | `29df56b`, Linux |
 |---|---|
@@ -9300,9 +9300,10 @@ program prints none of its own.
 from 08:35 to 09:10, its software rows on the desktop's CPU inside WSL.
 Each time is the desktop's clock around the process less an empty
 `wsl.exe` call (0.22 s), opening the GPU included: the program's own
-clock inside WSL runs 0.94201 of the desktop's (G4, over 2,084 s; G3
-found it 6.0 % short on 2026-12-04, so the RTX 5060 Ti's times in
-entries 55 and 56 are on a short clock). The RX 7600's rows on
+clock inside WSL, the VM's CLOCK_MONOTONIC, runs 0.94201 of the
+desktop's, and the VM's realtime clock, which `date` reads, 0.99945 (G4,
+over 2,084 s; G3 found the first 6.0 % short on 2026-12-04, so the RTX
+5060 Ti's times in entries 55 and 56 are on a short clock). The RX 7600's rows on
 2026-12-10 from 22:46 to 23:22, by the trailer's `wall_seconds` on
 nvidia-box, whose clock drifted +5 ppm against the desktop's; its series
 went on, the ladder and the counts under gdb included, to 12-11 00:43.
