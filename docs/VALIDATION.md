@@ -8970,3 +8970,421 @@ at main's code, with the new pin.
   cft-fp256's main at 5ac396d3 later on 2026-11-20, with green CI (READ,
   its lead). Logan kept 96d99d84.
 - **A full suite on Linux** at this pin.
+
+## 60. Round 6's release candidate, `29df56b`: the full suite on Windows and Linux, macOS's check-quick, CI, the GPU release gate on both GPUs, and what the GPU path costs there
+
+**2026-12-08 to 12-11.** Round 6's entry. Each line of the CHANGELOG's
+1.0.0 section landed in a commit before this one, and its own runs are
+in the round's ledger. This entry records the release candidate that
+carries them all, `29df56b92d02701005286ab4ed43b742a60e0398`, run whole
+on every platform and GPU 1.0 names. It has been main since 2026-12-09
+09:20 (the lead, MEASURED), with the pins REBOUND `bdfda4bd` and
+cft-fp256 `96d99d84`, and the version 1.0.0: every suite below printed
+`the version: 1.0.0`, on the GPUs in each check_version log (G2).
+
+The runs used:
+- this desktop, shared: the full `make check` (B0881), and G4's CPU
+  rows and its RTX 5060 Ti rows through WSL cft-gpu, each window
+  booked;
+- Logan's MacBook: macOS 26.6.2 on an M2 Pro (arm64), Apple clang
+  21.0.0 (clang-2100.1.1.101), GNU make 3.81, /usr/bin/python3 3.9.6
+  with mpmath 1.4.1 (B0887; the lead ran it);
+- GitHub's hosted runners: main's CI on `29df56b`, run 48347871131;
+- for G2's gate, the RX 7600 on nvidia-box and the RTX 5060 Ti through
+  WSL cft-gpu (B0930 to B0934);
+- for G4's rows, the RX 7600 again, every booking released (G4's final
+  report, in the round's ledger);
+- [R4: Linux - cft2204, its toolchain and booking, from the lead's
+  reading of the run.]
+
+### The suites on the CPU
+
+**Windows, the full `make check`** (the lead, MEASURED, read leg by
+leg). A worktree detached at `29df56b` with no file changed, mingw64's
+`cc`, the clones at the pins. `make check-pins` passed at 22:15:03 on
+2026-12-08 and `make clean` at 22:15:04; then one `make check`, no
+`-j`, ended at 01:46:36 on 12-09 with rc 0: 3 h 31 min 32 s from clean,
+build included. The desktop was shared: another project's compiles ran
+beside it until 23:12:45.
+
+| | `29df56b` |
+|---|---|
+| legs | 33, in batch 3's (`655702c`) order |
+| lines beginning `  ok ` | 2023: batch 3's 2016, with check_headers at 32 for 25 (R8's M2, the ld64 reader and its self-test) |
+| lines beginning `RESULT` | 24, all PASS |
+| lines beginning FAIL; `make: ***`; Traceback | 0; 0; 0 |
+| check_install's `ok` lines | 39 |
+
+The log's three "skip" words are case text, not gate-cache skips: `make
+check` never skips. The counts were taken again here from the lead's
+log.
+
+**macOS, `make check-quick`** (the lead, MEASURED, on 2026-12-08). A
+fresh clone of the release candidate's bundle at `29df56b`, with the
+pins, by CI's own steps: `check-pins`, `libcft`, `all programs
+wave-host`, each rc 0, and the gate cache empty. Then one `make
+check-quick`, 22:15:49 to 23:28:45, rc 0.
+- `tools/check_tier_log.py`: "33 legs listed, 33 executed, 0 skipped",
+  and PASS with 33 stamps written by this run.
+- 1436 lines beginning `  ok `, 24 lines `RESULT: PASS`, and no line
+  beginning FAIL, no Traceback, no `make: ***` and no gate-cache skip
+  (counted again here from the lead's log).
+- check_headers read ld64's words: its control (d) "undefined:
+  cft_ias15_planted_nowhere". check_install printed 32 `ok` lines;
+  Windows' 39 hold 7 verdicts that only Windows has
+  (tools/check_install.py:115, :629, :646, :684 and :692). Its
+  made-newer step said "(2 run)", and its copy under a path with a space
+  ran `make all example` from clean, rc 0 in 28 s, `roundtrip` naming
+  the stage's own `ias15_cft`: R8's M4, on make 3.81.
+- Every binary64 leg passed in the release candidate's own build:
+  check_dropin, check_equivalence, check_corrector, check_gravity,
+  check_scalar, check_ring, check_bodycount, gate_real_fp64 and
+  gate_subprocess among them. So did the wide formats, check_wave, the
+  seams, check_checkpoint and check_reversal.
+- gate_real's two real-limit cases, files past 2 GiB and the guard at
+  the real limit, printed `n/a` at each format: "a long is 8 bytes".
+
+It took three runs, the first two each leg on its own line. At
+`44694e9` 22 legs passed and 11 failed: nine binary64 legs, on clang's
+FMA contraction (below); check_headers, on ld64's words; and
+check_install, on make 3.81 (R8's M1 to M3, the CHANGELOG's lines). At
+`3f090ee` every leg but check_install passed, and check_install failed
+on make 3.81's whole seconds, one embedding running and not two (M6).
+`29df56b` is the run above.
+
+**`-std=c99` and contraction** (VR8's ruling (b)). Phase 0's "`-std=c99`
+pins `-ffp-contract=off`" (this file, lines 46-47) is GCC's behaviour,
+not the standard's: GCC compiles an ISO C mode without contraction, and
+clang fuses `a*b + c` into one FMA whatever `-std` says. Built with
+Apple clang 21, REBOUND's IAS15 fused what the port does one operation
+at a time, and binary64 differed from it in the last bit: the nine
+binary64 legs above. Since `5111d4d` (M1) every C compile the Makefile
+runs carries `-ffp-contract=off`, REBOUND's sources included, and every
+binary64 leg passes on macOS. So the binary64 claim holds against a
+REBOUND compiled without contraction. REBOUND's own setup.py adds
+`-ffp-contract=off` to a wheel only when `FFP_CONTRACT_OFF` is set, and
+`reb_check_fp_contract()` in its library answers non-zero where a build
+fused (READ at the pin: setup.py:51-53, src/rebound.c:270).
+
+**CI on main at `29df56b`,** run 48347871131 (the lead, MEASURED, both
+job logs read):
+- Windows (windows-2022, MSYS2 MINGW64 gcc, CPython): success, 16:21:01Z
+  to 17:49:48Z; its `make check-quick` step from 16:22:49Z to
+  17:48:38Z, 1 h 26 min (taken here from the log's step stamps).
+- Linux (ubuntu-24.04, its gcc): success, 16:21:01Z to 18:15:49Z; its
+  `make check-quick` step from 16:22:05Z to 18:14:00Z, 1 h 52 min.
+- Each: check-quick 33 legs listed, 33 executed, 0 skipped; no
+  Traceback, `##[error]` or implicit declaration; exactly one `the
+  version: 1.0.0`. `make check-python` passed, and
+  check-python-control "DIFFERS: 9 of 13 values", largest 4.263e-14,
+  the control passing. Every " FAIL" in either log (65 each) is a
+  control's expected one.
+
+**Linux, the full `make check`:** [R4: Linux - the lead's run in
+cft2204 at `29df56b`, started 00:19:47 on 2026-12-11, read leg by leg.]
+
+### The GPU release gate
+
+`hw/gpu/release_gate.sh` (round 6, G2) runs, from the desktop and on
+each GPU, `make HIP=1 check-gpu` in full, with `GPU_LEGS` and `GPU_SKIP`
+cleared, then the seam script, `hw/gpu/p1p2_seam.py`, each in a fresh
+tree built from bundles at the commit. Before the gate it runs a
+control: in the tree, check_record_grammar's expectation of its own
+control (a) is changed, the edit landing exactly once, and `make HIP=1
+check-gpu GPU_LEGS=check_version,check_record_grammar` must FAIL.
+`hw/gpu/gate_summary.py` reads each host's logs into a summary, and the
+two into the gate's verdict. It is what entry 59 did by hand.
+
+**PASS on both GPUs at `29df56b`** (G2, MEASURED; its joint summary
+read by the lead): "The GPU release gate at 29df56b92d02, both hosts:
+PASS".
+
+| | RX 7600 (nvidia-box) | RTX 5060 Ti (WSL cft-gpu) |
+|---|---|---|
+| run | rx-29df56b-1209-1556 | wsl-29df56b-1209-1556 |
+| the tree | HEAD `29df56b` at the build, the lock and the end; 0 files changed | the same |
+| the device line | AMD Radeon RX 7600 (gfx1102), HIP platform amd, tier generic | NVIDIA GeForce RTX 5060 Ti (sm_120), HIP platform nvidia, `CUDA_VISIBLE_DEVICES=1`, tier generic |
+| the probe | routes published: indexed, pair_gather, reduce_seg, scalar; max_scratch 256, max_consts 512 | the same |
+| check_gpu | 89 ok, 0 FAIL, 1554 min 19 s; 20 of 20 legs PASS | 88 ok, 0 FAIL, 789 min 56 s; 20 of 20 legs PASS |
+| check_wave `--device gpu --quick` | 347 ok, 0 FAIL | 347 ok, 0 FAIL |
+| p1p2_seam | 24 ok, 0 FAIL, 167 s | 24 ok, 0 FAIL, 83 s |
+| the control | make rc 2; its one FAIL check_record_grammar's control (a), 13 ok and 1 FAIL | the same |
+| the reader's control | 47 of 47 plants caught by name | the same |
+| by the desktop's clock | 2026-12-09 15:57:08 to 12-10 18:33:14 | 2026-12-09 15:57:08 to 12-10 05:31:52 |
+
+- The RTX 5060 Ti's one ok fewer is control g, which needs strace:
+  "control g NOT RUN: no strace on this host".
+- The seam script's sha256 was
+  `f4e475dd5282914a195a39551c125b9f8a18ce3b70866f4b2507f83b82b073a3` on
+  both hosts, entry 58's, and is that of hw/gpu/p1p2_seam.py at
+  `29df56b` (MEASURED here).
+- **The tier.** Of 31 device lines in each host's logs, 29 say `tier
+  generic`, none `tier fixed`, and 2 are the seam script's own lines,
+  cut before the tier word. hip:N runs the pinned cft-fp256's default
+  tier, generic at `96d99d8`; nothing here sets `CFT_HIP_TIER`, and the
+  fixed tier is not gated. A pin past cft-fp256's G3E makes the default
+  fixed, and the device line then says `tier fixed` (READ, cft-fp256's
+  lead, 2026-12-08).
+- **Every route, forced on, ran in the software backend's bits** on both
+  GPUs at all three formats, `indexed` and `pair_gather` among them: the
+  device publishes all four at this pin. At round 5's pin it published
+  two and refused the others by name (entry 54).
+- **The planted differences** of the legs round 6 added, each landing
+  exactly once and caught by name, on each GPU: check_version 15 of 15,
+  check_record_grammar 6, gate_subprocess 5, gate_real 8 at each
+  format, check_checkpoint 5, check_python 12 and check_dropin_wide256
+  2.
+
+The legs, by check_gpu's own clock:
+
+| leg | RX 7600 | RTX 5060 Ti |
+|---|---|---|
+| check_version | 0m49s | 0m21s |
+| check_records | 32m07s | 15m06s |
+| check_record_grammar | 0m51s | 0m24s |
+| gate_subprocess | 11m08s | 5m12s |
+| check_equivalence | 6m19s | 2m58s |
+| check_program_engine | 12m04s | 5m50s |
+| check_ensemble | 16m20s | 7m46s |
+| check_ring | 5m02s | 2m25s |
+| check_replay | 21m19s | 11m58s |
+| gate_real_fp64 | 62m30s | 29m40s |
+| check_checkpoint | 18m57s | 9m39s |
+| check_python | 50m06s | 21m38s |
+| check_compare_run | 308m59s | 165m44s |
+| check_zonal | 32m09s | 14m45s |
+| check_reversal | 15m24s | 8m33s |
+| gate_real_fp128 | 100m01s | 79m08s |
+| check_dropin_wide256 | 177m16s | 88m08s |
+| check_corrector | 201m19s | 104m02s |
+| check_dropin_light | 150m35s | 78m32s |
+| gate_real_fp256 | 296m37s | 119m22s |
+
+check_wave's line took 30m50s on the RX 7600 and 19m04s on the RTX 5060
+Ti, by each host's clock. The RTX 5060 Ti's gate_real_fp128 ran beside
+another project's load (G2).
+
+**What it holds at binary128 and binary256.** check-gpu runs each leg in
+the form check-quick runs it (check_dropin as check-light does), so at
+the wide formats it holds only what those forms run (READ, each tool's
+quick form at `29df56b`):
+- check_version and check_record_grammar at all three formats;
+- gate_subprocess at binary64, and its long line at binary256 (all
+  three formats, `--long-lines all`, are `make check`'s);
+- gate_real at binary128 and at binary256, each whole;
+- check_python: save, load and resume at all three formats;
+- check_dropin `--wide256`;
+- check_zonal: its selftest and its integrations at all three formats,
+  its engines and forms at binary64 only;
+- check_compare_run: case 1 at binary64, with `--format-diff fp128`;
+- check_reversal: the two-step carry at binary128 and binary256;
+- the routes, forced on, at all three formats.
+
+On a GPU these hold binary64 only: check_records, check_equivalence,
+check_program_engine, check_ensemble, check_ring, check_replay,
+check_corrector, check_checkpoint and check_dropin `--light`. The
+drop-in at binary128 (`--wide`) runs on the CPU only, and the wave
+kernel at binary64 only. Of the tiers' 33 legs, 13 do not run on the
+device at all: constants, check_headers, check_install, check_exports,
+check_refusals, check_dropin_wide, check_door, check_gravity,
+check_scalar, check_archive, check_bodycount, check_seams and
+check_ring_seams.
+
+**A child that opens no device.** gate_real's `--big-child`,
+`--switch-child` and `--switch-rebound` children are listed as opening
+no device, and pass with no device line. libcft prints a line for a
+device it opens and none for the software backend, so in those three
+modes check-gpu cannot tell "opened nothing" from "opened the software
+backend". At this release those children only probe and load archives,
+and never step (tests/gate_real.c, `switch_child_main` and
+`big_child_main`, READ). Every other child with no device line fails.
+
+### What the GPU path costs at the release candidate
+
+G4, MEASURED unless marked: three runs a row, medians, every record
+identical to its software twin's, or to REBOUND's for the CPU rows.
+
+**The CPU, against REBOUND** (this desktop, shared, 2026-12-10 09:10 to
+09:22; binary64):
+- 512 bodies, 3 steps: 157.3 s against 0.15 s. Kepler, 200 steps: 2.7 s
+  against 0.10 s, most of REBOUND's being its process starting.
+- A step, as (long run less short run) over the step difference
+  (Kepler 2,000,000 against 200 steps, the outer solar system 200,000
+  against 20,000): Kepler 4.1 µs against 13.4 ms, about 3,300 times; the
+  outer solar system 6.5 µs against 24.9 ms, about 3,800 times. At 512
+  bodies the ratio, about 4,500, is BELIEVED high: `energy_all()` is
+  half the port's binary64 row there (CLAUDE.md, READ), and REBOUND's
+  step carries no such sum.
+- The outer solar system over entry 23's 20,000 steps: REBOUND 79,100
+  steps a second; the port 40.18 at binary64, 12.08 at binary128 and
+  3.99 at binary256, against entry 23's 40.2, 11.3 and 3.6. Round 3's
+  slowing of a few-body run (entries 43 and 45) does not show at
+  binary64 here.
+- A row moved up to 17 % between two days on this desktop: 512 bodies
+  took 189.0 s on 12-09, under a heavier load, and 157.3 s on 12-10.
+- The window was shared with another project's `du`, unbooked, at about
+  9 % of one CPU; the lead ruled no retiming, two runs of a row
+  differing by 2 to 6 % (entry 45).
+- Entry 37's rows (248.7 s against 0.11 s, 4.9 s against 4 ms) were
+  amd-arc-box's, which was not run at the release candidate.
+
+**`hip:N` against the software backend.** The RTX 5060 Ti on 2026-12-10
+from 08:35 to 09:10, its software rows on the desktop's CPU inside WSL.
+Each time is the desktop's clock around the process less an empty
+`wsl.exe` call (0.22 s), opening the GPU included: the program's own
+clock inside WSL runs 0.94201 of the desktop's (G4, over 2,084 s; G3
+found it 6.0 % short on 2026-12-04, so the RTX 5060 Ti's times in
+entries 55 and 56 are on a short clock). The RX 7600 from 2026-12-10
+22:46 to 12-11 00:43, by the trailer's `wall_seconds` on nvidia-box,
+whose clock drifted +5 ppm against the desktop's.
+
+| row (fp64 / fp128 / fp256) | RTX 5060 Ti hip:0, s | over software | µs a call | RX 7600 hip:0, s | µs a call |
+|---|---|---|---|---|---|
+| Kepler, loop | 16.90 / 41.74 / 66.20 | 16.8 / 14.3 / 11.6 | 152 / 166 / 190 | 32.71 / 88.90 / 159.07 | 295 / 354 / 457 |
+| Kepler, program | 4.54 / 8.95 / 14.06 | 4.8 / 3.9 / 4.1 | 189 / 222 / 276 | 8.15 / 19.44 / 35.72 | 339 / 483 / 700 |
+| ring wave, loop | 6.69 / 11.59 / 13.71 | 0.71 / 0.56 / 0.46 | 179 / 196 / 244 | 11.48 / 19.46 / 25.08 | 307 / 329 / 447 |
+| ring wave, program | 4.88 / 8.12 / 9.09 | 0.65 / 0.48 / 0.40 | 212 / 232 / 280 | 7.45 / 12.45 / 15.79 | 325 / 356 / 487 |
+
+- µs a call is the time over the trailer's `calls=`. By the program's
+  own clock, the RTX 5060 Ti's scaled by 1/0.942, Kepler is 147 to 264
+  µs a call and 3.5 to 15.8 times software, and the ring wave 166 to 263
+  µs and 0.37 to 0.66 times.
+- The RTX 5060 Ti's program clock spread 0.8 to 8.4 % across a row's
+  runs. The RX 7600's third run against its first was -6.7 % to +7.7 %,
+  and ring wave fp64 loop spread 11.8 % across its three.
+- The RX 7600 took 1.6 to 2.7 times the RTX 5060 Ti's time a run, by
+  each one's program clock: Kepler 2.0 to 2.7, the ring wave 1.6 to 1.9.
+
+**Library calls a run** (the trailer's `calls=`, the same in every run,
+on both backends and every host), and in brackets the calls that stay
+on the host, all `cft_class`, counted under gdb on the RX 7600 at
+`96d99d8`; each row's count under gdb equalled its `calls=`, and its
+record under gdb was the same as without:
+
+| row | binary64 | binary128 | binary256 |
+|---|---|---|---|
+| Kepler, loop | 111,019 (494) | 251,481 (1,002) | 347,703 (1,350) |
+| Kepler, program | 24,039 (494) | 40,230 (1,008) | 51,003 (1,350) |
+| ring wave, loop | 37,451 (84) | 59,205 (118) | 56,165 (108) |
+| ring wave, program | 22,956 (86) | 35,018 (120) | 32,429 (108) |
+
+Every other counted call entered a `cfth_` function of libcft's GPU
+backend. The RTX 5060 Ti's split is BELIEVED the same, from the same
+library and arguments: WSL cft-gpu has no gdb.
+
+**Kernel launches, on kepler with a rejected attempt** (where.py's part
+A arguments: 4 steps, 1 rejected; the RX 7600, `launch-1211-005950`,
+2026-12-11 00:59 to 01:04):
+- Every backend entry made exactly one `hipLaunchKernel`: `aug_impl`
+  launched k_aug, `cfth_program_run` k_seq, and `run_impl` k_run;
+  19,356, 25,109 and 20,944 launches in all at the three formats.
+- Step attempts, `cfth_augmented` entries and k_aug launches were 5, 5
+  and 5 at binary64; 4, 4 and 4 at binary128; 3, 3 and 3 at binary256.
+  The clock's augmented sum runs on the device, once a step attempt. At
+  round 5's pin it ran on the host (entry 55).
+- At binary64, 19,434 counted calls: `cft_run` 15,088, `cft_div` 3,105,
+  `cft_program_run_ex` 916, `cft_sqrt` 241, `cft_augmented_add` 5 and
+  `cft_class` 79. 19,355 reach the device and 79 stay on the host; the
+  night's split run gave the same 19,355 and 79. Entry 55's 84 on the
+  host were these 79 and the 5 augmented sums.
+- One call more reaches the device outside `calls=`: `cft_scaleb`, at
+  setup, through `cfth_run` to k_run, once. src/ias15_cft.c:999 calls it
+  directly, not through `note()` (:515-516), which counts. Hence 19,356
+  launches against 19,355 counted calls on the device.
+- In the other rows the launches were not counted: one a backend entry
+  is READ from backend_hip.cpp, where each entry launches unless it has
+  no work.
+
+**The host's share.** On the RX 7600, costs.py's "gpu cpu/wall" was 1.53
+to 1.92 in every hip:0 row: the HIP runtime's threads keep 1.5 to 1.9
+CPUs busy while it waits. On the RTX 5060 Ti the trailers put 98.3 to
+100.0 % of each run inside library calls and 0.0 to 1.7 % in the port's
+own code, with cpu/wall 1.00 to 1.08. Neither splits host from device
+time inside a call.
+
+**nvidia-box's CPU ran hot.** Point samples before and after each row
+(x86_pkg_temp, and the median of four cores' MHz): round 1's rows 1 to
+3, 66 to 76 °C at 3,500 MHz, 76 to 79 °C at 3,200 and 77 to 88 °C at
+2,900 to 2,800; round 1's rows 4 to 12, 88 to 91 °C at 1,800 to 3,200
+MHz; rounds 2 and 3, 89 to 91 °C at 1,300 to 2,400 MHz; idle after the
+series, 72 °C at 3,500. The GPU's edge stayed at 39 to 67 °C. The
+governor was powersave, scaling_max_freq 3.5 GHz, with thermald
+`--adaptive`, and nothing was changed. The throttle counters, read once
+at 00:47:26 and counting since boot 30 days before:
+package_throttle_count 72,316 to 84,455, package_throttle_total_time_ms
+839,208 to 869,931, core_throttle_count 3,341 to 43,493.
+- Three cool round-1 hip:0 rows against their hot repeats: Kepler fp64
+  loop 31.78 s at 3,500 MHz against 32.71 and 32.87 s (+2.9 and
+  +3.4 %); Kepler fp64 program 8.06 s at 3,200 MHz against 8.15 and
+  8.17 s (+1.1 and +1.4 %); Kepler fp128 loop 86.45 s at 2,800 to 2,900
+  MHz against 88.90 and 89.25 s (+2.8 and +3.2 %). So the host's clock
+  is BELIEVED a few per cent of a hip:0 row, not the factor between the
+  two GPUs (MEASURED for those three rows). The software runs paired
+  with the first two rose 97 to 103 % over the same change.
+- **nvidia-box's software rows are thermally limited,** every third run
+  more than 8 % over its first, so none of them gives a ratio in the
+  README. Seconds by `wall_seconds`, runs 1 / 2 / 3, and run 3 against
+  run 1:
+
+| row | binary64 | binary128 | binary256 |
+|---|---|---|---|
+| Kepler, loop | 1.16 / 2.35 / 2.36, +103 % | 4.14 / 5.66 / 5.99, +45 % | 8.87 / 10.59 / 12.76, +44 % |
+| Kepler, program | 0.86 / 1.56 / 1.69, +97 % | 2.72 / 3.72 / 4.59, +69 % | 4.34 / 4.94 / 5.64, +30 % |
+| ring wave, loop | 16.88 / 23.51 / 21.23, +26 % | 42.81 / 48.27 / 47.71, +11 % | 61.64 / 70.41 / 74.00, +20 % |
+| ring wave, program | 16.54 / 17.72 / 18.06, +9 % | 31.91 / 36.48 / 41.83, +31 % | 48.14 / 57.21 / 58.82, +22 % |
+
+**The wave kernel's ladder** (docs/PROGRAM.md, "The ladder"), its two
+rungs at the release candidate:
+
+| waves (particles) | RX 7600: whole run / kernel | system-steps a second | RTX 5060 Ti: whole run / kernel | system-steps a second |
+|---|---|---|---|---|
+| 527 (30,039) | 3.94 / 3.45 s | 55,000 | 3.67 / 3.03 s | 63,000 |
+| 1,755 (100,035) | 11.98 / 10.83 s | 59,000 | 10.41 / 9.49 s | 67,000 |
+
+- The RX 7600's: `date` around the process, and the kernel's
+  CLOCK_MONOTONIC, by nvidia-box's clock with no rescale, the host CPU
+  at 89 to 90 °C. Whole run 3.936, 3.940 and 3.926 s, and 12.038,
+  11.823 and 11.977 s; kernel 3.462, 3.429 and 3.449 s, and 10.827,
+  10.819 and 10.833 s.
+- The RTX 5060 Ti's: the desktop's clock around the `wsl.exe` call less
+  an empty one, and the kernel's clock rescaled by 0.94201; raw, it read
+  2.854 and 8.936 s.
+- A ring problem written at `29df56b` differs from one `make_ring.py`
+  wrote on 2026-12-04 in exactly two comment lines (the CHANGELOG), so
+  its sha256 differs too: the 527-wave rung's was `741bb0c0...` then
+  and is `02af7050...` now. Its bodies are the same, and so are the
+  records (R5, MEASURED on 2026-12-08: four ring problems run 3 steps at
+  binary64 before and after the change, every record and `--run-key`
+  the same, timing keys set aside). Compare bodies or records, not the
+  file's hash.
+
+**hw/gpu/where.py at the release candidate** exited 1, as a limit of
+where.py and not a failure of the release candidate: its expectations
+are round 5's pin's, `eae74e3`. Part A said "HELD, on the host" of the
+augmented sum, since it does not watch `cfth_augmented`; part C said NOT
+HELD, since the RX 7600 publishes all four route bits and `auto` takes
+none (`by=opt_in`); parts B and D HELD. Its fix is after 1.0.
+
+### Also in these records
+
+- The README's support table, "What it costs" and platforms;
+  docs/CHECKING.md's GPU section and tiers; docs/RING.md's check-gpu
+  section, now at this pin; docs/PROGRAM.md's ladder; and the release
+  notes, docs/RELEASE-1.0.md.
+- The CHANGELOG's 1.0.0 lines name this entry.
+
+### What this does not establish
+
+- **Python on a Mac.** `make check-python` there needs REBOUND's wheel
+  from pip, a download not made for 1.0. check_install installed a
+  stand-in for the Python library on macOS; none was built or loaded.
+- **The RTX 5060 Ti's host and device split.** WSL cft-gpu has no gdb,
+  so it is BELIEVED the RX 7600's.
+- **Kernel launches outside kepler with a rejected attempt,** on any
+  row: one a backend entry is READ there, not counted.
+- **amd-arc-box** was not run at the release candidate, so entry 37's
+  CPU rows there are not repeated.
+- **The fixed tier.** No run here set `CFT_HIP_TIER`.
+- **How much of the RX 7600's 1.6 to 2.7 times is its hot host,**
+  beyond the three cool rows.
+- **The card.** No XRT build was made; the card is not in 1.0.
