@@ -9,7 +9,9 @@ documents in docs/ do. docs/VALIDATION.md, the record of every run, stays
 in docs/.
 
 These files were moved here for 1.0, in round 6, unchanged but for
-README-before-1.0.md, a copy of the old README with a note at its head.
+README-before-1.0.md, a copy of the old README with a note at its head;
+ROUND6.md, which the round kept untracked at the root, was committed
+here unchanged at its end.
 Being unchanged, their own relative links still resolve from where each
 file was, so from here a link to another file of the repository, such
 as ROUND3.md's to `src/ias15_cft.c`, leads nowhere: read it from the
@@ -29,6 +31,7 @@ method as this project worked it.
 | [ROUND3.md](ROUND3.md) | ROUND3.md | Round 3's plan and outcome (2026-10-31 to 11-06): up to date with libcft as built for this port, and its four opt-in routes |
 | [ROUND4.md](ROUND4.md) | ROUND4.md | Round 4's plan and outcome (2026-11-11 to 11-12): the Saturn ring's CPU half |
 | [ROUND5.md](ROUND5.md) | ROUND5.md | Round 5's plan and outcome (2026-11-16 to 11-20): this tree on a GPU through `hip:N`, and the wave kernel |
+| [ROUND6.md](ROUND6.md) | ROUND6.md (untracked there; committed here at 1.0) | Round 6's plan and outcome (2026-12-01 to 12-11): v1.0, the first release, with the GPU path in it |
 | [PARCEL-ROUNDS.md](PARCEL-ROUNDS.md) | docs/PARCEL-ROUNDS.md | The parcel-round method as this project worked it; the standalone ParcelRound repository holds the canonical copy |
 | [HARDWARE.md](HARDWARE.md) | docs/HARDWARE.md | IAS15 as a resident workload on the FP256 card: the design, its projections, and what the card measured. The card is not in 1.0 |
 | [BITSTREAM.md](BITSTREAM.md) | docs/BITSTREAM.md | The f128 card image, with binary256 left out: how it was built, how it refuses, what it measured |
@@ -39,5 +42,6 @@ method as this project worked it.
 Part of this history, and kept where they are:
 - **ROADMAP.md**, at the root: round 1's plan, "The work, in four
   parcels", and what each round found since. It is the integrator's file.
-- **archive/round2-ledger.zip to round5-ledger.zip**: each round's ledger.
+- **archive/round2-ledger.zip to round6-ledger.zip**: each round's ledger.
   docs/VALIDATION.md cites them at those paths, so they did not move.
+  ROUND6.md's `.ledger/` is round6-ledger/ in the last.
