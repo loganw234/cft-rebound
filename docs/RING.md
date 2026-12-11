@@ -322,14 +322,27 @@ name (docs/CHECKING.md).
   particle never compared, its own body skipped, a member's or a
   particle's counters never compared), each FAIL it.
 
-**What runs where, measured at the pin** (entry 55):
-- the clock's augmented sum on the host, at every step attempt;
-- the divides and square roots by the program route, their rounding on
-  the host;
+**What runs where,** measured on the RX 7600 at round 5's pin (entry 55)
+and at 1.0's (entry 60), the second under gdb on kepler with a rejected
+attempt:
+- the clock's augmented sum on the device, at every step attempt: one
+  `cft_augmented_add`, one `cfth_augmented` entry and one k_aug launch
+  an attempt, 5, 4 and 3 of each for 5, 4 and 3 attempts at the three
+  formats (entry 60). At round 5's pin it ran on the host (entry 54,
+  entry 55);
+- the divides and square roots by the program route, each a k_seq
+  launch at 1.0's pin, their rounding on the host (entry 55);
 - no reduction on the device by default, the corrector's maxima being
-  the host's;
+  the host's (entry 55);
 - every program within the device's 256 scratch slots and 512
-  constants, the widest with no margin.
+  constants, the widest with no margin (entry 55).
+
+`hw/gpu/where.py`, which measured entry 55's list, still holds round 5's
+pin's expectations. At 1.0's it exits 1: its part A reports the
+augmented sum on the host, since it does not watch `cfth_augmented`, and
+its part C prints NOT HELD, since the device now publishes all four
+routes and `auto` takes none (`by=opt_in`). That is a limit of where.py,
+not a failure of the release, and its fix is after 1.0 (entry 60).
 
 **What it does not hold.**
 - **That every operation ran on the GPU.** The device line proves the
@@ -532,9 +545,11 @@ beside every number.
 - ~~**The exact-time pair from `vaugadd`,** and G1B refusing AUGADD on
   hip:N, so a run on `hip:0` as it is would very likely meet it.~~
   MEASURED false in round 5 (VALIDATION entry 54). `vaugadd` is the API
-  call `cft_augmented_add`, which runs on the host on every device, and
-  every `hip:0` run carries its exact-time pair. AUGADD is refused only
-  inside a program, and none of this port's programs uses it.
+  call `cft_augmented_add`, which ran on the host at round 5's pin and
+  at 1.0's runs on the device, once a step attempt (MEASURED on the RX
+  7600, entry 60, beside entry 54), and every `hip:0` run carries its
+  exact-time pair. AUGADD was refused only inside a program, and none of
+  this port's programs uses it.
 - **About 3% more steps from Pan's cap,** computed from a uniform radius.
 - **Why the two forms' steps differ** at 1.7e-11: PRS23 builds the step
   from the high b coefficients, which amplify round-off (P2).

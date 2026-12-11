@@ -81,8 +81,8 @@ wide formats, the software backend's run of the same arguments for
   1,755 the other GPU's and the host twin's (2026-12-04; docs/PROGRAM.md,
   "The ladder").
 - **"On the GPU"** means every process opened the GPU, not that every
-  operation ran there: on the RX 7600, 84 of 19,434 counted calls of a
-  binary64 Kepler run ran on the host, by design (entry 55).
+  operation ran there: on the RX 7600, 79 of 19,434 counted calls of a
+  binary64 Kepler run ran on the host, by design (entry 60).
 
 ## What it costs
 
