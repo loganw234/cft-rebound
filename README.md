@@ -648,6 +648,8 @@ checks before it links.
 ## Documents
 
 - CHANGELOG.md: what 1.0 does, and every change before it.
+- docs/RELEASE-1.0.md: 1.0's release notes, what to know before taking
+  it up.
 - docs/CHECKPOINTS.md: saving and resuming, and what each load trusts.
 - docs/PYTHON.md: Python, the loader and the Windows rule.
 - docs/PROGRAM.md: `ias15_cft`, `ias15_ref` and `wave`; problem files,
