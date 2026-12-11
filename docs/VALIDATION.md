@@ -9241,7 +9241,8 @@ program prints none of its own.
   157.343 s) the ratio, about 4,400, is BELIEVED high: `energy_all()` is
   half the port's binary64 row there (CLAUDE.md, READ), and REBOUND's
   step carries no such sum.
-- The outer solar system at entry 23's step: REBOUND 79,100 steps a
+- The outer solar system as entry 23 ran it, N = 6 at a fixed dt of 40
+  (`--dt 40 --epsilon 0`): REBOUND 79,100 steps a
   second over 20,000 steps by the parent's clock, its process start
   included; the port by its own clock 40.18 at binary64 over 400 steps,
   12.08 at binary128 over 200 and 3.99 at binary256 over 100 (39.7, 12.0
