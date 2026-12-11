@@ -6,9 +6,12 @@
 cft-rebound's changes, newest first. The version follows semantic
 versioning and is written once, in `include/cft_rebound_version.h`.
 
-Every line names the commit that landed it on main and the
-docs/VALIDATION.md entry that records what ran, or "no entry" where none
-does. Each was derived from `git log` and VALIDATION.md. A line marked
+Every line names the commit that landed it on main and a
+docs/VALIDATION.md entry, or "no entry" where none does. Before 1.0.0
+that entry records what the line's change ran. A 1.0.0 line names entry
+60, which records the release candidate that carries every 1.0.0 line,
+run whole; the line's own runs are in round 6's ledger. Each was
+derived from `git log` and VALIDATION.md. A line marked
 **User-facing:** changes something a user meets: the program, the C
 drop-in, the subprocess API (`cft_rebound.h`), the Python module, the
 record or the archive, `make install`, or a refusal. The other lines are
