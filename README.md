@@ -264,20 +264,35 @@ on 2026-12-04 at main `4f53e4d`, and every block but Python's again on
 
 ### Building
 
-On Linux, with git, gcc, GNU make 3.81 or later and a Python that has
-mpmath:
+On Linux, with git, gcc and g++, GNU make 3.81 or later and a Python
+that has mpmath (on Debian and Ubuntu, `gcc` alone brings no g++:
+install `g++`, or `build-essential`, which has both):
 
     make third-party        # clone the pinned upstreams; refuses any other commit
     make libcft             # libcft, from the pinned cft-fp256
     make all programs       # ias15_cft, ias15_ref, both libraries, the sequencer programs
 
+The C++ compiler builds `wave`'s host twin, which `make install` and
+every check tier build. The Makefile leaves `CXX` at make's own default:
+`g++` in GNU make, on Linux and in MSYS2 (MSYS2's make 4.4.1 prints `CXX
+= g++`, MEASURED), and `c++` in Apple's make 3.81 (the Mac's log
+compiles `wave_host` with `c++`, MEASURED).
+
 `make third-party` downloads, so it was not run here; CI runs these lines
-on Linux and Windows for every push. On macOS (arm64, Apple clang 21,
-GNU make 3.81), `make libcft` and `make all programs wave-host` built
-the release candidate in a fresh clone given the pins, each rc 0,
-before its `make check-quick` (MEASURED on 2026-12-08, docs/VALIDATION.md
-entry 60). On Windows, with MSYS2's MINGW64 toolchain from Git Bash, and
-the same variables for every `make` below:
+on Linux and Windows for every push.
+
+On macOS, the same lines, with Apple's Command Line Tools: clang, its
+`c++`, and the GNU make 3.81 they ship. `PYTHON` defaults to `python3`,
+and the Mac's own `/usr/bin/python3` with mpmath served. At `29df56b`, on
+arm64 with Apple clang 21, `make libcft` and `make all programs
+wave-host` built in a fresh clone given the pins, each rc 0, and `make
+check-quick` passed, run once (MEASURED on 2026-12-08, docs/VALIDATION.md
+entry 60). `make check-python` there also needs REBOUND's wheel, `pip
+install rebound==5.1.1`, and was not run on a Mac: Python on macOS is
+not measured in 1.0 (entry 60, "What this does not establish").
+
+On Windows, with MSYS2's MINGW64 toolchain from Git Bash (its gcc
+package carries g++), and the same variables for every `make` below:
 
     export PATH="/c/msys64/mingw64/bin:$PATH"     # the 64-bit toolchain, first
     make OS=Windows_NT TMP=C:/Users/you/AppData/Local/Temp TEMP=C:/Users/you/AppData/Local/Temp \
@@ -391,8 +406,14 @@ example.
 
 ### Python
 
-Build the library against the REBOUND wheel your interpreter has
-(`pip install rebound`; 5.1.1 is the one tested), and check it:
+Build the library against the REBOUND wheel your interpreter has, the
+version tested:
+
+    pip install rebound==5.1.1
+
+`make python-lib` runs `check-rebound-match` before it links, which
+refuses a wheel whose `rebound.h` is not the pinned REBOUND's, line
+endings aside, and names both files. Then check it:
 
     make python-lib         # build/libcft_ias15.so (.dylib on macOS, .dll on Windows)
     make check-python       # REBOUND's own ias15 against it, 13 values bit for bit

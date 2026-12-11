@@ -123,8 +123,11 @@ is a different rule rather than the same one with a flag.
 
 ## What a user installs, in what order
 
-1. `pip install rebound`. The wheel puts **both** halves you need side
-   by side in site-packages: `librebound.<abi>.so` (or `.pyd`), which is
+1. `pip install rebound==5.1.1`, the version tested:
+   `check-rebound-match`, which runs before the shared library links,
+   refuses a wheel whose `rebound.h` is not the pinned REBOUND's ("One
+   guard", below). The wheel puts **both** halves you need side by side
+   in site-packages: `librebound.<abi>.so` (or `.pyd`), which is
    `rebound.__libpath__`, and a `src/` directory with all of REBOUND's
    headers, which is `cft_rebound.include_dir()`. No REBOUND source
    checkout is needed.
