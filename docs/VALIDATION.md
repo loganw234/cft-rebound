@@ -9223,23 +9223,34 @@ G4, MEASURED unless marked: three runs a row, medians, every record
 identical to its software twin's, or to REBOUND's for the CPU rows.
 
 **The CPU, against REBOUND** (this desktop, shared, 2026-12-10 09:10 to
-09:22; binary64):
-- 512 bodies, 3 steps: 157.3 s against 0.15 s. Kepler, 200 steps: 2.7 s
-  against 0.10 s, most of REBOUND's being its process starting.
-- A step, as (long run less short run) over the step difference
-  (Kepler 2,000,000 against 200 steps, the outer solar system 200,000
-  against 20,000): Kepler 4.1 µs against 13.4 ms, about 3,300 times; the
-  outer solar system 6.5 µs against 24.9 ms, about 3,800 times. At 512
-  bodies the ratio, about 4,500, is BELIEVED high: `energy_all()` is
+09:22; binary64). Two clocks, each named beside its figure: the
+parent's around each process, and the port's own `wall_seconds`, which
+starts after its process has (CLAUDE.md, "three clocks"). REBOUND's
+program prints none of its own.
+- By the parent's clock for both: 512 bodies, 3 steps, 157.6 s against
+  0.15 s; Kepler, 200 steps, 2.81 s against 0.10 s, most of REBOUND's
+  being its process starting: REBOUND with no step took 0.111 s. The
+  port's own clock read 157.3 s and 2.67 s.
+- A step, REBOUND's by the parent's clock as a long run less its run of
+  no step, over the long run's steps (Kepler 2,000,000 steps in 8.299
+  s, the outer solar system 200,000 in 1.420 s), and the port's by its
+  own clock over its steps (Kepler 200 in 2.670 s, the outer solar
+  system 400 in 9.955 s): Kepler 4.1 µs against 13.4 ms, about 3,300
+  times; the outer solar system 6.5 µs against 24.9 ms, about 3,800
+  times. At 512 bodies (REBOUND 30 steps in 0.466 s, the port 3 in
+  157.343 s) the ratio, about 4,400, is BELIEVED high: `energy_all()` is
   half the port's binary64 row there (CLAUDE.md, READ), and REBOUND's
   step carries no such sum.
-- The outer solar system over entry 23's 20,000 steps: REBOUND 79,100
-  steps a second; the port 40.18 at binary64, 12.08 at binary128 and
-  3.99 at binary256, against entry 23's 40.2, 11.3 and 3.6. Round 3's
-  slowing of a few-body run (entries 43 and 45) does not show at
-  binary64 here.
-- A row moved up to 17 % between two days on this desktop: 512 bodies
-  took 189.0 s on 12-09, under a heavier load, and 157.3 s on 12-10.
+- The outer solar system at entry 23's step: REBOUND 79,100 steps a
+  second over 20,000 steps by the parent's clock, its process start
+  included; the port by its own clock 40.18 at binary64 over 400 steps,
+  12.08 at binary128 over 200 and 3.99 at binary256 over 100 (39.7, 12.0
+  and 3.98 by the parent's), against entry 23's 40.2, 11.3 and 3.6.
+  Round 3's slowing of a few-body run (entries 43 and 45) does not show
+  at binary64 here.
+- A row moved 17 % between two days on this desktop: 512 bodies took
+  189.2 s by the parent's clock in one run on 12-09, under a heavier
+  load, and 157.6 s on 12-10 (189.0 s and 157.3 s by the port's own).
 - The window was shared with another project's `du`, unbooked, at about
   9 % of one CPU; the lead ruled no retiming, two runs of a row
   differing by 2 to 6 % (entry 45).

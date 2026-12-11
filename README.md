@@ -110,17 +110,19 @@ wide formats, the software backend's run of the same arguments for
 is about 3,000 to 4,000 times slower than REBOUND a step. At the release
 candidate `29df56b`, on the project's Windows desktop, shared, three
 runs a row, medians, MEASURED on 2026-12-10 (docs/VALIDATION.md entry
-60):
-- 512 bodies, 3 steps: 157.3 s against 0.15 s;
-- Kepler, 200 steps: 2.7 s against 0.10 s, most of REBOUND's being its
+60). Each process by the parent's clock around it:
+- 512 bodies, 3 steps: 157.6 s against 0.15 s;
+- Kepler, 200 steps: 2.81 s against 0.10 s, most of REBOUND's being its
   process starting.
 
-Taking that start out, by subtracting a short run from a long one, a
-step costs 4.1 µs against 13.4 ms on Kepler, about 3,300 times, and
-6.5 µs against 24.9 ms on the outer solar system, about 3,800 times.
-Over entry 23's 20,000 steps of the outer solar system, REBOUND did
-79,100 steps a second, and the port 40.2 at binary64, 12.1 at binary128
-and 4.0 at binary256. That first factor buys only the ability to change
+A step, with REBOUND's process start taken out (its run of no step
+subtracted from a long run, by the parent's clock) and the port's by
+its own clock, which starts after its process has: 4.1 µs against 13.4
+ms on Kepler, about 3,300 times, and 6.5 µs against 24.9 ms on the outer
+solar system, about 3,800 times. On the outer solar system REBOUND did
+79,100 steps a second by the parent's clock, its process start
+included, and the port 40.2 at binary64, 12.1 at binary128 and 4.0 at
+binary256 by its own. That first factor buys only the ability to change
 format. A row on this shared desktop moved up to 17 % between two days.
 Entry 37's rows (248.7 s against 0.11 s, 4.9 s against 4 ms) were
 amd-arc-box's, which was not run at the release candidate. Memory and
