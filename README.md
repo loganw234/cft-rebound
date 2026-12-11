@@ -72,9 +72,11 @@ wide formats, the software backend's run of the same arguments for
   `gate_real` at each; `gate_subprocess`'s binary256 long line;
   `check_dropin --wide256`; `check_zonal`'s integrations;
   `check_reversal`'s two-step carry; `check_compare_run`'s binary128
-  difference; and the routes. Its other legs are binary64 on the device,
-  the drop-in at binary128 is held on the CPU only, and 13 of the tiers'
-  33 legs do not run on a GPU (entry 60).
+  difference; and the routes. Its other legs are binary64 on the device.
+  `check_dropin --wide`, the drop-in's binary128 cases, runs on the CPU
+  only; the drop-in still steps at binary128 on the device, in
+  `gate_real`, `check_version` and `check_python`. 13 of the tiers' 33
+  legs do not run on a GPU (entry 60).
 - **The tier, and three children.** `hip:N` runs the pinned
   cft-fp256's default tier, generic at `96d99d8`: every device line of
   the gate that prints a tier says `tier generic`, none `tier fixed`,

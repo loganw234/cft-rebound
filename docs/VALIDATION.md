@@ -9187,9 +9187,20 @@ quick form at `29df56b`):
 
 On a GPU these hold binary64 only: check_records, check_equivalence,
 check_program_engine, check_ensemble, check_ring, check_replay,
-check_corrector, check_checkpoint and check_dropin `--light`. The
-drop-in at binary128 (`--wide`) runs on the CPU only, and the wave
-kernel at binary64 only. Of the tiers' 33 legs, 13 do not run on the
+check_corrector, check_checkpoint and check_dropin `--light`.
+`check_dropin --wide`, the drop-in's binary128 cases, runs on the CPU
+only. The drop-in itself steps at binary128 on the device: in
+gate_real_fp128, in check_version's `version_probe` at fp128, and in
+check_python's library, its checkpoints at fp128 and its control's
+252-step binary128 run (READ: tests/gate_real.c's one format a process,
+tools/check_version.py's identity loop, the Makefile's
+check-python-control). check-gpu's own lines, the same on both GPUs
+(G2's logs): gate_real_fp128 "1 of 1 process(es) on the device";
+check_version "6 of 8 process(es) on the device (ias15_cft 4,
+version_probe 4)", the other two opening none by their own arguments,
+and among its plants caught "fp128: version_probe its --archive";
+check_python "8 Python process(es): 5 on the device". The wave kernel is
+binary64 only. Of the tiers' 33 legs, 13 do not run on the
 device at all: constants, check_headers, check_install, check_exports,
 check_refusals, check_dropin_wide, check_door, check_gravity,
 check_scalar, check_archive, check_bodycount, check_seams and
