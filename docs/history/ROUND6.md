@@ -3,7 +3,15 @@
 
 # Round 6: v1.0 - the first release, with the GPU path in it
 
-> **Where the round stands (2026-12-11 07:47, Friday):** part 3 closed
+> **Tagged (2026-12-11 09:59, Friday):** `v1.0.0`, annotated, on `2c835ef`,
+> at Logan's word: "Readme and figures approved, good work, clear to tag
+> when CI goes green". CI on `2c835ef` (48808930440) was green in both
+> jobs, read from its logs: the version 1.0.0, check-quick's 33 legs, 0
+> skipped, and `make check-python` and its control. The tag was pushed
+> alone, and this file and the ledger's archive were brought up to it in
+> the commit after the tag.
+>
+> **Where the round stood (2026-12-11 07:47, Friday):** part 3 closed
 > at `9a4474a`, main = origin/main, and the block below still holds for
 > it. Before the tag Logan asked, on 12-11: "Before we release, do a pass
 > over the readme, regenerate some new visuals where needed (I dont
