@@ -612,7 +612,7 @@ them with cheaper arguments and skips a leg whose executed inputs are
 byte for byte those of its last pass, saying so. CI runs it from a cold
 cache for every push, CPU only, and fails by name unless every leg ran:
 its make step 1 h 26 min on Windows and 1 h 52 min on Linux at 33 legs
-(at `29df56b`, 2026-12-08, one run each). On a MacBook (M2 Pro) it took
+(at `29df56b`, 2026-12-09, one run each). On a MacBook (M2 Pro) it took
 1 h 13 min from an empty cache, after the build (at `29df56b`, one
 run). `make check-light` scales most step counts to a tenth:
 1 h 29 min from clean, build included, at 33 legs on the shared desktop

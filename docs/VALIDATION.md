@@ -9066,8 +9066,8 @@ REBOUND compiled without contraction. REBOUND's own setup.py adds
 `reb_check_fp_contract()` in its library answers non-zero where a build
 fused (READ at the pin: setup.py:51-53, src/rebound.c:270).
 
-**CI on main at `29df56b`,** run 48347871131 (the lead, MEASURED, both
-job logs read):
+**CI on main at `29df56b`,** run 48347871131, on 2026-12-09 (the lead,
+MEASURED, both job logs read):
 - Windows (windows-2022, MSYS2 MINGW64 gcc, CPython): success, 16:21:01Z
   to 17:49:48Z; its `make check-quick` step from 16:22:49Z to
   17:48:38Z, 1 h 26 min (taken here from the log's step stamps).
